@@ -318,6 +318,135 @@ impl From<windlass_core::events::Event> for Event {
     }
 }
 
+/// The kernel's events back out of [`Event`], so code that only knows the
+/// kernel (the app shell's approval cards) takes Dispatcher's events.
+/// Dispatcher's own variants are `None`.
+impl windlass_core::events::KernelEventView for Event {
+    fn kernel_event(&self) -> Option<std::borrow::Cow<'_, windlass_core::events::Event>> {
+        use windlass_core::events::Event as K;
+        // Only a kernel variant is cloned.
+        if !matches!(
+            self,
+            Self::ActionCompleted { .. }
+                | Self::ActionFailed { .. }
+                | Self::ActionsChanged { .. }
+                | Self::JobStarted { .. }
+                | Self::JobProgress { .. }
+                | Self::JobLog { .. }
+                | Self::JobFinished { .. }
+                | Self::ApprovalRequested { .. }
+                | Self::ApprovalResolved { .. }
+        ) {
+            return None;
+        }
+        let event = match self.clone() {
+            Self::ActionCompleted {
+                id,
+                caller,
+                duration_ms,
+                invocation_id,
+            } => K::ActionCompleted {
+                id,
+                caller,
+                duration_ms,
+                invocation_id,
+            },
+            Self::ActionFailed {
+                id,
+                caller,
+                code,
+                invocation_id,
+            } => K::ActionFailed {
+                id,
+                caller,
+                code,
+                invocation_id,
+            },
+            Self::ActionsChanged { added, removed } => K::ActionsChanged { added, removed },
+            Self::JobStarted {
+                job_id,
+                action,
+                caller,
+            } => K::JobStarted {
+                job_id,
+                action,
+                caller,
+            },
+            Self::JobProgress {
+                job_id,
+                message,
+                fraction,
+            } => K::JobProgress {
+                job_id,
+                message,
+                fraction,
+            },
+            Self::JobLog {
+                job_id,
+                level,
+                message,
+            } => K::JobLog {
+                job_id,
+                level,
+                message,
+            },
+            Self::JobFinished {
+                job_id,
+                status,
+                error_code,
+            } => K::JobFinished {
+                job_id,
+                status,
+                error_code,
+            },
+            Self::ApprovalRequested {
+                approval_id,
+                caller,
+                action,
+                summary,
+                input,
+                created_ms,
+                expires_ms,
+                grantable,
+                grant_scope,
+                context,
+                invocation_id,
+            } => K::ApprovalRequested {
+                approval_id,
+                caller,
+                action,
+                summary,
+                input,
+                created_ms,
+                expires_ms,
+                grantable,
+                grant_scope,
+                context,
+                invocation_id,
+            },
+            Self::ApprovalResolved {
+                approval_id,
+                caller,
+                action,
+                decision,
+                by,
+                reason,
+                invocation_id,
+            } => K::ApprovalResolved {
+                approval_id,
+                caller,
+                action,
+                decision,
+                by,
+                reason,
+                invocation_id,
+            },
+            _ => return None,
+        };
+        Some(std::borrow::Cow::Owned(event))
+    }
+}
+
 fn yes() -> bool {
     true
 }
@@ -373,6 +502,39 @@ mod tests {
         );
         let back: Event = serde_json::from_value(serde_json::to_value(&event).unwrap()).unwrap();
         assert_eq!(back, event);
+    }
+
+    /// Every kernel variant comes back out as the kernel event it was made
+    /// from; Dispatcher's own variants are not kernel events.
+    #[test]
+    fn kernel_events_come_back_out() {
+        use windlass_core::events::{Event as K, KernelEventView as _};
+        let kernel = K::ApprovalResolved {
+            approval_id: "a1".into(),
+            caller: Caller::Mcp {
+                client: "claude".into(),
+            },
+            action: "request.send".into(),
+            decision: ApprovalOutcome::AllowOnce,
+            by: None,
+            reason: None,
+            invocation_id: None,
+        };
+        let event = Event::from(kernel.clone());
+        assert_eq!(event.kernel_event().as_deref(), Some(&kernel));
+        let changed = K::ActionsChanged {
+            added: vec!["a.b".into()],
+            removed: vec![],
+        };
+        assert_eq!(
+            Event::from(changed.clone()).kernel_event().as_deref(),
+            Some(&changed)
+        );
+        let own = Event::WorkspaceOpened {
+            workspace_id: "w".into(),
+            root: "/w".into(),
+        };
+        assert_eq!(own.kernel_event(), None);
     }
 
     #[test]

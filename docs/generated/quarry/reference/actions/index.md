@@ -23,6 +23,7 @@ Every action, as agents and MCP clients see it. Run one with `quarry call ACTION
 | [`policy.rules`](/reference/actions/policy/rules/) | `read` | List Approval Rules |
 | [`policy.test`](/reference/actions/policy/test/) | `read` | Test Approval Rules |
 | [`query.explain`](/reference/actions/query/explain/) | `read` | Explain Query |
+| [`query.get`](/reference/actions/query/get/) | `read` | Get Saved Query |
 | [`query.list`](/reference/actions/query/list/) | `read` | List Saved Queries |
 | [`query.run`](/reference/actions/query/run/) | `external` | Run Query |
 | [`query.save`](/reference/actions/query/save/) | `write` | Save Query |
@@ -31,3 +32,4 @@ Every action, as agents and MCP clients see it. Run one with `quarry call ACTION
 | [`secret.set`](/reference/actions/secret/set/) | `write` | Set Connection Password |
 | [`workspace.add`](/reference/actions/workspace/add/) | `write` | Approve Workspace for Agents |
 | [`workspace.init`](/reference/actions/workspace/init/) | `write` | New Workspace |
+| [`workspace.list`](/reference/actions/workspace/list/) | `read` | List Approved Workspaces |

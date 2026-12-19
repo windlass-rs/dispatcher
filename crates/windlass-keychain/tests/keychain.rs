@@ -95,3 +95,24 @@ async fn works_inside_a_current_thread_runtime() {
     store.set(&key(), &Secret::new("s3cret")).unwrap();
     assert_eq!(store.get(&key()).unwrap().unwrap().expose(), "s3cret");
 }
+
+#[test]
+fn the_secrets_variable_picks_the_store() {
+    use windlass_keychain::{SecretsChoice, secrets_var};
+    assert_eq!(secrets_var("NOTES"), "NOTES_SECRETS");
+    assert_eq!(SecretsChoice::parse(None), SecretsChoice::Keychain);
+    assert_eq!(
+        SecretsChoice::parse(Some("keychain")),
+        SecretsChoice::Keychain
+    );
+    assert_eq!(SecretsChoice::parse(Some("env")), SecretsChoice::Env);
+    assert_eq!(SecretsChoice::parse(Some("memory")), SecretsChoice::Memory);
+    assert_eq!(
+        SecretsChoice::Env.describe("NOTES", "NOTES_SECRET_"),
+        "NOTES_SECRET_* variables only"
+    );
+    assert_eq!(
+        SecretsChoice::Memory.describe("NOTES", "NOTES_SECRET_"),
+        "in memory (NOTES_SECRETS=memory)"
+    );
+}

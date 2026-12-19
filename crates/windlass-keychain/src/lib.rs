@@ -14,6 +14,10 @@
 //! where `<service>` is the product's keychain service (its identity's
 //! `keychain_service`).
 //!
+//! [`SecretsChoice`] and [`product_secret_store`] pick a product's store
+//! from `<PREFIX>_SECRETS` (`keychain`, `env` or `memory`), the same way in
+//! its CLI, its daemon and its desktop app.
+//!
 //! This is its own crate so that `windlass-core` stays free of OS
 //! dependencies.
 
@@ -22,7 +26,11 @@ use std::sync::Arc;
 
 use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 use tokio::runtime::{Handle, RuntimeFlavor};
-use windlass_core::secrets::{ChainSecretStore, Secret, SecretError, SecretKey, SecretStore};
+use windlass_core::Product;
+use windlass_core::secrets::{
+    ChainSecretStore, EnvSecretStore, MemorySecretStore, Secret, SecretError, SecretKey,
+    SecretStore,
+};
 
 /// A [`SecretStore`] backed by a `keyring-core` credential store: the OS
 /// keychain in production, `keyring_core::mock::Store` in tests.
@@ -144,6 +152,79 @@ pub fn secret_chain(
             );
             ChainSecretStore::new(vec![env])
         }
+    }
+}
+
+/// Which secret store a process uses, from `<PREFIX>_SECRETS`
+/// ([`secrets_var`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretsChoice {
+    /// The OS keychain, then the product's `<PREFIX>_SECRET_*` variables
+    /// (unset, `keychain` or any other value).
+    Keychain,
+    /// The variables only (`env`): CI, or no keychain prompts.
+    Env,
+    /// In memory, nothing persists (`memory`): tests.
+    Memory,
+}
+
+/// The variable that picks the store: `<env_prefix>_SECRETS`
+/// (`NOTES_SECRETS`).
+pub fn secrets_var(env_prefix: &str) -> String {
+    format!("{env_prefix}_SECRETS")
+}
+
+impl SecretsChoice {
+    /// What `value` (the variable's value, if set) asks for.
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("memory") => Self::Memory,
+            Some("env") => Self::Env,
+            _ => Self::Keychain,
+        }
+    }
+
+    /// What `<env_prefix>_SECRETS` asks for in this process.
+    pub fn from_env(env_prefix: &str) -> Self {
+        Self::parse(std::env::var(secrets_var(env_prefix)).ok().as_deref())
+    }
+
+    /// One line for a settings screen: where secrets live, naming the
+    /// variables (`secret_prefix`: `NOTES_SECRET_`).
+    pub fn describe(self, env_prefix: &str, secret_prefix: &str) -> String {
+        match self {
+            Self::Memory => format!("in memory ({}=memory)", secrets_var(env_prefix)),
+            Self::Env => format!("{secret_prefix}* variables only"),
+            Self::Keychain => format!("OS keychain, then {secret_prefix}* variables"),
+        }
+    }
+}
+
+/// The secret store `<env_prefix>_SECRETS` asks for ([`SecretsChoice`]):
+/// the OS keychain under `keychain_service` chained with the product's
+/// [`EnvSecretStore`] (the default), the variables only, or memory. When
+/// the keychain can't be opened, says so on stderr (prefixed with
+/// `program`) and reads the variables only.
+pub fn product_secret_store<P: Product>(
+    env_prefix: &str,
+    keychain_service: &'static str,
+    program: &str,
+) -> Arc<dyn SecretStore> {
+    let env: Arc<dyn SecretStore> = Arc::new(EnvSecretStore::<P>::new());
+    match SecretsChoice::from_env(env_prefix) {
+        SecretsChoice::Memory => Arc::new(MemorySecretStore::new()),
+        SecretsChoice::Env => env,
+        SecretsChoice::Keychain => match KeychainSecretStore::platform(keychain_service) {
+            Ok(keychain) => Arc::new(secret_chain(Ok(keychain), env, P::SECRET_ENV_PREFIX)),
+            Err(e) => {
+                eprintln!(
+                    "{program}: the OS keychain is unavailable ({e}); secrets come only from \
+                     {}* variables",
+                    P::SECRET_ENV_PREFIX
+                );
+                env
+            }
+        },
     }
 }
 

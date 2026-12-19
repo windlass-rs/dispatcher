@@ -49,7 +49,7 @@ crates/
   windlass-keychain/    the OS keychain as a secret store (§5, Secrets): keyring-core and the per-OS stores, service prefix from the product. Depends only on windlass-core.
   windlass-cli/         CLI conventions (§8, §8b, §15 "App runtime"): coding-agent detection, exit codes and `run_main`, user-only refusals, daemon wiring (spawn, connect, build checks, backend choice, client roots), `daemon start|stop|status` and a standard `daemon run`, the approvals console, harness detection and MCP client configs. Plain functions, plus the action schema export (`export`, `actions export`); opt-in features `mcp` (the stdio proxy, MCP over HTTP in `daemon run`) and `clap` (the standard subcommands as clap types). Depends on windlass-core, windlass-protocol and windlass-daemon (and windlass-mcp with `mcp`).
   windlass-docs/        opt-in (§12, §15 "Generated artifacts"): reference docs from an app's code: the schema export, CLI tree (feature `cli-tree`) and file schemas as JSON and Starlight-ready Markdown; `docs export` for apps on the standard commands (feature `command`). Depends on windlass-cli and windlass-core. No app has to use it.
-  windlass-ui/          the Windlass app shell (§7, §15): the gpui-component wrapper (`ui/`), command palette, approval cards, status-bar pieces. Product-neutral; depends on windlass-core only.
+  windlass-ui/          the Windlass app shell (§7, §15): the gpui-component wrapper (`ui/`), command palette, approval cards, status-bar pieces, the daemon-first connection, the tokio bridge and the settings frame. Product-neutral.
   dispatcher-core/      model, workspace I/O, interpolation, Dispatcher's product on the kernel (re-exported at the old paths), policy rules, events, cURL/HAR/.http conversion. No UI, no HTTP client.
   dispatcher-http/      transports (Direct on reqwest; Impersonated on wreq behind the `impersonate` feature), installed into core's Transports service
   dispatcher-host/      composition root: builds a Host = core + all first-party modules + a tokio runtime
@@ -91,7 +91,7 @@ cli ───> daemon ─> host, protocol, mcp, browser, windlass-daemon
 cli ───> mcp ─> protocol, core, windlass-mcp
 cli ───> browser ─> core
 cli, app ─> protocol ─> core, windlass-protocol
-app ─> windlass-ui ─> windlass-core
+app ─> windlass-ui ─> windlass-cli (no features), windlass-protocol, windlass-core
 core ─> windlass-core
 
 windlass-daemon ─> windlass-protocol, windlass-core (+ windlass-mcp: feature mcp-http)
@@ -129,10 +129,12 @@ windlass-protocol ─> windlass-core
   `EnvSecretStore<Dispatcher>`) and keychain naming, and extension traits
   (`ActionContextExt::events`, `ApprovalPolicyExt::policy_service`,
   `SecretKeyExt::service`, `CallerSecretEnvExt`, `TargetCheckExt::request`).
-- `windlass-ui` depends on `windlass-core`, gpui and gpui-component (the
-  app's exact pins), never on a `dispatcher-*` crate, and names no product.
-  It reaches the backend only through its `ActionClient` trait (the app's
-  `Api` implements it), so it needs neither `host` nor `protocol`.
+- `windlass-ui` depends on `windlass-core`, `windlass-protocol`,
+  `windlass-cli` (no features: only `ForwardSecretEnv`), tokio, gpui and
+  gpui-component (the app's exact pins), never on a `dispatcher-*` crate,
+  and names no product. Its views reach the backend through the
+  `ActionClient` trait; `connection::AppConnection` (which implements it)
+  is the daemon-first handle both apps' `Api` are.
 - `http` depends only on `core`.
 - `app` must not reach past `host` into module internals for behavior. It may
   use `core` model types for rendering.
@@ -2011,14 +2013,33 @@ unchanged; anything else is an environment's `[network]` table, and
     the lamp, the daemon/embedded indicator and the approvals badge.
     The browser indicator stays in the app.
   - `ActionClient`: how shell views invoke actions; `Api` implements it.
+  - `connection` (wave 3, D1): `AppConnection<E>`, the daemon-first
+    handle described under **Backend** below, for any product
+    (`ConnectOptions`: identity, CLI name, version, embedded-backend
+    closure, optional `<PREFIX>_SECRET_*` forwarding, timeouts). Dispatcher's
+    `Api` is a newtype over it (startup, the demo workspace and the
+    embedded `Host` stay in the app); its 107 app tests are unchanged.
+  - `runtime` (wave 3, D2): `ClientRuntime` (a tokio runtime dropped
+    without blocking), `on_runtime` and `RuntimeBackend<B>`, a `Backend`
+    whose calls run on a runtime it owns (Quarry's embedded registry needs
+    tokio for sqlx; Dispatcher's `Host` owns its runtime and doesn't use
+    it).
+  - `settings` (wave 3, D3): `Settings<E>`, the frame: where actions run
+    (mode, reason, socket, the CLI binary, Run embedded / Use the daemon,
+    emitting `SettingsEvent::Reconnect`), the files (policy file, audit log,
+    plus the app's paths) and the app's `SettingsSection`s. Quarry's
+    settings are this frame plus two rows. Dispatcher's Settings window
+    stays its own: its sections run `dispatch`, edit Dispatcher's config
+    and are pinned by its tests and look; moving it onto the frame would
+    change it visually.
   - Stayed in the app: requests, responses, environments, the sidebar, the
-    browser bridge, the agent panel, `Api` (daemon startup through the
-    bundled `dispatch`) and the Settings window, whose sections run
-    `dispatch` and edit Dispatcher's config; a generic Settings frame waits
-    for a second app to shape it. The theme is gpui-component's dark theme,
-    set in `windlass_ui::ui::init`; brand tokens are not applied yet.
-- **Backend.** `DispatcherApp` holds an `Api`: an `Arc<dyn Backend>` plus the
-  window's `Caller::Ui`. The app **prefers the daemon** (M2, resolves #11,
+    browser bridge, the agent panel and Dispatcher's Settings window. The
+    theme is gpui-component's dark theme, set in `windlass_ui::ui::init`;
+    brand tokens are not applied yet.
+- **Backend.** `DispatcherApp` holds an `Api` (a
+  `windlass_ui::AppConnection<Event>`): an `Arc<dyn Backend>` plus the
+  window's `Caller::Ui`. What follows is `AppConnection`'s behavior, with
+  Dispatcher's names; Quarry's app gets the same with `quarry`. The app **prefers the daemon** (M2, resolves #11,
   "live updates without a daemon"). `Api::connect` runs before the event
   loop and picks, in order:
   1. embedded, if `DISPATCHER_NO_DAEMON` is set (to anything but `0`);
@@ -5153,6 +5174,38 @@ client, Quarry. Plan and waves: `docs/plans/windlass.md`.
   - Dispatcher keeps its own CLI, daemon and MCP proxy (its output and
     messages are pinned); it gets the kernel fixes (locking, the protocol's
     error details) without code changes.
+- **Desktop app support (wave 3, quarry-friction D1–D7, as built).** What
+  Quarry's GPUI app had to write itself, now in the kernel; `quarry-app`
+  keeps its domain (tree, editor, results, presenter).
+  - *Daemon-first connection (D1):* `windlass_ui::connection::AppConnection`
+    (§7). The outdated-daemon check compares the daemon with the CLI's
+    build (`<cli> build-id`, hidden in `windlass_cli::commands::StandardCommand`
+    and in `dispatch`), never the app's, so the replacement the CLI starts
+    is the build compared with.
+  - *Tokio bridge (D2):* `windlass_ui::runtime::RuntimeBackend`.
+  - *Settings frame (D3):* `windlass_ui::settings::Settings`.
+  - *`workspace.list` (D5):* `windlass_core::known_roots::ListKnownRoots<S>`
+    over a registry service `S: AsRef<KnownRoots>`, registered with
+    `register_list_known_roots` (description adjustable). Read, and for the
+    user's own clients only whatever the policy says (the list is the
+    user's record of what agents may touch); Quarry's fixed rule
+    `workspace-list` denies it to agents first and its MCP never offers it.
+    `query.get` (D4) is Quarry's own (saved query text and metadata; agents
+    may run it, `extra` MCP group).
+  - *Secret store choice (D6):* `windlass_keychain::SecretsChoice` and
+    `product_secret_store::<P>(env_prefix, keychain_service, program)`:
+    `<PREFIX>_SECRETS=keychain|env|memory`. Quarry's CLI and app both call
+    `quarry_daemon::secret_store`. Dispatcher keeps its own (its messages
+    and status screen are pinned).
+  - *Product events to the approval stack (D7):*
+    `windlass_core::events::KernelEventView`, implemented by the kernel's
+    `Event` (borrowed), `QuarryEvent` (borrowed from `Kernel`) and
+    Dispatcher's flat `Event` (kernel variants rebuilt); `ApprovalStack::on_event`
+    and `approvals::pending_from_event` take any of them.
+  - *MCP list-changed race:* the MCP server subscribes to the backend's
+    events before it answers `tools/list` or `tools/call` (rmcp runs
+    `initialized` and the first request concurrently), so a change right
+    after the first listing is always announced.
 - **Wave 3, policy ergonomics: app policies are declarative
   (example-friction E1–E6, as built).** An app's policy is its domain only:
   its rule conditions, its target and resolver, its rules as TOML, and the
@@ -5280,4 +5333,3 @@ client, Quarry. Plan and waves: `docs/plans/windlass.md`.
     generated reference among them.
   - *Cross-app policy* is designed, not built (docs/plans/windlass.md,
     "Cross-app policy").
-app ─> windlass-ui ─> windlass-core

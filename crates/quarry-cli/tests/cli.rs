@@ -330,6 +330,41 @@ fn query_save_and_list() {
         .assert()
         .success()
         .stdout(predicate::str::contains("ada@example.com"));
+    // `query.get`: the text the desktop app opens, for agents too.
+    let got =
+        json_out(agent(&ws).args(["call", "query.get", "--input", r#"{"name": "reports/top"}"#]));
+    assert_eq!(got["path"], "queries/reports/top.sql");
+    assert_eq!(got["description"], "Users by id");
+    assert_eq!(
+        got["sql"],
+        "-- Users by id\nSELECT email FROM users ORDER BY id\n"
+    );
+}
+
+/// `workspace.list` is the user's: the app's tree reads it, agents can't.
+#[test]
+fn approved_workspaces_are_listed_to_the_user() {
+    let (_tmp, ws) = workspace();
+    let list = json_out(quarry(&ws).args(["call", "workspace.list"]));
+    let root = std::fs::canonicalize(&ws).unwrap();
+    assert_eq!(
+        list["workspaces"][0]["root"],
+        root.display().to_string().as_str()
+    );
+    agent(&ws)
+        .args(["call", "workspace.list"])
+        .assert()
+        .failure();
+}
+
+/// `quarry build-id` (hidden): what the desktop app compares a running
+/// daemon with before replacing it.
+#[test]
+fn build_id_prints_this_build() {
+    let tmp = tempfile::tempdir().unwrap();
+    let build = json_out(quarry(tmp.path()).arg("build-id"));
+    assert_eq!(build["version"], env!("CARGO_PKG_VERSION"));
+    assert!(build["build_id"].as_str().is_some_and(|id| !id.is_empty()));
 }
 
 #[test]

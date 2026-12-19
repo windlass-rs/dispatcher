@@ -16,6 +16,10 @@
 //! it once and keeps this process's view, writing through. Every write
 //! holds an OS lock on `<file>.lock` and keeps what other processes wrote
 //! since, so concurrent writers never lose an entry.
+//!
+//! [`ListKnownRoots`] (`workspace.list`) lists them for the user's own
+//! clients (an app's tree of workspaces, say); register it with
+//! [`register_list_known_roots`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -309,6 +313,119 @@ impl KnownRoots {
             )),
         }
     }
+}
+
+// ---------------------------------------------------------------- workspace.list
+
+/// The id of [`ListKnownRoots`].
+pub const LIST_KNOWN_ROOTS: &str = "workspace.list";
+
+/// Input of `workspace.list` (no parameters).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListKnownRootsInput {}
+
+/// One approved workspace in `workspace.list`'s output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct KnownRootEntry {
+    /// Its canonical root directory.
+    pub root: String,
+    /// The id it had when the user approved it.
+    pub id: String,
+}
+
+/// Output of `workspace.list`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ListKnownRootsOutput {
+    /// Sorted by root.
+    pub workspaces: Vec<KnownRootEntry>,
+}
+
+/// `workspace.list`: the workspaces the user approved for agents, read from
+/// the registry's service `S` (a [`KnownRoots`], or a product's type that
+/// holds one). For the user's own clients only, whatever the policy says:
+/// the list is the user's own record of what agents may touch.
+pub struct ListKnownRoots<S>(std::marker::PhantomData<fn() -> S>);
+
+impl<S> ListKnownRoots<S> {
+    pub fn new() -> Self {
+        Self(std::marker::PhantomData)
+    }
+}
+
+impl<S> Default for ListKnownRoots<S> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<S> fmt::Debug for ListKnownRoots<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ListKnownRoots")
+    }
+}
+
+impl AsRef<KnownRoots> for KnownRoots {
+    fn as_ref(&self) -> &KnownRoots {
+        self
+    }
+}
+
+impl<S> crate::action::Action for ListKnownRoots<S>
+where
+    S: AsRef<KnownRoots> + Send + Sync + 'static,
+{
+    const ID: &'static str = LIST_KNOWN_ROOTS;
+    const TITLE: &'static str = "List Approved Workspaces";
+    const DESCRIPTION: &'static str = "Lists the workspaces the user approved for agents (root \
+        and id), sorted by root. The user only.";
+    const SIDE_EFFECT: crate::action::SideEffect = crate::action::SideEffect::Read;
+    type Input = ListKnownRootsInput;
+    type Output = ListKnownRootsOutput;
+
+    fn run(
+        &self,
+        cx: crate::action::ActionContext,
+        _input: ListKnownRootsInput,
+    ) -> futures::future::BoxFuture<'static, Result<ListKnownRootsOutput, crate::action::ActionError>>
+    {
+        use futures::FutureExt as _;
+        async move {
+            // The product's policy denies it to agents first; this holds
+            // under any policy.
+            if !cx.caller().acts_for_user() {
+                return Err(crate::action::ActionError::denied(
+                    "only the user lists the workspaces approved for agents",
+                ));
+            }
+            let roots = cx.service::<S>()?;
+            Ok(ListKnownRootsOutput {
+                workspaces: (*roots)
+                    .as_ref()
+                    .list()
+                    .into_iter()
+                    .map(|known| KnownRootEntry {
+                        root: known.root.display().to_string(),
+                        id: known.id,
+                    })
+                    .collect(),
+            })
+        }
+        .boxed()
+    }
+}
+
+/// Registers `workspace.list` over the service `S`, its spec passed through
+/// `adjust` (a product's own description, say).
+pub fn register_list_known_roots<P, S>(
+    builder: &mut crate::action::RegistryBuilder<P>,
+    adjust: impl FnOnce(&mut crate::action::ActionSpec),
+) -> Result<&mut crate::action::RegistryBuilder<P>, crate::action::RegistryError>
+where
+    P: crate::Product,
+    S: AsRef<KnownRoots> + Send + Sync + 'static,
+{
+    builder.register_adjusted(ListKnownRoots::<S>::new(), adjust)
 }
 
 #[cfg(test)]
