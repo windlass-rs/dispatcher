@@ -63,6 +63,8 @@ impl Mesh {
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_RUNTIME_DIR")
             .env_remove("DISPATCHER_CALLER")
+            // `$CI` makes an app's CLI run in-process instead of in its daemon.
+            .env_remove("CI")
             // Approvals raised before a watcher connects wait instead of
             // being denied after 5 s (debug builds only).
             .env("ALPHA_TEST_NO_RESPONDER_MS", "60000")
@@ -255,7 +257,7 @@ fn one_inbox_lists_and_answers_every_apps_approvals() {
     let agent = |app: &str, text: &str| {
         mesh.app(app)
             .env("CLAUDECODE", "1")
-            .args(["call", "item.add", "--input"])
+            .args(["--daemon", "call", "item.add", "--input"])
             .arg(json!({ "text": text }).to_string())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -404,7 +406,13 @@ async fn one_mcp_entry_offers_every_apps_tools() {
     // Add an item in beta as the user (its CLI), then read it over MCP.
     let out = mesh
         .app("beta")
-        .args(["call", "item.add", "--input", r#"{"text":"hello"}"#])
+        .args([
+            "--daemon",
+            "call",
+            "item.add",
+            "--input",
+            r#"{"text":"hello"}"#,
+        ])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", text(&out));
