@@ -217,6 +217,13 @@ pub enum ClientKind {
     AgentCli,
     /// Anything else. Treated as an external, untrusted client.
     Other,
+    /// Another app on this computer calling this one (the app mesh's
+    /// cross-app calls, [`crate::mesh`]): [`ClientInfo::name`] is the
+    /// calling app's name. Runs as `Caller::Mcp { client: "app:<name>" }`,
+    /// so the callee's approval rules apply as to any agent (policy
+    /// rules match it as `mcp:app:<name>`). Daemons from before it refuse
+    /// the handshake (an unknown kind).
+    App,
 }
 
 /// Who is connecting, sent in `initialize`.
@@ -272,9 +279,11 @@ impl ClientInfo {
 
     /// The caller every invocation on this connection runs as.
     ///
-    /// `other` has no `Caller` variant of its own yet; it maps to
-    /// `Mcp { client: "other:<name>" }`, the least trusted caller, so an
-    /// unknown tool never gets the UI's or CLI's permissions.
+    /// `other` and `app` have no `Caller` variant of their own; they map to
+    /// `Mcp { client: "other:<name>" }` and `Mcp { client: "app:<name>" }`,
+    /// the least trusted caller, so an unknown tool or another app never
+    /// gets the UI's or CLI's permissions. (A `Caller` variant would change
+    /// the schemas every app publishes for its `approval.*` actions.)
     pub fn caller(&self) -> Caller {
         let name = self.name.clone();
         match self.kind {
@@ -285,6 +294,9 @@ impl ClientInfo {
             ClientKind::AgentCli => Caller::AgentCli { harness: name },
             ClientKind::Other => Caller::Mcp {
                 client: format!("other:{name}"),
+            },
+            ClientKind::App => Caller::Mcp {
+                client: format!("app:{name}"),
             },
         }
     }
@@ -470,6 +482,13 @@ mod tests {
             serde_json::to_value(ClientKind::AgentCli).unwrap(),
             json!("agent_cli")
         );
+        assert_eq!(
+            caller(ClientKind::App),
+            Caller::Mcp {
+                client: "app:c".into()
+            }
+        );
+        assert_eq!(serde_json::to_value(ClientKind::App).unwrap(), json!("app"));
     }
 
     #[test]

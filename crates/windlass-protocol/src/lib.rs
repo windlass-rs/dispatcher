@@ -19,6 +19,9 @@
 //!   (in-process) and [`Client`] (remote) implement it, and
 //!   [`serve_with_config`] exposes any `Backend` on a socket.
 //!
+//! - **Mesh.** Apps on one computer find each other through discovery
+//!   entries and call each other through their daemons ([`mesh`]).
+//!
 //! The method table lives in ARCHITECTURE.md §2b ("Wire protocol") and in
 //! [`wire::methods`].
 
@@ -27,6 +30,7 @@ pub mod build_info;
 #[cfg(unix)]
 mod frame;
 mod identity;
+pub mod mesh;
 pub mod wire;
 
 #[cfg(unix)]
