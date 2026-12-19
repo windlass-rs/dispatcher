@@ -777,3 +777,85 @@ Closed after the spike (`quarry/hardening`):
   (`CallTarget::summary`), not by the policy.
 - **F13 again (resolved in `quarry/on-kernel`):** the rotation copy is
   gone; SQL literals are masked.
+
+## From the desktop app
+
+`crates/quarry-app` (wave 3) is Quarry's GPUI app on `windlass-ui`. What
+the shell lacked, and where it went. Items are numbered `D1`... so they
+don't collide with the `F` items other workstreams add.
+
+Added to `windlass-ui` (generic, Dispatcher unchanged: new items, or
+defaults Dispatcher doesn't override):
+
+- **Data grid.** `windlass_ui::grid` (columns, rows of JSON values, TSV
+  and JSON copies) and `ui::grid`, gpui-component's virtualized
+  `DataTable` over it with cell and row selection.
+- **Approval card details.** `ApprovalPresenter::details` returns labelled
+  lines drawn under the summary (Quarry: connection, kind, tags, dangerous
+  functions, the SQL); empty by default.
+- **Approval events.** `approvals::pending_from_event` and
+  `ApprovalStack::on_event` take the kernel's `ApprovalRequested` /
+  `ApprovalResolved` events; Dispatcher still copies the fields itself
+  (its `Event` is its own flat enum).
+- **Text dialog.** `ui::open_text_dialog`, one input and a confirm button
+  (Quarry asks for a saved query's name).
+
+Built in `quarry-app`, to move into the kernel when a second app needs it:
+
+### D1. No daemon-first connection in the shell (open)
+
+Dispatcher's `Api::connect` (connect, else start the daemon with the
+sibling binary, else embedded; reconnect from Settings; the outdated
+daemon check against the sibling's `build-id`) lives in `dispatcher-app`.
+Quarry's `api.rs` does the same on `windlass_cli::spawn` (`spawn_daemon`,
+`connect_or_spawn_with`) and `ForwardSecretEnv`, in about 250 lines. It
+skips the outdated-daemon check: `windlass_cli::spawn::check_build`
+compares with the *running* executable's build, which for an app is the
+app, not the `quarry` binary that would replace the daemon. A
+`windlass-ui` (or `windlass-cli`) `AppConnection` taking the identity, the
+sibling binary's name and an embedded-registry closure would serve both,
+with `build-id` of the sibling as the local build.
+
+### D2. Actions need their own tokio runtime (open)
+
+sqlx and the daemon client need tokio; GPUI has its own executor. Every
+call goes through `Api::on_runtime` (spawn on the API's runtime, await the
+`JoinHandle`). Dispatcher's `Host` hides this; a kernel `Backend` wrapper
+that runs calls on a runtime it owns would serve every app.
+
+### D3. No settings frame (open)
+
+The plan's settings frame (daemon, MCP clients, approvals, harness setup)
+isn't in `windlass-ui`. Quarry's settings are one dialog: where actions run
+(with a daemon / embedded switch) and the paths Quarry uses (socket,
+policy, audit log, approved workspaces, password store). Dispatcher's
+Settings window is ~2,300 lines and Dispatcher-shaped; the generic half
+(daemon status, start/stop/restart, MCP client config) should move first.
+
+### D4. No action returns a saved query's SQL (open, Quarry)
+
+`query.list` gives names and `query.run` takes a name, but opening a saved
+query in the editor needs its text. The app reads the file itself
+(`Workspace::saved_query`, read-only). A `query.get` action would keep
+the app on actions only and give agents the same.
+
+### D5. No `workspace.list` (open, Quarry)
+
+The tree's workspaces come from the app's own `app.json`, the startup
+argument (`QUARRY_WORKSPACE`, or the one around the current directory)
+and the approved-workspaces file, read directly. An action listing the
+known workspaces would serve the app, the CLI and agents.
+
+### D6. The secret store choice is in a binary crate (open, small)
+
+`QUARRY_SECRETS` (keychain / env / memory) is picked in `quarry-cli`'s
+`secrets` module, a binary crate; the app copies its 20 lines. It belongs
+in `quarry-daemon` (or a kernel helper taking the identity).
+
+### D7. The registry's kernel events need decoding by hand (open, small)
+
+Kernel events reach an app inside its product enum
+(`QuarryEvent::Kernel`), so the app matches it before handing the event to
+`ApprovalStack::on_event`; Dispatcher's flat `Event` can't use `on_event`
+at all and copies `ApprovalRequested`'s fields. `windlass_protocol::kernel_event`
+(a JSON round trip) works for both but costs a serialization per event.

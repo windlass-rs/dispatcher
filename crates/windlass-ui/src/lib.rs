@@ -9,10 +9,13 @@
 //!   `approval.*` actions; the app words what only it knows through an
 //!   [`ApprovalPresenter`](approvals::ApprovalPresenter).
 //! - [`status`]: status-bar pieces (the backend lamp, the approvals badge).
+//! - [`grid`]: a data grid's model (columns, rows of JSON values, TSV and
+//!   JSON copies); its widget is [`ui::grid`].
 //!
 //! The app reaches its backend through an [`ActionClient`].
 
 pub mod approvals;
+pub mod grid;
 pub mod palette;
 pub mod status;
 pub mod ui;

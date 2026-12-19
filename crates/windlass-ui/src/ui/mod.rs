@@ -9,6 +9,8 @@
 //! widgets only it needs; that module is then the app's only other place
 //! that imports `gpui-component`.
 
+pub mod grid;
+
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
@@ -295,6 +297,74 @@ pub fn open_secret_dialog(
                             on_save(value, window, cx);
                         },
                     )),
+            )
+    });
+}
+
+/// A dialog with one text input and Cancel / `confirm`; Enter confirms
+/// too. `on_ok` gets the trimmed value (never an empty one).
+pub fn open_text_dialog(
+    title: SharedString,
+    hint: SharedString,
+    confirm: SharedString,
+    input: Entity<InputState>,
+    on_ok: OnSave,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let focus_on_mount = Rc::new(Cell::new(true));
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if focus_on_mount.replace(false) {
+            let focus = gpui::Focusable::focus_handle(input.read(cx), cx);
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
+        }
+        let (ok_input, enter_input) = (input.clone(), input.clone());
+        let (on_enter, on_ok) = (on_ok.clone(), on_ok.clone());
+        dialog
+            .title(title.clone())
+            .w(px(480.))
+            .on_ok(move |_, window, cx| {
+                let value = enter_input.read(cx).value().trim().to_owned();
+                if value.is_empty() {
+                    return false;
+                }
+                on_enter(value, window, cx);
+                true
+            })
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        gpui::div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(hint.clone()),
+                    )
+                    .child(Input::new(&input)),
+            )
+            .footer(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("text-cancel")
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("text-ok")
+                            .primary()
+                            .label(confirm.clone())
+                            .on_click(move |_, window, cx| {
+                                let value = ok_input.read(cx).value().trim().to_owned();
+                                if value.is_empty() {
+                                    return;
+                                }
+                                window.close_dialog(cx);
+                                on_ok(value, window, cx);
+                            }),
+                    ),
             )
     });
 }
