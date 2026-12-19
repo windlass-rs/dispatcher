@@ -3,7 +3,7 @@
   "description": "One database connection. Its name is the file name without the extension; its password is never in the file (`quarry connection password NAME`).",
   "properties": {
     "database": {
-      "description": "Postgres: database name.",
+      "description": "Postgres/MySQL: database name.",
       "type": [
         "string",
         "null"
@@ -11,14 +11,23 @@
     },
     "engine": {
       "description": "A database engine.",
-      "enum": [
-        "sqlite",
-        "postgres"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "sqlite",
+            "postgres"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "mysql",
+          "description": "MySQL and MariaDB.",
+          "type": "string"
+        }
+      ]
     },
     "host": {
-      "description": "Postgres: server host.",
+      "description": "Postgres/MySQL: server host.",
       "type": [
         "string",
         "null"
@@ -32,7 +41,7 @@
       ]
     },
     "port": {
-      "description": "Postgres: server port (default 5432).",
+      "description": "Postgres/MySQL: server port (default 5432 / 3306).",
       "format": "uint16",
       "maximum": 65535,
       "minimum": 0,
@@ -42,7 +51,7 @@
       ]
     },
     "sslmode": {
-      "description": "Postgres: `disable`, `prefer` (default), `require`, `verify-ca`,\n`verify-full`.",
+      "description": "Postgres/MySQL: `disable`, `prefer` (default), `require`,\n`verify-ca`, `verify-full`. MySQL also takes its own names\n(`disabled`, `preferred`, `required`, `verify_ca`, `verify_identity`).",
       "type": [
         "string",
         "null"
@@ -57,7 +66,7 @@
       "type": "array"
     },
     "user": {
-      "description": "Postgres: user name. For connections agents use, a read-only\ndatabase role is recommended (crate README, \"Safety, in layers\"):\nwhat the database refuses, no approval can let through.",
+      "description": "Postgres/MySQL: user name (MySQL's default is `root`). For\nconnections agents use, a read-only database role is recommended\n(crate README, \"Safety, in layers\"): what the database refuses, no\napproval can let through.",
       "type": [
         "string",
         "null"

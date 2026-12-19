@@ -1,6 +1,6 @@
 ---
 title: "connection.test"
-description: "Test Connection: Connects (read-only) and returns the server version."
+description: "Test Connection: Connects (read-only) and returns the server version and what the engine enforces (capabilities)."
 editUrl: false
 sidebar:
   label: "connection.test"
@@ -11,7 +11,7 @@ sidebar:
 
 **Side effect: `read`.** Only reads state.
 
-**Test Connection.** Connects (read-only) and returns the server version.
+**Test Connection.** Connects (read-only) and returns the server version and what the engine enforces (capabilities).
 
 ## Example
 
@@ -30,9 +30,15 @@ quarry call connection.test --input '{"connection":"<connection>"}'
 
 | Field | Description |
 | --- | --- |
+| `capabilities`<br><span class="wl-type">object, required</span> | What the engine enforces on the server: read-only sessions, statement timeouts, row limits, cost estimates, branches. |
+| `capabilities.branches`<br><span class="wl-type">"yes" &#124; "partial" &#124; "no", required</span> | Throwaway copies of the database (Neon branches). `"yes"`: Always. `"partial"`: In some cases; the engine's docs say which. `"no"`: Not at all. |
+| `capabilities.cost_estimate`<br><span class="wl-type">"yes" &#124; "partial" &#124; "no", required</span> | `query.explain` reports a cost the planner estimated. `"yes"`: Always. `"partial"`: In some cases; the engine's docs say which. `"no"`: Not at all. |
+| `capabilities.read_only_session`<br><span class="wl-type">"yes" &#124; "partial" &#124; "no", required</span> | Reads run in a session or transaction the database keeps read-only. `"yes"`: Always. `"partial"`: In some cases; the engine's docs say which. `"no"`: Not at all. |
+| `capabilities.server_row_limit`<br><span class="wl-type">"yes" &#124; "partial" &#124; "no", required</span> | The database stops producing rows at the row limit. `"yes"`: Always. `"partial"`: In some cases; the engine's docs say which. `"no"`: Not at all. |
+| `capabilities.statement_timeout`<br><span class="wl-type">"yes" &#124; "partial" &#124; "no", required</span> | The database stops a statement at the timeout (not only the client). `"yes"`: Always. `"partial"`: In some cases; the engine's docs say which. `"no"`: Not at all. |
 | `connection`<br><span class="wl-type">string, required</span> |  |
 | `elapsed_ms`<br><span class="wl-type">integer, required</span> |  |
-| `engine`<br><span class="wl-type">"sqlite" &#124; "postgres", required</span> | A database engine. |
+| `engine`<br><span class="wl-type">"sqlite" &#124; "postgres" &#124; "mysql", required</span> | A database engine. |
 | `server_version`<br><span class="wl-type">string, required</span> |  |
 
 ## JSON Schemas
@@ -76,6 +82,119 @@ The exact schemas the registry validates against. Agents and MCP clients see the
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "capabilities": {
+      "description": "What the engine enforces on the server: read-only sessions,\nstatement timeouts, row limits, cost estimates, branches.",
+      "properties": {
+        "branches": {
+          "description": "Throwaway copies of the database (Neon branches).",
+          "oneOf": [
+            {
+              "const": "yes",
+              "description": "Always.",
+              "type": "string"
+            },
+            {
+              "const": "partial",
+              "description": "In some cases; the engine's docs say which.",
+              "type": "string"
+            },
+            {
+              "const": "no",
+              "description": "Not at all.",
+              "type": "string"
+            }
+          ]
+        },
+        "cost_estimate": {
+          "description": "`query.explain` reports a cost the planner estimated.",
+          "oneOf": [
+            {
+              "const": "yes",
+              "description": "Always.",
+              "type": "string"
+            },
+            {
+              "const": "partial",
+              "description": "In some cases; the engine's docs say which.",
+              "type": "string"
+            },
+            {
+              "const": "no",
+              "description": "Not at all.",
+              "type": "string"
+            }
+          ]
+        },
+        "read_only_session": {
+          "description": "Reads run in a session or transaction the database keeps read-only.",
+          "oneOf": [
+            {
+              "const": "yes",
+              "description": "Always.",
+              "type": "string"
+            },
+            {
+              "const": "partial",
+              "description": "In some cases; the engine's docs say which.",
+              "type": "string"
+            },
+            {
+              "const": "no",
+              "description": "Not at all.",
+              "type": "string"
+            }
+          ]
+        },
+        "server_row_limit": {
+          "description": "The database stops producing rows at the row limit.",
+          "oneOf": [
+            {
+              "const": "yes",
+              "description": "Always.",
+              "type": "string"
+            },
+            {
+              "const": "partial",
+              "description": "In some cases; the engine's docs say which.",
+              "type": "string"
+            },
+            {
+              "const": "no",
+              "description": "Not at all.",
+              "type": "string"
+            }
+          ]
+        },
+        "statement_timeout": {
+          "description": "The database stops a statement at the timeout (not only the client).",
+          "oneOf": [
+            {
+              "const": "yes",
+              "description": "Always.",
+              "type": "string"
+            },
+            {
+              "const": "partial",
+              "description": "In some cases; the engine's docs say which.",
+              "type": "string"
+            },
+            {
+              "const": "no",
+              "description": "Not at all.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": [
+        "read_only_session",
+        "statement_timeout",
+        "server_row_limit",
+        "cost_estimate",
+        "branches"
+      ],
+      "type": "object"
+    },
     "connection": {
       "type": "string"
     },
@@ -86,11 +205,20 @@ The exact schemas the registry validates against. Agents and MCP clients see the
     },
     "engine": {
       "description": "A database engine.",
-      "enum": [
-        "sqlite",
-        "postgres"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "sqlite",
+            "postgres"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "mysql",
+          "description": "MySQL and MariaDB.",
+          "type": "string"
+        }
+      ]
     },
     "server_version": {
       "type": "string"
@@ -100,6 +228,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
     "connection",
     "engine",
     "server_version",
+    "capabilities",
     "elapsed_ms"
   ],
   "title": "ConnectionTestOutput",

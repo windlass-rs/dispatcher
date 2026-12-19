@@ -15,7 +15,7 @@ sidebar:
 
 ## Details
 
-- Filter with `schema` (Postgres) and `table`.
+- Filter with `schema` (Postgres schema, MySQL database) and `table`.
 - Read-only.
 
 ## Example
@@ -29,7 +29,7 @@ quarry call schema.describe --input '{"connection":"<connection>"}'
 | Field | Description |
 | --- | --- |
 | `connection`<br><span class="wl-type">string, required</span> |  |
-| `schema`<br><span class="wl-type">string (nullable)</span> | Only this schema (Postgres). |
+| `schema`<br><span class="wl-type">string (nullable)</span> | Only this schema (Postgres) or database (MySQL; default: the connection's). |
 | `table`<br><span class="wl-type">string (nullable)</span> | Only this table or view. |
 | `workspace`<br><span class="wl-type">string (nullable)</span> | The workspace: the absolute path of the directory holding quarry.toml. Default: the one the CLI or `quarry mcp` runs in. |
 
@@ -38,7 +38,7 @@ quarry call schema.describe --input '{"connection":"<connection>"}'
 | Field | Description |
 | --- | --- |
 | `connection`<br><span class="wl-type">string, required</span> |  |
-| `engine`<br><span class="wl-type">"sqlite" &#124; "postgres", required</span> | A database engine. |
+| `engine`<br><span class="wl-type">"sqlite" &#124; "postgres" &#124; "mysql", required</span> | A database engine. |
 | `tables`<br><span class="wl-type">object[], required</span> |  |
 | `tables[].columns`<br><span class="wl-type">object[], required</span> |  |
 | `tables[].columns[].data_type`<br><span class="wl-type">string, required</span> |  |
@@ -48,7 +48,7 @@ quarry call schema.describe --input '{"connection":"<connection>"}'
 | `tables[].columns[].primary_key`<br><span class="wl-type">boolean, required</span> |  |
 | `tables[].foreign_keys`<br><span class="wl-type">object[], required</span> |  |
 | `tables[].foreign_keys[].columns`<br><span class="wl-type">string[], required</span> |  |
-| `tables[].foreign_keys[].name`<br><span class="wl-type">string (nullable)</span> | The constraint name (Postgres; SQLite has none). |
+| `tables[].foreign_keys[].name`<br><span class="wl-type">string (nullable)</span> | The constraint name (Postgres, MySQL; SQLite has none). |
 | `tables[].foreign_keys[].references_columns`<br><span class="wl-type">string[], required</span> | Empty when SQLite's foreign key names no columns (it then refers to the primary key). |
 | `tables[].foreign_keys[].references_schema`<br><span class="wl-type">string (nullable)</span> |  |
 | `tables[].foreign_keys[].references_table`<br><span class="wl-type">string, required</span> |  |
@@ -59,7 +59,7 @@ quarry call schema.describe --input '{"connection":"<connection>"}'
 | `tables[].indexes[].unique`<br><span class="wl-type">boolean, required</span> |  |
 | `tables[].kind`<br><span class="wl-type">string, required</span> | `table` or `view`. |
 | `tables[].name`<br><span class="wl-type">string, required</span> |  |
-| `tables[].schema`<br><span class="wl-type">string (nullable)</span> | Postgres schema; absent for SQLite. |
+| `tables[].schema`<br><span class="wl-type">string (nullable)</span> | Postgres schema or MySQL database; absent for SQLite. |
 
 ## JSON Schemas
 
@@ -77,7 +77,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
       "type": "string"
     },
     "schema": {
-      "description": "Only this schema (Postgres).",
+      "description": "Only this schema (Postgres) or database (MySQL; default: the\nconnection's).",
       "type": [
         "string",
         "null"
@@ -120,11 +120,20 @@ The exact schemas the registry validates against. Agents and MCP clients see the
     },
     "engine": {
       "description": "A database engine.",
-      "enum": [
-        "sqlite",
-        "postgres"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "sqlite",
+            "postgres"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "mysql",
+          "description": "MySQL and MariaDB.",
+          "type": "string"
+        }
+      ]
     },
     "tables": {
       "items": {
@@ -172,7 +181,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
                   "type": "array"
                 },
                 "name": {
-                  "description": "The constraint name (Postgres; SQLite has none).",
+                  "description": "The constraint name (Postgres, MySQL; SQLite has none).",
                   "type": [
                     "string",
                     "null"
@@ -242,7 +251,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
             "type": "string"
           },
           "schema": {
-            "description": "Postgres schema; absent for SQLite.",
+            "description": "Postgres schema or MySQL database; absent for SQLite.",
             "type": [
               "string",
               "null"

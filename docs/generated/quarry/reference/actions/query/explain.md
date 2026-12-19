@@ -1,6 +1,6 @@
 ---
 title: "query.explain"
-description: "Explain Query: The query plan of one statement (SELECT, INSERT, UPDATE, DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), SQLite EXPLAIN QUERY PLAN."
+description: "Explain Query: The query plan of one statement (SELECT, INSERT, UPDATE, DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), MySQL EXPLAIN FORMAT=JSON, SQLite EXPLAIN QUERY PLAN."
 editUrl: false
 sidebar:
   label: "query.explain"
@@ -11,7 +11,7 @@ sidebar:
 
 **Side effect: `read`.** Only reads state.
 
-**Explain Query.** The query plan of one statement (SELECT, INSERT, UPDATE, DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), SQLite EXPLAIN QUERY PLAN.
+**Explain Query.** The query plan of one statement (SELECT, INSERT, UPDATE, DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), MySQL EXPLAIN FORMAT=JSON, SQLite EXPLAIN QUERY PLAN.
 
 ## Example
 
@@ -34,7 +34,7 @@ quarry call query.explain --input '{"connection":"<connection>"}'
 | --- | --- |
 | `connection`<br><span class="wl-type">string, required</span> |  |
 | `kind`<br><span class="wl-type">"read" &#124; "write" &#124; "ddl" &#124; "unknown", required</span> | The classification of the explained statement (it is not run). `"read"`: Only reads data: `SELECT`, `SHOW`, `EXPLAIN` (without `ANALYZE`), a `PRAGMA` without a value. `"write"`: Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, data-modifying CTEs, `SELECT ... FOR UPDATE`. `"ddl"`: Changes the schema: `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, ... `"unknown"`: Anything else, or SQL that doesn't parse: transactions, `SET`, `GRANT`, `CALL`, `VACUUM`, ... |
-| `plan`<br><span class="wl-type">any, required</span> | Postgres: the `EXPLAIN (FORMAT JSON)` document. SQLite: the `EXPLAIN QUERY PLAN` rows (`id`, `parent`, `detail`). |
+| `plan`<br><span class="wl-type">any, required</span> | Postgres: the `EXPLAIN (FORMAT JSON)` document. MySQL/MariaDB: the `EXPLAIN FORMAT=JSON` document. SQLite: the `EXPLAIN QUERY PLAN` rows (`id`, `parent`, `detail`). |
 | `text`<br><span class="wl-type">string, required</span> | The plan as text, indented. |
 
 ## JSON Schemas
@@ -121,7 +121,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
       ]
     },
     "plan": {
-      "description": "Postgres: the `EXPLAIN (FORMAT JSON)` document. SQLite: the\n`EXPLAIN QUERY PLAN` rows (`id`, `parent`, `detail`)."
+      "description": "Postgres: the `EXPLAIN (FORMAT JSON)` document. MySQL/MariaDB: the\n`EXPLAIN FORMAT=JSON` document. SQLite: the `EXPLAIN QUERY PLAN`\nrows (`id`, `parent`, `detail`)."
     },
     "text": {
       "description": "The plan as text, indented.",

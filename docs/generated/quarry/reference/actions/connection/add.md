@@ -29,15 +29,15 @@ quarry call connection.add --input '{"name":"<name>","engine":"sqlite"}'
 
 | Field | Description |
 | --- | --- |
-| `database`<br><span class="wl-type">string (nullable)</span> | Postgres: database name. |
-| `engine`<br><span class="wl-type">"sqlite" &#124; "postgres", required</span> | A database engine. |
-| `host`<br><span class="wl-type">string (nullable)</span> | Postgres: server host. |
+| `database`<br><span class="wl-type">string (nullable)</span> | Postgres/MySQL: database name. |
+| `engine`<br><span class="wl-type">"sqlite" &#124; "postgres" &#124; "mysql", required</span> | A database engine. |
+| `host`<br><span class="wl-type">string (nullable)</span> | Postgres/MySQL: server host. |
 | `name`<br><span class="wl-type">string, required</span> | The connection name: `connections/<name>.toml`. |
 | `path`<br><span class="wl-type">string (nullable)</span> | SQLite: the database file, relative to the workspace, or `:memory:`. |
-| `port`<br><span class="wl-type">integer (nullable)</span> | Postgres: server port (default 5432). |
-| `sslmode`<br><span class="wl-type">string (nullable)</span> | Postgres: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`. |
+| `port`<br><span class="wl-type">integer (nullable)</span> | Postgres/MySQL: server port (default 5432 / 3306). |
+| `sslmode`<br><span class="wl-type">string (nullable)</span> | Postgres/MySQL: `disable`, `prefer`, `require`, `verify-ca`, `verify-full` (MySQL also takes `disabled`, `preferred`, `required`, `verify_ca`, `verify_identity`). |
 | `tags`<br><span class="wl-type">string[]</span> | Labels; `prod` makes every agent call on the connection ask. Default: `[]`. |
-| `user`<br><span class="wl-type">string (nullable)</span> | Postgres: user name (a read-only role is recommended for agents). |
+| `user`<br><span class="wl-type">string (nullable)</span> | Postgres/MySQL: user name (a read-only role is recommended for agents). |
 | `workspace`<br><span class="wl-type">string (nullable)</span> | The workspace: the absolute path of the directory holding quarry.toml. Default: the one the CLI or `quarry mcp` runs in. |
 
 ## Output
@@ -45,7 +45,7 @@ quarry call connection.add --input '{"name":"<name>","engine":"sqlite"}'
 | Field | Description |
 | --- | --- |
 | `name`<br><span class="wl-type">string, required</span> |  |
-| `needs_password`<br><span class="wl-type">boolean, required</span> | Whether the connection still needs a password (Postgres): set it with `quarry connection password <name>`. |
+| `needs_password`<br><span class="wl-type">boolean, required</span> | Whether the connection still needs a password (Postgres, MySQL): set it with `quarry connection password <name>`. |
 | `path`<br><span class="wl-type">string, required</span> | The file, relative to the workspace root. |
 
 ## JSON Schemas
@@ -61,7 +61,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
   "additionalProperties": false,
   "properties": {
     "database": {
-      "description": "Postgres: database name.",
+      "description": "Postgres/MySQL: database name.",
       "type": [
         "string",
         "null"
@@ -69,14 +69,23 @@ The exact schemas the registry validates against. Agents and MCP clients see the
     },
     "engine": {
       "description": "A database engine.",
-      "enum": [
-        "sqlite",
-        "postgres"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "sqlite",
+            "postgres"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "mysql",
+          "description": "MySQL and MariaDB.",
+          "type": "string"
+        }
+      ]
     },
     "host": {
-      "description": "Postgres: server host.",
+      "description": "Postgres/MySQL: server host.",
       "type": [
         "string",
         "null"
@@ -94,7 +103,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
       ]
     },
     "port": {
-      "description": "Postgres: server port (default 5432).",
+      "description": "Postgres/MySQL: server port (default 5432 / 3306).",
       "format": "uint16",
       "maximum": 65535,
       "minimum": 0,
@@ -104,7 +113,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
       ]
     },
     "sslmode": {
-      "description": "Postgres: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`.",
+      "description": "Postgres/MySQL: `disable`, `prefer`, `require`, `verify-ca`,\n`verify-full` (MySQL also takes `disabled`, `preferred`, `required`,\n`verify_ca`, `verify_identity`).",
       "type": [
         "string",
         "null"
@@ -119,7 +128,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
       "type": "array"
     },
     "user": {
-      "description": "Postgres: user name (a read-only role is recommended for agents).",
+      "description": "Postgres/MySQL: user name (a read-only role is recommended for agents).",
       "type": [
         "string",
         "null"
@@ -155,7 +164,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
       "type": "string"
     },
     "needs_password": {
-      "description": "Whether the connection still needs a password (Postgres): set it\nwith `quarry connection password <name>`.",
+      "description": "Whether the connection still needs a password (Postgres, MySQL): set it\nwith `quarry connection password <name>`.",
       "type": "boolean"
     },
     "path": {

@@ -228,7 +228,7 @@
         },
         {
           "about": "Create connections/NAME.toml. Never takes a password: set it with `quarry connection password NAME` afterwards",
-          "after_help": "Examples:\n  quarry connection add app --engine postgres --host db.internal --database app \\\n      --user agent_ro --tag prod\n  quarry connection add scratch --engine sqlite --path scratch.db\n\nFor connections agents use, a read-only database role is the strongest guard.",
+          "after_help": "Examples:\n  quarry connection add app --engine postgres --host db.internal --database app \\\n      --user agent_ro --tag prod\n  quarry connection add shop --engine mysql --host db.internal --database shop --user agent_ro\n  quarry connection add scratch --engine sqlite --path scratch.db\n\nFor connections agents use, a read-only database role is the strongest guard.",
           "args": [
             {
               "defaults": [],
@@ -266,6 +266,10 @@
                 {
                   "help": null,
                   "name": "postgres"
+                },
+                {
+                  "help": "MySQL or MariaDB",
+                  "name": "mysql"
                 }
               ],
               "required": true,
@@ -279,7 +283,7 @@
               "defaults": [],
               "env": null,
               "global": false,
-              "help": "Postgres: server host",
+              "help": "Postgres/MySQL: server host",
               "id": "host",
               "long": "host",
               "long_help": null,
@@ -297,7 +301,7 @@
               "defaults": [],
               "env": null,
               "global": false,
-              "help": "Postgres: server port (default 5432)",
+              "help": "Postgres/MySQL: server port (default 5432 / 3306)",
               "id": "port",
               "long": "port",
               "long_help": null,
@@ -315,7 +319,7 @@
               "defaults": [],
               "env": null,
               "global": false,
-              "help": "Postgres: database name",
+              "help": "Postgres/MySQL: database name",
               "id": "database",
               "long": "database",
               "long_help": null,
@@ -333,7 +337,7 @@
               "defaults": [],
               "env": null,
               "global": false,
-              "help": "Postgres: user (a read-only role for agents)",
+              "help": "Postgres/MySQL: user (a read-only role for agents)",
               "id": "user",
               "long": "user",
               "long_help": null,
@@ -369,7 +373,7 @@
               "defaults": [],
               "env": null,
               "global": false,
-              "help": "Postgres: disable, allow, prefer, require, verify-ca, verify-full",
+              "help": "Postgres/MySQL: disable, allow, prefer, require, verify-ca, verify-full",
               "id": "sslmode",
               "long": "sslmode",
               "long_help": null,
@@ -515,7 +519,7 @@
               "defaults": [],
               "env": null,
               "global": false,
-              "help": "Only this schema (Postgres)",
+              "help": "Only this schema (Postgres) or database (MySQL)",
               "id": "schema",
               "long": "schema",
               "long_help": null,

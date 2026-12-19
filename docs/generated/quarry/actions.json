@@ -882,7 +882,7 @@
         "additionalProperties": false,
         "properties": {
           "database": {
-            "description": "Postgres: database name.",
+            "description": "Postgres/MySQL: database name.",
             "type": [
               "string",
               "null"
@@ -890,14 +890,23 @@
           },
           "engine": {
             "description": "A database engine.",
-            "enum": [
-              "sqlite",
-              "postgres"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "sqlite",
+                  "postgres"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "mysql",
+                "description": "MySQL and MariaDB.",
+                "type": "string"
+              }
+            ]
           },
           "host": {
-            "description": "Postgres: server host.",
+            "description": "Postgres/MySQL: server host.",
             "type": [
               "string",
               "null"
@@ -915,7 +924,7 @@
             ]
           },
           "port": {
-            "description": "Postgres: server port (default 5432).",
+            "description": "Postgres/MySQL: server port (default 5432 / 3306).",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -925,7 +934,7 @@
             ]
           },
           "sslmode": {
-            "description": "Postgres: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`.",
+            "description": "Postgres/MySQL: `disable`, `prefer`, `require`, `verify-ca`,\n`verify-full` (MySQL also takes `disabled`, `preferred`, `required`,\n`verify_ca`, `verify_identity`).",
             "type": [
               "string",
               "null"
@@ -940,7 +949,7 @@
             "type": "array"
           },
           "user": {
-            "description": "Postgres: user name (a read-only role is recommended for agents).",
+            "description": "Postgres/MySQL: user name (a read-only role is recommended for agents).",
             "type": [
               "string",
               "null"
@@ -969,7 +978,7 @@
             "type": "string"
           },
           "needs_password": {
-            "description": "Whether the connection still needs a password (Postgres): set it\nwith `quarry connection password <name>`.",
+            "description": "Whether the connection still needs a password (Postgres, MySQL): set it\nwith `quarry connection password <name>`.",
             "type": "boolean"
           },
           "path": {
@@ -1021,11 +1030,20 @@
                 },
                 "engine": {
                   "description": "A database engine.",
-                  "enum": [
-                    "sqlite",
-                    "postgres"
-                  ],
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "sqlite",
+                        "postgres"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "const": "mysql",
+                      "description": "MySQL and MariaDB.",
+                      "type": "string"
+                    }
+                  ]
                 },
                 "host": {
                   "type": [
@@ -1098,7 +1116,7 @@
       "title": "List Connections"
     },
     {
-      "description": "Connects (read-only) and returns the server version.",
+      "description": "Connects (read-only) and returns the server version and what the engine enforces (capabilities).",
       "id": "connection.test",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1126,6 +1144,119 @@
       "output_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "capabilities": {
+            "description": "What the engine enforces on the server: read-only sessions,\nstatement timeouts, row limits, cost estimates, branches.",
+            "properties": {
+              "branches": {
+                "description": "Throwaway copies of the database (Neon branches).",
+                "oneOf": [
+                  {
+                    "const": "yes",
+                    "description": "Always.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "partial",
+                    "description": "In some cases; the engine's docs say which.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "no",
+                    "description": "Not at all.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "cost_estimate": {
+                "description": "`query.explain` reports a cost the planner estimated.",
+                "oneOf": [
+                  {
+                    "const": "yes",
+                    "description": "Always.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "partial",
+                    "description": "In some cases; the engine's docs say which.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "no",
+                    "description": "Not at all.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "read_only_session": {
+                "description": "Reads run in a session or transaction the database keeps read-only.",
+                "oneOf": [
+                  {
+                    "const": "yes",
+                    "description": "Always.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "partial",
+                    "description": "In some cases; the engine's docs say which.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "no",
+                    "description": "Not at all.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "server_row_limit": {
+                "description": "The database stops producing rows at the row limit.",
+                "oneOf": [
+                  {
+                    "const": "yes",
+                    "description": "Always.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "partial",
+                    "description": "In some cases; the engine's docs say which.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "no",
+                    "description": "Not at all.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "statement_timeout": {
+                "description": "The database stops a statement at the timeout (not only the client).",
+                "oneOf": [
+                  {
+                    "const": "yes",
+                    "description": "Always.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "partial",
+                    "description": "In some cases; the engine's docs say which.",
+                    "type": "string"
+                  },
+                  {
+                    "const": "no",
+                    "description": "Not at all.",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "read_only_session",
+              "statement_timeout",
+              "server_row_limit",
+              "cost_estimate",
+              "branches"
+            ],
+            "type": "object"
+          },
           "connection": {
             "type": "string"
           },
@@ -1136,11 +1267,20 @@
           },
           "engine": {
             "description": "A database engine.",
-            "enum": [
-              "sqlite",
-              "postgres"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "sqlite",
+                  "postgres"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "mysql",
+                "description": "MySQL and MariaDB.",
+                "type": "string"
+              }
+            ]
           },
           "server_version": {
             "type": "string"
@@ -1150,6 +1290,7 @@
           "connection",
           "engine",
           "server_version",
+          "capabilities",
           "elapsed_ms"
         ],
         "title": "ConnectionTestOutput",
@@ -1398,7 +1539,7 @@
       "title": "Test Approval Rules"
     },
     {
-      "description": "The query plan of one statement (SELECT, INSERT, UPDATE, DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), SQLite EXPLAIN QUERY PLAN.",
+      "description": "The query plan of one statement (SELECT, INSERT, UPDATE, DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), MySQL EXPLAIN FORMAT=JSON, SQLite EXPLAIN QUERY PLAN.",
       "id": "query.explain",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1469,7 +1610,7 @@
             ]
           },
           "plan": {
-            "description": "Postgres: the `EXPLAIN (FORMAT JSON)` document. SQLite: the\n`EXPLAIN QUERY PLAN` rows (`id`, `parent`, `detail`)."
+            "description": "Postgres: the `EXPLAIN (FORMAT JSON)` document. MySQL/MariaDB: the\n`EXPLAIN FORMAT=JSON` document. SQLite: the `EXPLAIN QUERY PLAN`\nrows (`id`, `parent`, `detail`)."
           },
           "text": {
             "description": "The plan as text, indented.",
@@ -1788,7 +1929,7 @@
       "title": "Save Query"
     },
     {
-      "description": "Tables and views with their columns, indexes and foreign keys. Filter with `schema` (Postgres) and `table`. Read-only.",
+      "description": "Tables and views with their columns, indexes and foreign keys. Filter with `schema` (Postgres schema, MySQL database) and `table`. Read-only.",
       "id": "schema.describe",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1798,7 +1939,7 @@
             "type": "string"
           },
           "schema": {
-            "description": "Only this schema (Postgres).",
+            "description": "Only this schema (Postgres) or database (MySQL; default: the\nconnection's).",
             "type": [
               "string",
               "null"
@@ -1834,11 +1975,20 @@
           },
           "engine": {
             "description": "A database engine.",
-            "enum": [
-              "sqlite",
-              "postgres"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "sqlite",
+                  "postgres"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "mysql",
+                "description": "MySQL and MariaDB.",
+                "type": "string"
+              }
+            ]
           },
           "tables": {
             "items": {
@@ -1886,7 +2036,7 @@
                         "type": "array"
                       },
                       "name": {
-                        "description": "The constraint name (Postgres; SQLite has none).",
+                        "description": "The constraint name (Postgres, MySQL; SQLite has none).",
                         "type": [
                           "string",
                           "null"
@@ -1956,7 +2106,7 @@
                   "type": "string"
                 },
                 "schema": {
-                  "description": "Postgres schema; absent for SQLite.",
+                  "description": "Postgres schema or MySQL database; absent for SQLite.",
                   "type": [
                     "string",
                     "null"
