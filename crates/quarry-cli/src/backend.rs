@@ -31,7 +31,10 @@ use windlass_mcp::McpProduct;
 use crate::secrets;
 
 static APP: LazyLock<CliApp> = LazyLock::new(|| {
-    CliApp::new(QUARRY, "quarry", env!("CARGO_PKG_VERSION")).with_error_prefix("quarry: ")
+    CliApp::new(QUARRY, "quarry", env!("CARGO_PKG_VERSION"))
+        .with_error_prefix("quarry: ")
+        // Its daemon joins the app mesh (`windlass approvals`, `windlass mcp`).
+        .with_mesh(true)
 });
 
 /// Quarry's CLI, as the kernel's CLI helpers see it.

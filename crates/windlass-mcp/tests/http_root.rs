@@ -47,12 +47,22 @@ fn product() -> Arc<McpProduct> {
     })
 }
 
-/// Every call may run.
+/// Every call may run, except `test.who`: only for a verified app
+/// connection from `beta` (a rule `mcp:app:beta`).
 struct AllowAll;
 
 impl ApprovalPolicy for AllowAll {
-    fn check(&self, _: &Caller, _: &ActionSpec, _: &Value) -> Decision {
-        Decision::Allow
+    fn check(&self, caller: &Caller, spec: &ActionSpec, _: &Value) -> Decision {
+        if spec.id.as_str() != "test.who"
+            || windlass_core::policy::caller_matches("mcp:app:beta", caller)
+        {
+            Decision::Allow
+        } else {
+            Decision::Deny(format!(
+                "only app beta, not {}",
+                windlass_core::policy::caller_text(caller)
+            ))
+        }
     }
 }
 
@@ -73,6 +83,17 @@ fn backend() -> Arc<dyn Backend<Event = Event>> {
     };
     let mut builder = Registry::<TestApp>::builder().policy(AllowAll);
     builder.register_dynamic(spec, Arc::new(handler)).unwrap();
+    let who = ActionSpec {
+        id: "test.who".parse().unwrap(),
+        title: "Who".into(),
+        description: "Only for app beta.".into(),
+        side_effect: SideEffect::Read,
+        long_running: false,
+        input_schema: json!({ "type": "object" }),
+        output_schema: json!({}),
+    };
+    let handler = |_: ActionContext, _: Value| async { Ok::<_, ActionError>(json!({})) }.boxed();
+    builder.register_dynamic(who, Arc::new(handler)).unwrap();
     Arc::new(RegistryBackend::try_tokio(builder.build()).unwrap())
 }
 
@@ -123,6 +144,51 @@ async fn the_url_names_the_client_root() {
         .await
         .unwrap_err();
     assert!(error.contains("not an absolute path"), "{error}");
+
+    let _ = stop.0.send(());
+    let _ = server.await;
+}
+
+/// An MCP client can't claim the app mesh's `app:` names: one that calls
+/// itself `app:beta` runs as `mcp:app_beta`, which an `mcp:app:beta` rule
+/// doesn't match.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_named_like_an_app_is_not_that_app() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = tokio_util_stop();
+    let server = tokio::spawn(windlass_mcp::http::serve(
+        product(),
+        listener,
+        backend(),
+        "secret",
+        stop.1,
+    ));
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(windlass_mcp::http::url(addr))
+            .auth_header("secret".to_owned()),
+    );
+    let client = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("app:beta", "1.0"),
+    )
+    .serve(transport)
+    .await
+    .unwrap();
+    let out = client
+        .peer()
+        .call_tool(CallToolRequestParams::new("test.who"))
+        .await
+        .unwrap();
+    client.cancel().await.unwrap();
+    assert_eq!(out.is_error, Some(true), "{out:?}");
+    let text = serde_json::to_string(&out.content).unwrap();
+    assert!(text.contains("not mcp:app_beta"), "{text}");
+    assert_eq!(windlass_mcp::caller_name(Some("app:beta")), "app_beta");
+    assert_eq!(
+        windlass_mcp::caller_name(Some("")),
+        windlass_mcp::UNKNOWN_CLIENT
+    );
 
     let _ = stop.0.send(());
     let _ = server.await;

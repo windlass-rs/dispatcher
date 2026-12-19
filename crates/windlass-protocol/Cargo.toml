@@ -21,6 +21,12 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 windlass-core = { path = "../windlass-core" }
 
+[target.'cfg(unix)'.dependencies]
+# `mesh`: whether a discovery entry's process still runs (signal 0), and
+# the server's check of an app connection's peer pid (`SO_PEERCRED`,
+# `LOCAL_PEERPID`).
+nix = { version = "0.32", default-features = false, features = ["signal", "socket"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 

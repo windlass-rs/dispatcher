@@ -22,8 +22,10 @@ use windlass_docs::FileSchema;
 use windlass_docs::command::DocsConfig;
 use windlass_mcp::McpProduct;
 
+/// Notes joins the app mesh: its daemon is listed by `windlass approvals`
+/// and `windlass mcp`.
 static APP: LazyLock<CliApp> =
-    LazyLock::new(|| CliApp::new(NOTES, "notes", env!("CARGO_PKG_VERSION")));
+    LazyLock::new(|| CliApp::new(NOTES, "notes", env!("CARGO_PKG_VERSION")).with_mesh(true));
 
 /// What the kernel's commands need from Notes.
 struct NotesApp;

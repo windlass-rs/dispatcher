@@ -1084,7 +1084,24 @@
     {
       "about": "Answer the approvals agents and MCP clients wait for (needs the daemon)",
       "after_help": null,
-      "args": [],
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": true,
+          "help": "Every Windlass app running on this computer, not only Quarry: list, watch, allow and deny their approvals in one place (ids are `<app>:<id>`)",
+          "id": "all_apps",
+          "long": "all-apps",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
       "long_about": null,
       "name": "approvals",
       "path": "quarry approvals",

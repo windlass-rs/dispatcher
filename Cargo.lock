@@ -5059,6 +5059,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -9920,11 +9921,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "windlass-mesh"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "futures",
+ "process-wrap",
+ "rmcp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windlass-cli",
+ "windlass-core",
+ "windlass-daemon",
+ "windlass-mcp",
+ "windlass-mesh",
+ "windlass-protocol",
+]
+
+[[package]]
 name = "windlass-protocol"
 version = "0.1.2"
 dependencies = [
  "dirs",
  "futures",
+ "nix",
  "serde",
  "serde_json",
  "tempfile",

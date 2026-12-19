@@ -72,6 +72,9 @@ pub mod error_codes {
     pub const VERSION_MISMATCH: i64 = -32003;
     /// A message exceeded the size cap; `data` is `{ "max_bytes": n }`.
     pub const MESSAGE_TOO_LARGE: i64 = -32004;
+    /// `initialize` as [`ClientKind::App`](super::ClientKind::App) from a
+    /// process that isn't the named app's advertised daemon.
+    pub const APP_NOT_VERIFIED: i64 = -32005;
 }
 
 /// `details.daemon` of an [`ActionError`] for a request that never reached a
@@ -194,6 +197,25 @@ pub fn response(id: &Value, result: Result<Value, RpcError>) -> Value {
     Value::Object(msg)
 }
 
+/// The prefix of the caller name a verified cross-app connection gets
+/// (`Caller::Mcp { client: "app:<name>" }`, [`ClientKind::App`]). Reserved:
+/// no other client may report a name that starts with it
+/// ([`reported_client_name`]).
+pub const APP_CALLER_PREFIX: &str = "app:";
+
+/// A client's self-reported name, made safe to use as a caller name: a
+/// name starting with the reserved [`APP_CALLER_PREFIX`] gets `app_`
+/// instead (`app:quarry` → `app_quarry`), so no MCP client (stdio, HTTP or
+/// through a proxy) can pass for another app and match its
+/// `mcp:app:<name>` rules. Only a connection the daemon verified as an
+/// app's ([`ClientKind::App`]) runs as `app:<name>`.
+pub fn reported_client_name(name: &str) -> String {
+    match name.strip_prefix(APP_CALLER_PREFIX) {
+        Some(rest) => format!("app_{rest}"),
+        None => name.to_owned(),
+    }
+}
+
 /// What kind of program is connecting. Together with
 /// [`ClientInfo::name`] it decides the connection's [`Caller`], and so what
 /// the approval policy lets it do.
@@ -217,6 +239,16 @@ pub enum ClientKind {
     AgentCli,
     /// Anything else. Treated as an external, untrusted client.
     Other,
+    /// Another app on this computer calling this one (the app mesh's
+    /// cross-app calls, [`crate::mesh`]): [`ClientInfo::name`] is the
+    /// calling app's name. Runs as `Caller::Mcp { client: "app:<name>" }`,
+    /// so the callee's approval rules apply as to any agent (policy
+    /// rules match it as `mcp:app:<name>`). The daemon accepts it only
+    /// from the process that app's discovery entry names (the socket
+    /// peer's pid, `SO_PEERCRED` / `LOCAL_PEERPID`); anything else is
+    /// refused with [`error_codes::APP_NOT_VERIFIED`]. Daemons from before
+    /// it refuse the handshake (an unknown kind).
+    App,
 }
 
 /// Who is connecting, sent in `initialize`.
@@ -272,19 +304,28 @@ impl ClientInfo {
 
     /// The caller every invocation on this connection runs as.
     ///
-    /// `other` has no `Caller` variant of its own yet; it maps to
-    /// `Mcp { client: "other:<name>" }`, the least trusted caller, so an
-    /// unknown tool never gets the UI's or CLI's permissions.
+    /// An `mcp` client's name never starts with `app:`
+    /// ([`reported_client_name`]). `other` and `app` have no `Caller`
+    /// variant of their own; they map to
+    /// `Mcp { client: "other:<name>" }` and `Mcp { client: "app:<name>" }`,
+    /// the least trusted caller, so an unknown tool or another app never
+    /// gets the UI's or CLI's permissions. (A `Caller` variant would change
+    /// the schemas every app publishes for its `approval.*` actions.)
     pub fn caller(&self) -> Caller {
         let name = self.name.clone();
         match self.kind {
             ClientKind::Ui => Caller::Ui { client: name },
             ClientKind::Cli => Caller::Cli { client: name },
-            ClientKind::Mcp => Caller::Mcp { client: name },
+            ClientKind::Mcp => Caller::Mcp {
+                client: reported_client_name(&name),
+            },
             ClientKind::Agent => Caller::Agent { session: name },
             ClientKind::AgentCli => Caller::AgentCli { harness: name },
             ClientKind::Other => Caller::Mcp {
                 client: format!("other:{name}"),
+            },
+            ClientKind::App => Caller::Mcp {
+                client: format!("app:{name}"),
             },
         }
     }
@@ -470,6 +511,22 @@ mod tests {
             serde_json::to_value(ClientKind::AgentCli).unwrap(),
             json!("agent_cli")
         );
+        assert_eq!(
+            caller(ClientKind::App),
+            Caller::Mcp {
+                client: "app:c".into()
+            }
+        );
+        assert_eq!(serde_json::to_value(ClientKind::App).unwrap(), json!("app"));
+        // Only a verified app connection is `app:<name>`.
+        assert_eq!(
+            ClientInfo::new("app:beta", ClientKind::Mcp, "1").caller(),
+            Caller::Mcp {
+                client: "app_beta".into()
+            }
+        );
+        assert_eq!(reported_client_name("claude-code"), "claude-code");
+        assert_eq!(reported_client_name("app:"), "app_");
     }
 
     #[test]

@@ -21,8 +21,12 @@ Answer the approvals agents and MCP clients wait for (needs the daemon).
 | [`notes approvals revoke`](#notes-approvals-revoke) | Remove a session grant, so the caller is asked again. |
 
 ```sh
-notes approvals <COMMAND>
+notes approvals <COMMAND> [OPTIONS]
 ```
+
+| Argument | Description |
+| --- | --- |
+| `--all-apps` | Every Windlass app running on this computer, not only Notes: list, watch, allow and deny their approvals in one place (ids are `<app>:<id>`). |
 
 ## `notes approvals list`
 

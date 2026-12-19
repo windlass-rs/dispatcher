@@ -148,7 +148,9 @@ impl RunOptions {
 ///   connection) unless `--idle-timeout` is given;
 /// - logs go to stderr, or to the log file next to the socket when
 ///   detached;
-/// - `<PREFIX>_TEST_EXIT_GATE` ([`test_exit_gate`]) in debug builds.
+/// - `<PREFIX>_TEST_EXIT_GATE` ([`test_exit_gate`]) in debug builds;
+/// - with [`CliApp::mesh`], the daemon joins the app mesh: its discovery
+///   entry offers [`mesh_mcp_command`].
 ///
 /// A failure is logged before it is returned, so a detached daemon's log
 /// says why it stopped (and `connect_or_start` shows it).
@@ -176,6 +178,10 @@ where
     config.replaceable =
         options.detached && !options.serves_http() && options.idle_timeout.is_none();
     config.exit_gate = test_exit_gate(app);
+    if app.mesh {
+        config.discoverable = true;
+        config.mcp_command = mesh_mcp_command(app, socket);
+    }
     let level = log_level(options.verbose, LevelFilter::INFO);
     if options.detached {
         prepare_socket_dir(socket)
@@ -206,6 +212,20 @@ where
         tracing::error!("the daemon failed: {error:#}");
     }
     result.map(|()| Code::OK)
+}
+
+/// The command a daemon on `socket` advertises for its MCP tools:
+/// `<exe> --socket <socket> mcp` (the executable through
+/// [`CliApp::stable_exe`]).
+pub fn mesh_mcp_command(app: &CliApp, socket: &Path) -> Option<Vec<String>> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = (app.stable_exe)(&exe);
+    Some(vec![
+        exe.display().to_string(),
+        "--socket".to_owned(),
+        socket.display().to_string(),
+        "mcp".to_owned(),
+    ])
 }
 
 /// `daemon start`: connects to the daemon on `socket`, starting it (or

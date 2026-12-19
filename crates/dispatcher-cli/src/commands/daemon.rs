@@ -121,6 +121,11 @@ fn run_foreground(global: &GlobalArgs, socket: &Path, args: &RunArgs) -> anyhow:
     // by a client of another build: its replacement has the same settings.
     config.replaceable = args.detached && args.mcp_http.is_none() && args.idle_timeout.is_none();
     config.exit_gate = windlass_cli::daemon::test_exit_gate(app());
+    // The Windlass app mesh (`windlass approvals`, `windlass mcp`): a
+    // discovery entry for the per-user daemon. It changes nothing this
+    // daemon or the CLI prints.
+    config.discoverable = true;
+    config.mcp_command = windlass_cli::daemon::mesh_mcp_command(app(), socket);
     let level = global.log_level(LevelFilter::INFO);
     if args.detached {
         prepare_socket_dir(socket)
