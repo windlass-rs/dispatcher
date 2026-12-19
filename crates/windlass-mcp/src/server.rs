@@ -33,7 +33,10 @@
 //! it is always current. Once a client has initialized, a task watches
 //! [`Backend::subscribe`] and sends `notifications/tools/list_changed` on
 //! every `ActionsChanged` event that adds or removes an offered action (MCP
-//! client tools coming and going), until the client disconnects.
+//! client tools coming and going), until the client disconnects. A request
+//! reads the tool list only once that subscription is open (it opens it
+//! itself if `initialized` hasn't been handled yet: rmcp runs the two
+//! concurrently), so no change after a `tools/list` goes unannounced.
 //!
 //! # Tool groups
 //!
@@ -64,7 +67,6 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -82,7 +84,7 @@ use windlass_core::action::{
 };
 use windlass_core::events::Event;
 use windlass_protocol::wire::DAEMON_RESTARTING;
-use windlass_protocol::{Backend, WireEvent, is_retryable, kernel_event};
+use windlass_protocol::{Backend, EventStream, WireEvent, is_retryable, kernel_event};
 
 use crate::client::is_client_tool;
 use crate::product::McpProduct;
@@ -235,8 +237,9 @@ pub struct McpServer<E> {
     backends: Arc<dyn BackendProvider<E>>,
     /// The connection's peer, once initialized; for list-changed pushes.
     peer: Arc<Mutex<Option<Peer<RoleServer>>>>,
-    /// A list-changed watcher is running (see "Reconnecting").
-    watching: Arc<AtomicBool>,
+    /// The list-changed watcher's state (see "Reconnecting"); held while
+    /// one subscribes.
+    watch: Arc<tokio::sync::Mutex<WatchState>>,
     /// Offer `mcp.<server>.<tool>` actions (tools of the product's own MCP
     /// clients) as tools. Off by default; see
     /// [`expose_mcp_client_tools`](Self::expose_mcp_client_tools).
@@ -252,7 +255,7 @@ impl<E> Clone for McpServer<E> {
             product: Arc::clone(&self.product),
             backends: Arc::clone(&self.backends),
             peer: Arc::clone(&self.peer),
-            watching: Arc::clone(&self.watching),
+            watch: Arc::clone(&self.watch),
             expose_mcp_client_tools: self.expose_mcp_client_tools,
             groups: Arc::clone(&self.groups),
         }
@@ -267,6 +270,15 @@ impl<E> fmt::Debug for McpServer<E> {
             .field("groups", &self.product.tools.format(self.groups()))
             .finish_non_exhaustive()
     }
+}
+
+/// The list-changed watcher's state.
+#[derive(Debug, Default)]
+struct WatchState {
+    /// One is running.
+    running: bool,
+    /// One has run before: a new one is a restart after a lost connection.
+    started: bool,
 }
 
 /// How often the list-changed watcher checks that its client is still
@@ -287,7 +299,7 @@ impl<E: WireEvent> McpServer<E> {
             product,
             backends: Arc::new(backends),
             peer: Arc::default(),
-            watching: Arc::default(),
+            watch: Arc::default(),
             expose_mcp_client_tools: false,
             groups: Arc::new(Mutex::new(groups)),
         }
@@ -415,25 +427,26 @@ impl<E: WireEvent> McpServer<E> {
     }
 
     /// `client`'s backend and its offered specs, reconnecting once if the
-    /// connection turns out to be gone.
+    /// connection turns out to be gone. The specs are read after the
+    /// list-changed watcher has subscribed, so any later change is
+    /// announced to `peer`.
     async fn backend_and_specs(
         &self,
         client: &str,
+        peer: &Peer<RoleServer>,
     ) -> Result<(Arc<DynBackend<E>>, Vec<ActionSpec>), ErrorData> {
         let backend = self.backend(client).await?;
+        self.ensure_watch(client, peer).await;
         let backend = match self.exposed_specs(&*backend).await {
-            Ok(specs) => {
-                self.ensure_watch(client);
-                return Ok((backend, specs));
-            }
+            Ok(specs) => return Ok((backend, specs)),
             Err(e) if is_retryable(&e) => self.reconnect(client, &backend, &e).await?,
             Err(e) => return Err(list_error(&e)),
         };
+        self.ensure_watch(client, peer).await;
         let specs = self
             .exposed_specs(&*backend)
             .await
             .map_err(|e| list_error(&e))?;
-        self.ensure_watch(client);
         Ok((backend, specs))
     }
 
@@ -453,37 +466,19 @@ impl<E: WireEvent> McpServer<E> {
         self.backend(client).await
     }
 
-    /// Restarts the list-changed watcher after its connection was lost,
-    /// telling the client its tools may have changed.
-    fn ensure_watch(&self, client: &str) {
-        let peer = self
-            .peer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let Some(peer) = peer else {
-            return; // not initialized yet: `on_initialized` starts it
-        };
-        if self.watching.swap(true, Ordering::SeqCst) {
+    /// Starts the list-changed watcher unless one is running, and returns
+    /// once it has subscribed (or failed to). A watcher started after an
+    /// earlier one ended (its connection was lost) first tells the client
+    /// its tools may have changed.
+    async fn ensure_watch(&self, client: &str, peer: &Peer<RoleServer>) {
+        let mut state = self.watch.lock().await;
+        if state.running {
             return;
         }
-        tokio::spawn(self.clone().watch_actions(client.to_owned(), peer, true));
-    }
-
-    /// Until the client disconnects (or the backend's connection is lost):
-    /// on every `ActionsChanged` that adds or removes an offered action,
-    /// sends `notifications/tools/list_changed`. With `reconnected`, sends
-    /// one right after subscribing.
-    async fn watch_actions(self, client: String, peer: Peer<RoleServer>, reconnected: bool) {
-        self.watch(&client, &peer, reconnected).await;
-        self.watching.store(false, Ordering::SeqCst);
-    }
-
-    async fn watch(&self, client: &str, peer: &Peer<RoleServer>, reconnected: bool) {
         let Ok(backend) = self.backends.backend(client).await else {
             return;
         };
-        let mut events = match backend.subscribe().await {
+        let events = match backend.subscribe().await {
             Ok(events) => events,
             Err(error) => {
                 tracing::debug!(%error, "cannot watch for action changes");
@@ -493,6 +488,42 @@ impl<E: WireEvent> McpServer<E> {
                 return;
             }
         };
+        let reconnected = std::mem::replace(&mut state.started, true);
+        state.running = true;
+        tokio::spawn(self.clone().watch_actions(
+            client.to_owned(),
+            peer.clone(),
+            backend,
+            events,
+            reconnected,
+        ));
+    }
+
+    /// Until the client disconnects (or the backend's connection is lost):
+    /// on every `ActionsChanged` in `events` that adds or removes an offered
+    /// action, sends `notifications/tools/list_changed`. With
+    /// `reconnected`, sends one first.
+    async fn watch_actions(
+        self,
+        client: String,
+        peer: Peer<RoleServer>,
+        backend: Arc<DynBackend<E>>,
+        events: EventStream<E>,
+        reconnected: bool,
+    ) {
+        self.watch(&client, &peer, &backend, events, reconnected)
+            .await;
+        self.watch.lock().await.running = false;
+    }
+
+    async fn watch(
+        &self,
+        client: &str,
+        peer: &Peer<RoleServer>,
+        backend: &Arc<DynBackend<E>>,
+        mut events: EventStream<E>,
+        reconnected: bool,
+    ) {
         if reconnected && let Err(error) = peer.notify_tool_list_changed().await {
             tracing::debug!(%error, "cannot send tools/list_changed; client gone");
             return;
@@ -512,7 +543,7 @@ impl<E: WireEvent> McpServer<E> {
                     // The connection is gone (a daemon restart): the next
                     // request reconnects and restarts this watcher.
                     None => {
-                        self.backends.lost(client, &backend).await;
+                        self.backends.lost(client, backend).await;
                         return;
                     }
                 },
@@ -596,8 +627,7 @@ impl<E: WireEvent> ServerHandler for McpServer<E> {
             .map(|info| info.client_info.name.clone())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| UNKNOWN_CLIENT.to_owned());
-        self.watching.store(true, Ordering::SeqCst);
-        tokio::spawn(self.clone().watch_actions(client, peer, false));
+        self.ensure_watch(&client, &peer).await;
     }
 
     async fn list_tools(
@@ -606,7 +636,9 @@ impl<E: WireEvent> ServerHandler for McpServer<E> {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         self.read_groups(&context)?;
-        let (_, specs) = self.backend_and_specs(&client_name(&context)).await?;
+        let (_, specs) = self
+            .backend_and_specs(&client_name(&context), &context.peer)
+            .await?;
         Ok(ListToolsResult::with_all_items(
             specs
                 .iter()
@@ -622,7 +654,7 @@ impl<E: WireEvent> ServerHandler for McpServer<E> {
     ) -> Result<CallToolResponse, ErrorData> {
         self.read_groups(&context)?;
         let client = client_name(&context);
-        let (backend, specs) = self.backend_and_specs(&client).await?;
+        let (backend, specs) = self.backend_and_specs(&client, &context.peer).await?;
         let id = action_id(&request.name);
         let Some(spec) = specs.iter().find(|s| s.id.as_str() == id) else {
             return Err(ErrorData::invalid_params(
@@ -662,7 +694,7 @@ impl<E: WireEvent> ServerHandler for McpServer<E> {
             && is_retryable(error)
         {
             let backend = self.reconnect(&client, &backend, error).await?;
-            self.ensure_watch(&client);
+            self.ensure_watch(&client, &context.peer).await;
             outcome = run(backend, invocation).await;
         }
         Ok(match outcome {
