@@ -136,6 +136,10 @@ release = false
 name = "quarry-daemon"
 release = false
 
+[[package]]
+name = "quarry-app"
+release = false
+
 # The Windlass example app (examples/notes): never released.
 [[package]]
 name = "windlass-example-notes"
