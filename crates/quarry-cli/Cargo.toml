@@ -25,6 +25,8 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "
 tracing.workspace = true
 windlass-cli = { path = "../windlass-cli", features = ["clap"] }
 windlass-core = { path = "../windlass-core" }
+# Opt-in: `quarry docs export` (reference pages under docs/generated/quarry).
+windlass-docs = { path = "../windlass-docs", features = ["command"] }
 windlass-keychain = { path = "../windlass-keychain" }
 windlass-mcp = { path = "../windlass-mcp" }
 windlass-protocol = { path = "../windlass-protocol" }

@@ -78,6 +78,10 @@ pub enum Command {
     Schema(SchemaArgs),
     /// Run, explain, save and list SQL.
     Query(QueryArgs),
+    /// The reference docs (`docs export --out DIR`): opt-in, from
+    /// `windlass-docs`.
+    #[command(hide = true)]
+    Docs(windlass_docs::command::DocsArgs),
     /// `actions`, `call`, `daemon`, `approvals`, `policy`, `mcp`, `setup`,
     /// `completions`: the kernel's (`windlass_cli::commands`).
     #[command(flatten)]

@@ -42,10 +42,18 @@ pub enum WorkspaceError {
     Io(#[from] io::Error),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// `notes.toml`: marks a workspace's root.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 struct Manifest {
+    /// A stable id, made by `notes init`.
     id: String,
+    /// The workspace's name.
     name: String,
+}
+
+/// The JSON Schema of `notes.toml` (for the reference docs).
+pub fn manifest_schema() -> serde_json::Value {
+    windlass_core::action::input_schema_for::<Manifest>()
 }
 
 /// One note: its id (the file name without `.md`), front matter and body.

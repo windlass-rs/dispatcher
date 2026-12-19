@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The workspace manifest. Its presence marks the workspace root.",
+  "properties": {
+    "defaults": {
+      "default": {
+        "row_limit": 500,
+        "timeout_ms": 30000
+      },
+      "description": "`[defaults]` of `quarry.toml`.",
+      "properties": {
+        "row_limit": {
+          "default": 500,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timeout_ms": {
+          "default": 30000,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "id": {
+      "description": "Stable id; keys the workspace's passwords in the secret store.",
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "Manifest",
+  "type": "object",
+  "x-windlass-file": "quarry.toml"
+}

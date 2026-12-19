@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One database connection. Its name is the file name without the extension; its password is never in the file (`quarry connection password NAME`).",
+  "properties": {
+    "database": {
+      "description": "Postgres: database name.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "engine": {
+      "description": "A database engine.",
+      "enum": [
+        "sqlite",
+        "postgres"
+      ],
+      "type": "string"
+    },
+    "host": {
+      "description": "Postgres: server host.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "path": {
+      "description": "SQLite: the database file, relative to the workspace root (or\nabsolute); `:memory:` for a throwaway database.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "port": {
+      "description": "Postgres: server port (default 5432).",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "sslmode": {
+      "description": "Postgres: `disable`, `prefer` (default), `require`, `verify-ca`,\n`verify-full`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tags": {
+      "default": [],
+      "description": "Free-form labels. `prod` makes every agent call on this connection\nask first.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "user": {
+      "description": "Postgres: user name. For connections agents use, a read-only\ndatabase role is recommended (crate README, \"Safety, in layers\"):\nwhat the database refuses, no approval can let through.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "engine"
+  ],
+  "title": "ConnectionFile",
+  "type": "object",
+  "x-windlass-file": "connections/*.toml"
+}

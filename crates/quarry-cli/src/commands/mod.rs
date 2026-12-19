@@ -11,12 +11,15 @@ pub mod workspace;
 
 use std::path::{Path, PathBuf};
 
+use quarry_core::ConnectionFile;
 use quarry_core::QuarryEvent;
 use quarry_core::workspace::find_root;
 use serde_json::Value;
 use windlass_cli::backend::DynBackend;
 use windlass_cli::{Code, Detection};
-use windlass_core::action::{ActionError, Caller, Invocation};
+use windlass_core::action::{ActionError, Caller, Invocation, input_schema_for};
+use windlass_docs::FileSchema;
+use windlass_docs::command::DocsConfig;
 
 use crate::backend::{QuarryApp, app};
 use crate::cli::{Cli, Command, GlobalArgs};
@@ -31,6 +34,9 @@ pub fn run(cli: &Cli) -> anyhow::Result<Code> {
             command,
         );
     }
+    if let Command::Docs(args) = &cli.command {
+        return windlass_docs::command::run::<_, Cli>(&QuarryApp, &docs(), args);
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -42,9 +48,33 @@ pub fn run(cli: &Cli) -> anyhow::Result<Code> {
             Command::Schema(args) => schema::run(&ctx, args).await,
             Command::Query(args) => query::run(&ctx, args).await,
             Command::Workspace(args) => workspace::run(&ctx, args).await,
-            Command::Standard(_) => unreachable!("handled above"),
+            Command::Standard(_) | Command::Docs(_) => unreachable!("handled above"),
         }
     })
+}
+
+/// What the reference documents beyond actions and commands: the
+/// workspace's files.
+fn docs() -> DocsConfig {
+    use quarry_core::workspace::{CONNECTIONS_DIR, MANIFEST_FILE, Manifest};
+    DocsConfig {
+        files: vec![
+            FileSchema::new(
+                "manifest",
+                MANIFEST_FILE,
+                "The workspace manifest. Its presence marks the workspace root.",
+                input_schema_for::<Manifest>(),
+            ),
+            FileSchema::new(
+                "connection",
+                format!("{CONNECTIONS_DIR}/*.toml"),
+                "One database connection. Its name is the file name without the extension; \
+                 its password is never in the file (`quarry connection password NAME`).",
+                input_schema_for::<ConnectionFile>(),
+            ),
+        ],
+        ..DocsConfig::default()
+    }
 }
 
 /// The workspace: `--workspace` (or `$QUARRY_WORKSPACE`), else the

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The workspace manifest. Its presence marks the workspace root.",
+  "properties": {
+    "id": {
+      "description": "A stable id, made by `notes init`.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The workspace's name.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "Manifest",
+  "type": "object",
+  "x-windlass-file": "notes.toml"
+}
