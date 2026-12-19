@@ -293,6 +293,25 @@ pub fn find_in(dir: &Path, name: &str) -> Option<AppEntry> {
     discover_in(dir).into_iter().find(|e| e.name == name)
 }
 
+/// App `name`'s entry in the discovery directory as written, without
+/// checking that it is live; `None` when there is none (or it isn't a valid
+/// entry of a known format).
+pub fn entry(name: &str) -> Option<AppEntry> {
+    let dir = apps_dir()?;
+    entry_in(&dir, name)
+}
+
+/// [`entry`] in `dir`.
+pub fn entry_in(dir: &Path, name: &str) -> Option<AppEntry> {
+    if !valid_app_name(name) {
+        return None;
+    }
+    let bytes = fs::read(entry_path(dir, name)).ok()?;
+    serde_json::from_slice::<AppEntry>(&bytes)
+        .ok()
+        .filter(|e| e.format == ENTRY_FORMAT && e.name == name)
+}
+
 /// Whether the entry's daemon still runs: its process exists and its socket
 /// accepts a connection.
 pub fn is_live(entry: &AppEntry) -> bool {

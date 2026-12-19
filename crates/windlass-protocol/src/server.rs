@@ -26,9 +26,10 @@ use crate::build_info::BuildInfo;
 use crate::frame::{Frame, read_frame};
 use crate::identity::AppIdentity;
 use crate::wire::{
-    self, CancelJobResult, CancelRequestParams, Capabilities, DaemonStatus, DetachedResult, Empty,
-    IdleShutdown, InitializeParams, InitializeResult, InvokeParams, JobParams, PROTOCOL_VERSION,
-    RpcError, ServerInfo, SubscribeParams, error_codes, methods, notifications,
+    self, CancelJobResult, CancelRequestParams, Capabilities, ClientKind, DaemonStatus,
+    DetachedResult, Empty, IdleShutdown, InitializeParams, InitializeResult, InvokeParams,
+    JobParams, PROTOCOL_VERSION, RpcError, ServerInfo, SubscribeParams, error_codes, methods,
+    notifications,
 };
 
 /// How long connections get to finish (flush responses, let cancelled work
@@ -361,6 +362,7 @@ impl<B: ?Sized> Conn<B> {
 
 async fn connection<B: Backend + ?Sized>(stream: UnixStream, shared: Arc<Shared<B>>) {
     let (id, flags) = shared.config.stats.register();
+    let peer = peer_pid(&stream);
     let (read, write) = stream.into_split();
     let (out, out_rx) = mpsc::channel(shared.config.write_queue.max(1));
     let writer = tokio::spawn(write_loop(write, out_rx));
@@ -437,7 +439,7 @@ async fn connection<B: Backend + ?Sized>(stream: UnixStream, shared: Arc<Shared<
         // `initialize` runs inline so the caller is fixed before the next
         // message is read.
         if method == methods::INITIALIZE {
-            let result = initialize(&shared, &mut caller, &flags, params);
+            let result = initialize(&shared, &mut caller, &flags, peer, params);
             conn.respond(&id, result).await;
             continue;
         }
@@ -507,10 +509,57 @@ async fn write_loop(mut write: OwnedWriteHalf, mut rx: mpsc::Receiver<Vec<u8>>) 
     let _ = write.shutdown().await;
 }
 
+/// The pid of the process on the other end of `stream`, from the kernel
+/// (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS); `None` elsewhere or
+/// when it can't be read.
+fn peer_pid(stream: &UnixStream) -> Option<u32> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let pid = nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials)
+        .ok()
+        .map(|c| c.pid());
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let pid = nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::LocalPeerPid).ok();
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    )))]
+    let pid: Option<i32> = {
+        let _ = stream;
+        None
+    };
+    pid.and_then(|p| u32::try_from(p).ok())
+}
+
+/// Checks a [`ClientKind::App`] handshake: the connecting process must be
+/// the one the named app's discovery entry names (`crate::mesh`), so only
+/// that app's daemon can run here as `app:<name>`.
+fn verify_app(name: &str, peer: Option<u32>) -> Result<(), RpcError> {
+    let refuse = |why: String| {
+        Err(RpcError::new(
+            error_codes::APP_NOT_VERIFIED,
+            format!("cannot connect as app {name:?}: {why}"),
+        ))
+    };
+    let Some(peer) = peer else {
+        return refuse("the connecting process can't be identified on this system".into());
+    };
+    match crate::mesh::entry(name) {
+        None => refuse("no such app is advertised on the mesh".into()),
+        Some(entry) if entry.pid != peer => refuse(format!(
+            "the connecting process (pid {peer}) is not its daemon (pid {})",
+            entry.pid
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
 fn initialize<B: Backend + ?Sized>(
     shared: &Shared<B>,
     caller: &mut Option<(Caller, Option<PathBuf>)>,
     flags: &ConnFlags,
+    peer: Option<u32>,
     params: Option<Value>,
 ) -> Result<Value, RpcError> {
     if caller.is_some() {
@@ -529,6 +578,9 @@ fn initialize<B: Backend + ?Sized>(
             ),
         )
         .with_data(json!({ "supported": [PROTOCOL_VERSION] })));
+    }
+    if params.client.kind == ClientKind::App {
+        verify_app(&params.client.name, peer)?;
     }
     let derived = params.client.caller();
     *caller = Some((derived.clone(), params.client.root.clone()));

@@ -131,14 +131,63 @@ impl Action for ItemAdd {
     }
 }
 
-/// The user's clients run anything; everyone else may read, and is asked
-/// before a write.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct RelayInput {
+    /// The app to add the item to.
+    pub app: String,
+    /// The item.
+    pub text: String,
+}
+
+/// This app's identity, for its cross-app calls.
+#[derive(Debug, Clone, Copy)]
+pub struct Me(pub AppIdentity);
+
+/// `item.relay`: adds an item in another app, through that app's daemon
+/// (`mesh::connect`, so it runs there as `app:<this app>`). Must run in
+/// this app's daemon: only the advertised daemon may connect as the app.
+#[derive(Debug)]
+pub struct ItemRelay;
+
+impl Action for ItemRelay {
+    const ID: &'static str = "item.relay";
+    const TITLE: &'static str = "Relay Item";
+    const DESCRIPTION: &'static str = "Adds an item in another app.";
+    const SIDE_EFFECT: SideEffect = SideEffect::External;
+    type Input = RelayInput;
+    type Output = AddOutput;
+
+    fn run(
+        &self,
+        cx: ActionContext,
+        input: RelayInput,
+    ) -> BoxFuture<'static, Result<AddOutput, ActionError>> {
+        async move {
+            let me = cx.service::<Me>()?.0;
+            let client = windlass_protocol::mesh::connect(&input.app, &me)
+                .await
+                .map_err(|e| ActionError::failed(e.to_string()))?;
+            client.call::<ItemAdd>(AddInput { text: input.text }).await
+        }
+        .boxed()
+    }
+}
+
+/// The user's clients run anything; callers matching `trusted` (caller
+/// patterns, the policy engine's `caller_matches`) too; everyone else may
+/// read, and is asked before a write.
 #[derive(Debug, Default)]
-pub struct ReadFreely;
+pub struct ReadFreely {
+    pub trusted: Vec<String>,
+}
 
 impl ApprovalPolicy for ReadFreely {
     fn check(&self, caller: &Caller, spec: &ActionSpec, _input: &Value) -> Decision {
-        if caller.acts_for_user() || spec.side_effect == SideEffect::Read {
+        let trusted = self
+            .trusted
+            .iter()
+            .any(|p| windlass_core::policy::caller_matches(p, caller));
+        if trusted || caller.acts_for_user() || spec.side_effect == SideEffect::Read {
             Decision::Allow
         } else {
             Decision::ask(format!(
@@ -150,13 +199,27 @@ impl ApprovalPolicy for ReadFreely {
     }
 }
 
-/// The registry, with `broker`.
-pub fn registry(broker: ApprovalBroker<TestApp>) -> Result<Arc<Registry<TestApp>>, RegistryError> {
+/// `identity`'s registry, with `broker`. `<PREFIX>_TRUST` (comma-separated
+/// caller patterns, `mcp:app:beta` say) names callers allowed everything.
+pub fn registry(
+    identity: AppIdentity,
+    broker: ApprovalBroker<TestApp>,
+) -> Result<Arc<Registry<TestApp>>, RegistryError> {
+    let trusted = std::env::var(identity.env_var("TRUST"))
+        .unwrap_or_default()
+        .split(',')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
     let mut builder = Registry::<TestApp>::builder()
-        .policy(ReadFreely)
+        .policy(ReadFreely { trusted })
         .approvals(broker)
-        .service(Items::default());
-    builder.register(ItemList)?.register(ItemAdd)?;
+        .service(Items::default())
+        .service(Me(identity));
+    builder
+        .register(ItemList)?
+        .register(ItemAdd)?
+        .register(ItemRelay)?;
     register_approval_actions(&mut builder)?;
     Ok(builder.build())
 }

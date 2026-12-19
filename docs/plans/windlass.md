@@ -408,7 +408,12 @@ C, then D, merging main into each branch in between.
       (`release = false`), tools named `<app>.<tool>`, and `windlass mcp
       config --client ...`. The app's panel in its desktop app is left for
       the app shell work.
-    - Cross-app calls: `mesh::connect` and `Client::call::<A>`.
+    - Cross-app calls: `mesh::connect` and `Client::call::<A>`. The
+      `app:` caller is unforgeable by agents: self-reported `app:` names
+      become `app_`, and an app connection is accepted only from the
+      daemon its discovery entry names (peer pid). Same-user processes
+      remain trusted, as with the sockets (ARCHITECTURE.md §2b,
+      "Security").
     - Tests: `crates/windlass-mesh/tests/mesh.rs`, two copies of a small
       test app (`windlass-mesh-test-app`, feature `test-app`).
 

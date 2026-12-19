@@ -49,9 +49,9 @@ pub use backend::{
 pub use build_info::{BuildInfo, Freshness};
 pub use identity::{AppIdentity, SOCKET_FILE};
 pub use wire::{
-    Capabilities, ClientInfo, ClientKind, DEFAULT_MAX_MESSAGE_BYTES, DaemonStatus, IdleShutdown,
-    InitializeResult, Lagged, PROTOCOL_VERSION, RpcError, ServerInfo, is_connection_error,
-    is_retryable,
+    APP_CALLER_PREFIX, Capabilities, ClientInfo, ClientKind, DEFAULT_MAX_MESSAGE_BYTES,
+    DaemonStatus, IdleShutdown, InitializeResult, Lagged, PROTOCOL_VERSION, RpcError, ServerInfo,
+    is_connection_error, is_retryable, reported_client_name,
 };
 
 #[cfg(unix)]

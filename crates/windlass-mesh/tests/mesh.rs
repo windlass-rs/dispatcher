@@ -18,7 +18,7 @@ use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Imple
 use rmcp::transport::TokioChildProcess;
 use serde_json::{Value, json};
 use windlass_cli::agent::HARNESS_VARS;
-use windlass_mesh::test_app::{AddInput, AddOutput, ItemAdd, ItemList, ListInput, ListOutput};
+use windlass_mesh::test_app::{AddInput, ItemAdd, ItemList, ListInput, ListOutput};
 use windlass_protocol::mesh::{self, AppEntry};
 use windlass_protocol::{ClientInfo, ClientKind};
 
@@ -91,8 +91,14 @@ impl Mesh {
 
     /// Starts `app`'s daemon in the foreground and waits for its entry.
     fn start(&mut self, app: &str) -> AppEntry {
+        self.start_with(app, &[])
+    }
+
+    /// [`start`](Self::start) with extra variables (`ALPHA_TRUST`, ...).
+    fn start_with(&mut self, app: &str, env: &[(&str, &str)]) -> AppEntry {
         let child = self
             .app(app)
+            .envs(env.iter().copied())
             .args(["daemon", "run", "--idle-timeout", "never"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -365,7 +371,9 @@ async fn one_mcp_entry_offers_every_apps_tools() {
         .unwrap();
     let client = ClientConfig::new(
         ClientCapabilities::default(),
-        Implementation::new("test-client", "1.0"),
+        // A client claiming an app's name: it runs as `app_beta`, through
+        // the proxy and the app's own server alike.
+        Implementation::new("app:beta", "1.0"),
     )
     .serve(transport)
     .await
@@ -440,7 +448,7 @@ async fn one_mcp_entry_offers_every_apps_tools() {
     assert_eq!(approval["app"], "alpha");
     assert_eq!(
         approval["caller"],
-        json!({ "kind": "mcp", "client": "test-client" })
+        json!({ "kind": "mcp", "client": "app_beta" })
     );
     let out = mesh
         .windlass()
@@ -463,68 +471,134 @@ async fn one_mcp_entry_offers_every_apps_tools() {
     mesh.stop("beta");
 }
 
+/// Answers the one pending approval (as `allow` or `deny`) once it shows
+/// up, after checking its app and caller.
+fn answer_one(mesh: &Mesh, app: &str, caller: &Value, verb: &str) {
+    let approval = wait_for(&format!("an approval in {app}"), || {
+        let list = pending(mesh);
+        (list.len() == 1).then(|| list[0].clone())
+    });
+    assert_eq!(approval["app"], app);
+    assert_eq!(&approval["caller"], caller);
+    let id = format!("{app}:{}", approval["approval_id"].as_str().unwrap());
+    let out = mesh
+        .windlass()
+        .args(["approvals", verb, &id])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_app_calls_through_the_callees_policy() {
     let mut mesh = Mesh::new();
-    let alpha = mesh.start("alpha");
+    // alpha trusts app beta (a rule `mcp:app:beta`); beta trusts nobody.
+    let alpha = mesh.start_with("alpha", &[("ALPHA_TRUST", "mcp:app:beta")]);
     mesh.start("beta");
 
-    // beta calls alpha, typed.
-    let (client, init) =
-        mesh::connect_entry(&alpha, ClientInfo::new("beta", ClientKind::App, "0.0.1"))
-            .await
-            .unwrap();
-    // The handshake says which app it reached.
+    // A real mesh call: beta's daemon adds an item in alpha, typed
+    // (`mesh::connect` + `Client::call::<ItemAdd>`), as `app:beta`, which
+    // alpha's rule allows without asking.
+    let relay = |from: &str, to: &str| {
+        mesh.app(from)
+            .args(["--daemon", "--json", "call", "item.relay", "--input"])
+            .arg(json!({ "app": to, "text": format!("from {from}") }).to_string())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let out = relay("beta", "alpha").wait_with_output().unwrap();
+    assert_eq!(json_out(&out), json!({ "count": 1 }));
+    assert!(pending(&mesh).is_empty());
+
+    // alpha calling beta: beta's policy asks, with alpha as the caller.
+    let call = relay("alpha", "beta");
+    answer_one(
+        &mesh,
+        "beta",
+        &json!({ "kind": "mcp", "client": "app:alpha" }),
+        "allow",
+    );
+    assert_eq!(
+        json_out(&call.wait_with_output().unwrap()),
+        json!({ "count": 1 })
+    );
+
+    // Forgeries. Any other process claiming to be beta is refused at the
+    // handshake: it isn't the daemon beta's entry names.
+    let err = mesh::connect_entry(&alpha, ClientInfo::new("beta", ClientKind::App, "0.0.1"))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("is not its daemon"), "{err}");
+    // An MCP-kind connection named like the app runs as `app_beta`: alpha's
+    // `mcp:app:beta` rule doesn't apply, so the write asks.
+    let (client, init) = mesh::connect_entry(
+        &alpha,
+        ClientInfo::new("app:beta", ClientKind::Mcp, "0.0.1"),
+    )
+    .await
+    .unwrap();
     assert_eq!(init.server.name, "alpha");
     assert_eq!(init.protocol_version, windlass_protocol::PROTOCOL_VERSION);
-    assert_eq!(
-        serde_json::to_value(&init.caller).unwrap(),
-        json!({ "kind": "mcp", "client": "app:beta" })
-    );
     let list: ListOutput = client.call::<ItemList>(ListInput {}).await.unwrap();
-    assert!(list.items.is_empty());
-
-    // A write asks alpha's user, with beta as the caller.
+    assert_eq!(list.items, ["from beta"]);
     let add = tokio::spawn({
         let client = client.clone();
         async move {
             client
                 .call::<ItemAdd>(AddInput {
-                    text: "from beta".into(),
+                    text: "forged".into(),
                 })
                 .await
         }
     });
-    let pending = wait_for("beta's approval in alpha", || {
-        let list = pending(&mesh);
-        (list.len() == 1).then_some(list)
-    });
-    assert_eq!(pending[0]["app"], "alpha");
-    assert_eq!(
-        pending[0]["caller"],
-        json!({ "kind": "mcp", "client": "app:beta" })
+    answer_one(
+        &mesh,
+        "alpha",
+        &json!({ "kind": "mcp", "client": "app_beta" }),
+        "deny",
     );
-    let id = pending[0]["approval_id"].as_str().unwrap();
-    let out = mesh
-        .windlass()
-        .args(["approvals", "allow"])
-        .arg(format!("alpha:{id}"))
-        .output()
+    assert!(add.await.unwrap().is_err());
+    drop(client);
+
+    // The same over alpha's own MCP server (stdio).
+    let mut cmd = mesh.app("alpha");
+    cmd.arg("mcp").stderr(Stdio::null());
+    let (transport, _) = TokioChildProcess::builder(tokio::process::Command::from(cmd))
+        .stderr(Stdio::null())
+        .spawn()
         .unwrap();
-    assert!(out.status.success(), "{}", text(&out));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("by mcp:app:beta"));
-    let added: AddOutput = add.await.unwrap().unwrap();
-    assert_eq!(added, AddOutput { count: 1 });
+    let mcp = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("app:beta", "1.0"),
+    )
+    .serve(transport)
+    .await
+    .unwrap();
+    let peer = mcp.peer().clone();
+    let add = tokio::spawn(async move {
+        let mut params = CallToolRequestParams::new("item.add");
+        params.arguments = json!({ "text": "forged" }).as_object().cloned();
+        peer.call_tool(params).await
+    });
+    answer_one(
+        &mesh,
+        "alpha",
+        &json!({ "kind": "mcp", "client": "app_beta" }),
+        "deny",
+    );
+    assert_eq!(add.await.unwrap().unwrap().is_error, Some(true));
+    mcp.cancel().await.unwrap();
 
     // A wrong app on the entry's socket is refused.
     let mut wrong = alpha.clone();
     wrong.name = "gamma".into();
-    let err = mesh::connect_entry(&wrong, ClientInfo::new("beta", ClientKind::App, "0.0.1"))
+    let err = mesh::connect_entry(&wrong, ClientInfo::new("beta", ClientKind::Mcp, "0.0.1"))
         .await
         .unwrap_err();
     assert!(matches!(err, mesh::MeshError::WrongApp { .. }), "{err}");
 
-    drop(client);
     mesh.stop("alpha");
     mesh.stop("beta");
 }

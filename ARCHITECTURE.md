@@ -628,6 +628,32 @@ and every piece is opt-in.
   sees `Caller::Mcp { client: "app:<from>" }` (rules: `mcp:app:<from>`,
   `mcp`, `any-agent`), so a call from another app is asked like any agent's
   and audited in the callee.
+- **Security: who may be `app:<name>`.** A caller name is normally
+  self-reported (an MCP client's `clientInfo.name`, a `ClientInfo.name`), so
+  the `app:` namespace is reserved and checked by the kernel:
+  - Every self-reported name starting with `app:` is rewritten to `app_`
+    (`windlass_protocol::reported_client_name`): in the handshake for
+    `mcp` connections, in `windlass-mcp`'s server over stdio and HTTP
+    (`caller_name`), and in the `windlass mcp` proxy. A client called
+    `app:quarry` runs as `mcp:app_quarry`, which no `mcp:app:quarry` rule
+    matches.
+  - Only a `ClientKind::App` connection runs as `app:<name>`, and the
+    daemon accepts one only from the process that `<name>`'s discovery
+    entry names: the socket peer's pid, read from the kernel
+    (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS), must equal the
+    entry's `pid`. Otherwise `initialize` fails with `-32005`
+    (`APP_NOT_VERIFIED`). Elsewhere the peer can't be identified, so app
+    connections are refused. So only an app's advertised daemon can make
+    cross-app calls (`mesh::connect` from its action handlers), not its
+    CLI or another program.
+  - Residual risk: the discovery directory and every socket are the
+    user's own (0700), so a process running as the same user can still
+    write a false entry naming its own pid, or start a daemon under an
+    app's name, and then pass as that app. That is the trust boundary the
+    sockets already have: such a process can connect as the user's CLI
+    (`Caller::Cli`, which skips the rules entirely) anyway. Rules for
+    `mcp:app:<name>` protect against agents and MCP clients, not against
+    code running as the user.
 
 ## 3. Async model
 
@@ -5328,7 +5354,9 @@ client, Quarry. Plan and waves: `docs/plans/windlass.md`.
     kernel's config writer.
   - *Cross-app calls:* `mesh::connect(app, &from_identity)` and
     `Client::call::<A>`; the callee sees `Caller::Mcp { client:
-    "app:<from>" }` (`ClientKind::App`). No new `Caller` variant: it would
+    "app:<from>" }` (`ClientKind::App`), only after checking the peer pid
+    against `<from>`'s discovery entry; self-reported `app:` names are
+    rewritten to `app_` everywhere (§2b, "Security"). No new `Caller` variant: it would
     change the `approval.*` schemas every app publishes, Dispatcher's
     generated reference among them.
   - *Cross-app policy* is designed, not built (docs/plans/windlass.md,

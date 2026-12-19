@@ -313,11 +313,13 @@ impl ServerHandler for MeshProxy {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
         context.peer.set_peer_info(request.clone());
+        // Never in the reserved `app:` namespace: a client can't pass for
+        // an app through the proxy (each app's server checks it too).
         let name = request.client_info.name.trim();
         self.state.lock().await.client = if name.is_empty() {
             UNKNOWN_CLIENT.to_owned()
         } else {
-            name.to_owned()
+            windlass_protocol::reported_client_name(name)
         };
         *self.outer.lock().unwrap_or_else(PoisonError::into_inner) = Some(context.peer.clone());
         self.refresh().await;

@@ -27,11 +27,17 @@ impl AppRuntime for Runtime {
     }
 
     fn embedded_registry(&self, _root: Option<&Path>) -> anyhow::Result<Arc<Registry<TestApp>>> {
-        Ok(test_app::registry(ApprovalBroker::no_responder())?)
+        Ok(test_app::registry(
+            APP.identity,
+            ApprovalBroker::no_responder(),
+        )?)
     }
 
     fn daemon_registry(&self) -> anyhow::Result<Arc<Registry<TestApp>>> {
-        Ok(test_app::registry(ApprovalBroker::interactive())?)
+        Ok(test_app::registry(
+            APP.identity,
+            ApprovalBroker::interactive(),
+        )?)
     }
 
     fn mcp_product(&self) -> Arc<McpProduct> {

@@ -32,7 +32,7 @@ pub mod tools;
 pub use product::{CONFIG_FILE, McpProduct, config_env, config_path, config_path_with};
 pub use server::{
     BackendProvider, Connect, DynBackend, McpServer, PerClientBackend, SharedBackend,
-    UNKNOWN_CLIENT,
+    UNKNOWN_CLIENT, caller_name,
 };
 pub use tools::{GroupSet, HiddenActions, Text, ToolCatalog, ToolGroupDef};
 
