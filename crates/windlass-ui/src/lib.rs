@@ -11,14 +11,28 @@
 //! - [`status`]: status-bar pieces (the backend lamp, the approvals badge).
 //! - [`grid`]: a data grid's model (columns, rows of JSON values, TSV and
 //!   JSON copies); its widget is [`ui::grid`].
+//! - [`connection`]: the app's handle on its backend ([`AppConnection`]):
+//!   the daemon first (started with the product's CLI, replaced when
+//!   outdated), else an embedded registry; switchable at runtime.
+//! - [`runtime`]: the tokio side of a GPUI app ([`RuntimeBackend`] runs a
+//!   backend's calls on a runtime it owns).
+//! - [`settings`]: the settings frame: where actions run (daemon or
+//!   embedded, with the switch), the product's paths, and the app's own
+//!   sections.
 //!
 //! The app reaches its backend through an [`ActionClient`].
 
 pub mod approvals;
+pub mod connection;
 pub mod grid;
 pub mod palette;
+pub mod runtime;
+pub mod settings;
 pub mod status;
 pub mod ui;
+
+pub use connection::AppConnection;
+pub use runtime::RuntimeBackend;
 
 use futures::future::BoxFuture;
 use serde_json::Value;

@@ -4,45 +4,22 @@
 //!
 //! `QUARRY_SECRETS` picks the store: `keychain` (default; then
 //! `QUARRY_SECRET_*` variables), `env` (variables only) or `memory`
-//! (nothing persists; tests).
+//! (nothing persists; tests). The kernel's
+//! `windlass_keychain::product_secret_store` does the picking, through
+//! [`quarry_daemon::secret_store`], which the desktop app uses too.
 
-use std::sync::Arc;
-
-use quarry_core::secrets::EnvSecretStore;
-use quarry_daemon::QUARRY;
-use windlass_core::secrets::{MemorySecretStore, SecretStore};
-use windlass_keychain::{KeychainSecretStore, secret_chain};
-
-/// Picks the store: see the module docs.
-pub const SECRETS_ENV: &str = "QUARRY_SECRETS";
-
-/// The secret store for this process.
-pub fn secret_store() -> Arc<dyn SecretStore> {
-    let env: Arc<dyn SecretStore> = Arc::new(EnvSecretStore::new());
-    match std::env::var(SECRETS_ENV).ok().as_deref() {
-        Some("memory") => Arc::new(MemorySecretStore::new()),
-        Some("env") => env,
-        _ => match KeychainSecretStore::platform(QUARRY.keychain_service) {
-            Ok(keychain) => Arc::new(secret_chain(Ok(keychain), env, EnvSecretStore::PREFIX)),
-            Err(e) => {
-                eprintln!(
-                    "quarry: the OS keychain is unavailable ({e}); passwords come only from \
-                     QUARRY_SECRET_* variables"
-                );
-                env
-            }
-        },
-    }
-}
+pub use quarry_daemon::secret_store;
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use keyring_core::Entry;
-    use windlass_core::secrets::{Secret, SecretKey};
+    use std::sync::Arc;
 
-    use super::*;
+    use keyring_core::Entry;
+    use quarry_daemon::QUARRY;
+    use windlass_core::secrets::{Secret, SecretKey, SecretStore as _};
+    use windlass_keychain::KeychainSecretStore;
 
     /// Passwords stay where earlier builds put them.
     #[test]

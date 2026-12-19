@@ -17,10 +17,13 @@ use gpui::{
 };
 use quarry_core::{
     QuarryEvent,
-    actions::{QueryExplainOutput, QueryRunOutput, QuerySaveOutput},
+    actions::{QueryExplainOutput, QueryGetOutput, QueryRunOutput, QuerySaveOutput},
 };
 use serde_json::{Value, json};
-use windlass_core::action::{ActionError, ActionSpec, SideEffect};
+use windlass_core::{
+    action::{ActionError, ActionSpec, SideEffect},
+    known_roots::ListKnownRootsOutput,
+};
 use windlass_ui::{
     approvals::{ApprovalEvent, ApprovalStack},
     palette::{Palette, PaletteChosen, skeleton},
@@ -37,14 +40,14 @@ use crate::{
     editor::{EditorEvent, SqlEditor},
     palette::{self as commands, Command, InputContext, UiCommand},
     results::{Results, ResultsEvent},
-    settings::{Settings, SettingsEvent},
+    settings::{self, SettingsEvent},
     sidebar::{ActiveConnection, Sidebar, SidebarEvent},
     ui::{self, ActiveTheme as _, Button, ButtonVariants as _, IconName, NoticeKind, Sizable as _},
 };
 
 /// Starts the app and opens the main window. Returns when the app quits.
 pub fn run() {
-    let api = match Api::connect(&format!("app-{}", std::process::id())) {
+    let api = match crate::api::connect(&format!("app-{}", std::process::id())) {
         Ok(api) => api,
         Err(e) => {
             eprintln!("quarry: {e}");
@@ -64,7 +67,8 @@ pub fn run() {
 
 /// The tree's workspaces at startup: the first argument (or
 /// `QUARRY_WORKSPACE`, or the one around the current directory) first, then
-/// the ones shown last time and the ones approved for agents.
+/// the ones shown last time. The ones approved for agents follow once
+/// `workspace.list` answers ([`QuarryApp::load_known_workspaces`]).
 fn startup_workspaces() -> Vec<PathBuf> {
     let first = std::env::args_os()
         .nth(1)
@@ -76,12 +80,8 @@ fn startup_workspaces() -> Vec<PathBuf> {
                 .ok()
                 .and_then(|cwd| quarry_core::workspace::find_root(&cwd))
         });
-    let known = quarry_daemon::known_workspaces()
-        .list()
-        .into_iter()
-        .map(|k| PathBuf::from(k.root));
     let mut roots: Vec<PathBuf> = Vec::new();
-    for root in first.into_iter().chain(config::workspaces()).chain(known) {
+    for root in first.into_iter().chain(config::workspaces()) {
         if !roots.contains(&root) {
             roots.push(root);
         }
@@ -213,7 +213,39 @@ impl QuarryApp {
             _events: events,
         };
         this.load_specs(cx);
+        this.load_known_workspaces(cx);
         this
+    }
+
+    /// Adds the workspaces the user approved for agents (`workspace.list`)
+    /// to the tree, collapsed, after the ones it shows.
+    fn load_known_workspaces(&mut self, cx: &mut Context<Self>) {
+        let list = self
+            .api
+            .call::<ListKnownRootsOutput>("workspace.list", json!({}));
+        let task = cx.spawn(async move |this, cx| {
+            let Ok(list) = list.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let shown: Vec<PathBuf> = this
+                    .sidebar
+                    .read(cx)
+                    .roots()
+                    .iter()
+                    .map(|r| std::fs::canonicalize(r).unwrap_or_else(|_| r.clone()))
+                    .collect();
+                for known in list.workspaces {
+                    let root = PathBuf::from(known.root);
+                    if !shown.contains(&root) {
+                        this.sidebar
+                            .update(cx, |s, cx| s.add_workspace(root, false, cx));
+                    }
+                }
+            })
+            .ok();
+        });
+        self.push(task);
     }
 
     fn load_specs(&mut self, cx: &mut Context<Self>) {
@@ -274,13 +306,8 @@ impl QuarryApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            QuarryEvent::Kernel(event) => {
-                self.approvals
-                    .update(cx, |a, cx| a.on_event(event, window, cx));
-            }
-            QuarryEvent::Quarry(_) => {}
-        }
+        self.approvals
+            .update(cx, |a, cx| a.on_event(event, window, cx));
     }
 
     fn on_sidebar_event(
@@ -526,29 +553,37 @@ impl QuarryApp {
         self.push(task);
     }
 
-    /// Opens a saved query in the editor. Quarry has no action that returns
-    /// a saved query's SQL (`query.run` takes the name), so the file is read
-    /// here, read-only (docs/plans/quarry-friction.md).
+    /// Opens a saved query in the editor (`query.get`).
     fn open_query(&mut self, root: &Path, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let sql = quarry_core::Workspace::open(root).and_then(|w| w.saved_query(name));
-        match sql {
-            Ok(sql) => {
-                let name = name.to_owned();
-                self.editor
-                    .update(cx, |e, cx| e.set_text(sql, Some(name), window, cx));
-                let editor = self.editor.clone();
-                window.defer(cx, move |window, cx| {
-                    let focus = gpui::Focusable::focus_handle(editor.read(cx).editor.read(cx), cx);
-                    focus.focus(window, cx);
-                });
-            }
-            Err(e) => self.notify(
-                NoticeKind::Error,
-                format!("Cannot open {name}: {e}"),
-                window,
-                cx,
-            ),
-        }
+        let call = self.api.call::<QueryGetOutput>(
+            "query.get",
+            json!({ "workspace": root_arg(root), "name": name }),
+        );
+        let name = name.to_owned();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let result = call.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(query) => {
+                    this.editor.update(cx, |e, cx| {
+                        e.set_text(query.sql, Some(query.name), window, cx)
+                    });
+                    let editor = this.editor.clone();
+                    window.defer(cx, move |window, cx| {
+                        let focus =
+                            gpui::Focusable::focus_handle(editor.read(cx).editor.read(cx), cx);
+                        focus.focus(window, cx);
+                    });
+                }
+                Err(e) => this.notify(
+                    NoticeKind::Error,
+                    format!("Cannot open {name}: {}", error_text(&e)),
+                    window,
+                    cx,
+                ),
+            })
+            .ok();
+        });
+        self.push(task);
     }
 
     // ---- Workspaces ------------------------------------------------------
@@ -716,7 +751,8 @@ impl QuarryApp {
     }
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = cx.new(|cx| Settings::new(self.api.clone(), cx));
+        let api = self.api.clone();
+        let settings = cx.new(|cx| settings::new(api, cx));
         cx.subscribe_in(
             &settings,
             window,

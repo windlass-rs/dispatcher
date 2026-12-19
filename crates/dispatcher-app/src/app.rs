@@ -520,31 +520,9 @@ impl DispatcherApp {
             return;
         }
         match &event {
-            Event::ApprovalRequested {
-                approval_id,
-                caller,
-                action,
-                summary,
-                input,
-                created_ms,
-                expires_ms,
-                grantable,
-                grant_scope,
-                context,
-                invocation_id,
-            } => {
-                let approval = PendingApproval {
-                    approval_id: approval_id.clone(),
-                    caller: caller.clone(),
-                    action: action.clone(),
-                    summary: summary.clone(),
-                    input: input.clone(),
-                    created_ms: *created_ms,
-                    expires_ms: *expires_ms,
-                    grantable: *grantable,
-                    grant_scope: grant_scope.clone(),
-                    context: context.clone(),
-                    invocation_id: *invocation_id,
+            Event::ApprovalRequested { approval_id, .. } => {
+                let Some(approval) = windlass_ui::approvals::pending_from_event(&event) else {
+                    return;
                 };
                 let consent = approval.is_consent();
                 self.approvals

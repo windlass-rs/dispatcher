@@ -9,9 +9,12 @@
 //! kernel's own type is the default.
 //!
 //! Kernel code that doesn't know the product's type emits through
-//! [`EventSink`], which every [`EventBus`] implements.
+//! [`EventSink`], which every [`EventBus`] implements. Code that reads
+//! events without knowing the product's type (an app shell's approval
+//! cards) takes them through [`KernelEventView`].
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -131,6 +134,25 @@ pub enum Event {
     },
 }
 
+/// A product's event, seen as the kernel's: the kernel [`Event`] it
+/// carries, if it is one. Implement it on a product's event type so code
+/// that only knows the kernel (an app shell's approval stack) takes that
+/// product's events as they come, without a JSON round trip.
+///
+/// A product whose enum wraps the kernel's (`Kernel(Event)`) borrows it; a
+/// flat enum that repeats the kernel's variants rebuilds the one asked
+/// about (`Cow::Owned`).
+pub trait KernelEventView {
+    /// The kernel event this is; `None` for a product's own events.
+    fn kernel_event(&self) -> Option<Cow<'_, Event>>;
+}
+
+impl KernelEventView for Event {
+    fn kernel_event(&self) -> Option<Cow<'_, Event>> {
+        Some(Cow::Borrowed(self))
+    }
+}
+
 /// Where kernel code reports its [`Event`]s without knowing the product's
 /// event type. Every [`EventBus`] is one; it converts the event into its
 /// item type. `Any` lets a product get its own bus back
@@ -245,6 +267,27 @@ mod tests {
         fn from(event: Event) -> Self {
             Self::Kernel(Box::new(event))
         }
+    }
+
+    impl KernelEventView for AppEvent {
+        fn kernel_event(&self) -> Option<Cow<'_, Event>> {
+            match self {
+                Self::Kernel(event) => Some(Cow::Borrowed(event)),
+                Self::Saved => None,
+            }
+        }
+    }
+
+    #[test]
+    fn a_product_event_shows_its_kernel_event() {
+        let changed = Event::ActionsChanged {
+            added: vec![],
+            removed: vec![],
+        };
+        let wrapped = AppEvent::from(changed.clone());
+        assert_eq!(wrapped.kernel_event().as_deref(), Some(&changed));
+        assert_eq!(AppEvent::Saved.kernel_event(), None);
+        assert_eq!(changed.kernel_event().as_deref(), Some(&changed));
     }
 
     #[test]

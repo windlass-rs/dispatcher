@@ -55,6 +55,17 @@ impl From<KernelEvent> for QuarryEvent {
     }
 }
 
+/// The kernel's events, for code that only knows those (the app shell's
+/// approval cards).
+impl windlass_core::events::KernelEventView for QuarryEvent {
+    fn kernel_event(&self) -> Option<std::borrow::Cow<'_, KernelEvent>> {
+        match self {
+            Self::Kernel(event) => Some(std::borrow::Cow::Borrowed(event)),
+            Self::Quarry(_) => None,
+        }
+    }
+}
+
 /// Quarry's own events, tagged like the kernel's (`{"type": "..."}`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
