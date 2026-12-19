@@ -9,6 +9,8 @@
 //! widgets only it needs; that module is then the app's only other place
 //! that imports `gpui-component`.
 
+pub mod grid;
+
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
