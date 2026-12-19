@@ -47,7 +47,8 @@ The brief named the crates `dispatch-*`. On crates.io, `dispatch` and
 crates/
   windlass-core/        the Windlass kernel (§15): action registry, approvals broker, audit (and the JSONL file sink with rotation), jobs, event bus, secret stores (memory, chain, the product's env variables), comment-preserving TOML writes. Product-neutral; depends on no workspace crate.
   windlass-keychain/    the OS keychain as a secret store (§5, Secrets): keyring-core and the per-OS stores, service prefix from the product. Depends only on windlass-core.
-  windlass-cli/         CLI conventions (§8, §8b, §15 "App runtime"): coding-agent detection, exit codes and `run_main`, user-only refusals, daemon wiring (spawn, connect, build checks, backend choice, client roots), `daemon start|stop|status` and a standard `daemon run`, the approvals console, harness detection and MCP client configs. Plain functions; opt-in features `mcp` (the stdio proxy, MCP over HTTP in `daemon run`) and `clap` (the standard subcommands as clap types). Depends on windlass-core, windlass-protocol and windlass-daemon (and windlass-mcp with `mcp`).
+  windlass-cli/         CLI conventions (§8, §8b, §15 "App runtime"): coding-agent detection, exit codes and `run_main`, user-only refusals, daemon wiring (spawn, connect, build checks, backend choice, client roots), `daemon start|stop|status` and a standard `daemon run`, the approvals console, harness detection and MCP client configs. Plain functions, plus the action schema export (`export`, `actions export`); opt-in features `mcp` (the stdio proxy, MCP over HTTP in `daemon run`) and `clap` (the standard subcommands as clap types). Depends on windlass-core, windlass-protocol and windlass-daemon (and windlass-mcp with `mcp`).
+  windlass-docs/        opt-in (§12, §15 "Generated artifacts"): reference docs from an app's code: the schema export, CLI tree (feature `cli-tree`) and file schemas as JSON and Starlight-ready Markdown; `docs export` for apps on the standard commands (feature `command`). Depends on windlass-cli and windlass-core. No app has to use it.
   windlass-ui/          the Windlass app shell (§7, §15): the gpui-component wrapper (`ui/`), command palette, approval cards, status-bar pieces. Product-neutral; depends on windlass-core only.
   dispatcher-core/      model, workspace I/O, interpolation, Dispatcher's product on the kernel (re-exported at the old paths), policy rules, events, cURL/HAR/.http conversion. No UI, no HTTP client.
   dispatcher-http/      transports (Direct on reqwest; Impersonated on wreq behind the `impersonate` feature), installed into core's Transports service
@@ -95,6 +96,7 @@ core ─> windlass-core
 windlass-daemon ─> windlass-protocol, windlass-core (+ windlass-mcp: feature mcp-http)
 windlass-mcp ───> windlass-protocol, windlass-core
 windlass-cli ───> windlass-daemon, windlass-protocol, windlass-core (+ windlass-mcp: features mcp, clap)
+windlass-docs ──> windlass-cli, windlass-core (opt-in; notes, quarry-cli, dispatcher-cli use it)
 windlass-keychain ─> windlass-core
 windlass-protocol ─> windlass-core
 ```
@@ -106,8 +108,8 @@ windlass-protocol ─> windlass-core
   input redaction. Dispatcher is `dispatcher_core::action::Dispatcher`;
   `Registry`, `RegistryBuilder`, `ApprovalBroker` and `EventBus` in
   `dispatcher-core` are aliases of the kernel's types for it.
-- `windlass-protocol`, `windlass-daemon`, `windlass-mcp`, `windlass-keychain`
-  and `windlass-cli` depend only on other `windlass-*` crates and external
+- `windlass-protocol`, `windlass-daemon`, `windlass-mcp`, `windlass-keychain`,
+  `windlass-cli` and `windlass-docs` depend only on other `windlass-*` crates and external
   crates, and name no product either. `windlass-keychain` is its own crate
   so `windlass-core` stays free of OS-specific dependencies.
   What differs per app comes in through an `AppIdentity` (names, paths, env
@@ -4559,6 +4561,31 @@ The website, dispatche.rs, is a static Astro + Starlight site in `site/`
   copies the schemas to `public/schema/`, so editors can use
   `#:schema https://dispatche.rs/schema/request.json`. Generated pages and
   `public/schema/` are gitignored.
+- **Shared with `windlass-docs`.** `cli.json` comes from
+  `windlass_docs::cli::cli_tree` and the schemas from
+  `windlass_docs::FileSchema::to_json` (with Dispatcher's
+  `x-dispatcher-file` key): the code other apps' `docs export` runs, moved
+  without changing a byte (`scripts/docs-export.sh` shows no diff, and the
+  site's `dist/` hashed the same before and after, December 2026). The rest
+  stays Dispatcher's, on purpose:
+  - `actions.json` is a bare list of specs, not the kernel's format 1
+    export (an envelope with the app's identity); changing it would change
+    `site/generated/` and the page generator's input.
+  - Pages are built by `gen-reference.ts` at site build time, not by
+    `windlass-docs`, because they carry Dispatcher's own parts: the released
+    version from `status.json`, the `--detach`/`dispatch jobs` hint, its
+    exit-code wording, its `/guides/workspaces/` link, its CSS classes, and
+    the copy into `public/schema/`. Moving them would change the built
+    pages, and the site's build job would need a Rust toolchain. The Rust
+    port reproduces every action page's input, output and schema sections
+    byte for byte (checked once against all 56 actions), so a later move is
+    a site-side decision, not a generator rewrite.
+- **Other apps' reference docs** (`windlass-docs`, §15 "Generated
+  artifacts"): `scripts/generated-docs.sh` writes `docs/generated/notes/`,
+  `docs/generated/quarry/` and `docs/generated/windlass/` (the kernel's
+  `approval.*` and `policy.*`): JSON plus Markdown pages, committed, for
+  `quarry.windlass.rs` and windlass.rs. The `generated docs drift check` job
+  in `ci.yml` reruns it with `--check` (not a required check).
 - **Drift check.** `.github/workflows/site.yml` reruns the export and fails
   if `site/generated/` changed, then typechecks and builds the site. When it
   fails, run `scripts/docs-export.sh` and commit. Weak doc comments on
@@ -5106,4 +5133,51 @@ client, Quarry. Plan and waves: `docs/plans/windlass.md`.
     `Result<Arc<T>, ActionError>` like `ActionContext::service` (an
     `internal` error naming the type); `ResolveContext::new` is public for
     actions that resolve on someone else's behalf.
+- **Generated artifacts, as opt-in extensions (wave 3, as built).** An app
+  needs nothing but its registry; what is generated from its specs is an
+  extension it opts into.
+  - *Schema export:* `windlass_cli::export` (no clap) and `<program> actions
+    export [--out FILE]` among the standard commands, so every app on them
+    has it. One JSON document, format 1: `{ "format": 1, "app": { name,
+    display_name, program, version }, "actions": [ActionSpec...] }` (id,
+    title, description, side effect, `long_running`, input and output JSON
+    Schemas), sorted by id, keys sorted, pretty, newline-terminated. The
+    specs come from the app's embedded registry, never a daemon's (whose
+    runtime actions vary). `app.version` is left out of committed exports
+    (`ExportOptions { version: false }`), so a release bump doesn't make
+    them stale. Fields may be added within a format; removing or changing
+    one bumps `format`.
+  - *`windlass-docs`:* turns the export, the CLI tree (`cli::cli_tree`, the
+    clap command walked without building it: global options once on the
+    root, hidden commands and args skipped, no version) and `FileSchema`s
+    into `actions.json`, `cli.json`, `schemas/<name>.json` and Markdown
+    under `reference/`: an actions overview and one page per action (side
+    effect, description as lead and list, a `<program> call` example built
+    from the required fields, input/output field tables, the raw schemas),
+    the program's page (commands, global options, the kernel's exit codes)
+    and one per top-level command, one per file (with a `#:schema` line
+    when the schemas are served). Starlight frontmatter (`title`,
+    `description`, `sidebar.label`/`order`, `editUrl: false`).
+  - *Rust, not TypeScript.* The generator is a port of Dispatcher's
+    `gen-reference.ts`, in Rust: the pages are produced by the same build
+    that knows the specs, so committing them and checking drift needs only
+    cargo (no Node step in the app's CI), sites only copy Markdown, and
+    every app gets the same pages without sharing a TS package across
+    repos. Dispatcher keeps its TS generator (§12 says why).
+  - *Opt-in:* feature `command` gives `windlass_docs::command::DocsArgs`
+    (`docs export --out DIR`) and `run::<A, C>(app, &DocsConfig, args)`;
+    Notes and Quarry add it as a hidden subcommand with their file schemas
+    (`notes.toml`; `quarry.toml`, `connections/*.toml`). The kernel's own
+    actions have `cargo run -p windlass-docs --example kernel-reference --
+    DIR` (a placeholder product and a rule type with no conditions: their
+    schemas depend on neither).
+  - *Drift check:* `scripts/generated-docs.sh` builds, then runs each export
+    with HOME and the apps' paths in a scratch directory (no config, audit
+    log or keychain touched) into `docs/generated/<app>/`; `--check` fails
+    on any difference. CI's `generated docs drift check` job (in `ci.yml`,
+    not required) runs it when Rust or `docs/generated/` changes. Another
+    repository copies the script's three lines per app.
+  - Not built yet: a typed Rust client (`client.call::<A>(input)`), TS or
+    Python SDKs, OpenAPI. Each would be another extension on the export,
+    built for a real consumer.
 app ─> windlass-ui ─> windlass-core

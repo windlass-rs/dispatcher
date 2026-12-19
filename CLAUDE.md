@@ -36,6 +36,7 @@ cargo run -p dispatcher-app                                # desktop app (uses o
 DISPATCHER_NO_DAEMON=1 cargo run -p dispatcher-app         # ... embedded host, interactive approvals
 scripts/bundle-mac.sh --native-only                        # Dispatcher.app + DMG in target/bundle (ad-hoc signed; docs/releasing.md)
 ./scripts/docs-export.sh                                   # regenerate site/generated/ (CI fails if stale)
+scripts/generated-docs.sh [--check]                        # regenerate docs/generated/ (notes, quarry, kernel; windlass-docs)
 cd site && pnpm install && pnpm dev                        # website (dispatche.rs) at localhost:4321
 cd site && pnpm typecheck && pnpm build                    # site checks; run before committing site changes
 ```
@@ -85,6 +86,7 @@ The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.0). GPUI tracks the
   - Agents never type credentials (`browser.type` refuses password/OTP/card fields for every caller), `browser.eval` is asked every time (`AskScoped { scope: None }`), and agent navigation is approved per host.
 - **`extension/`** is the Chrome MV3 extension (TypeScript, pnpm). `pnpm typecheck` (`tsc --noEmit`) and `pnpm test` must pass before commits that touch it; `pnpm build` writes `extension/dist/` (dev build, keeps the manifest `key`), `pnpm build:store` writes `extension/dist-store/` and the Chrome Web Store zip (no `key`). Store listing material: `extension/store/`.
 - **`windlass-ui`** is the Windlass app shell (ARCHITECTURE.md §7, §15): the `gpui-component` wrapper (`src/ui/`), the command palette (`Palette<C>`), the approval cards (`ApprovalStack`) and status-bar pieces. It depends on `windlass-core`, gpui and gpui-component only, never on a `dispatcher-*` crate, and names no product (no HTTP, requests, browser, Dispatcher, Quarry). Products plug in through `ActionClient` (invoking actions; the app's `Api` implements it) and `ApprovalPresenter` (caller labels, confirmation cards, error wording). Anything only Dispatcher draws stays in `dispatcher-app`.
+- **`windlass-docs`** is an opt-in extension: reference docs (JSON plus Starlight Markdown) from an app's schema export (`windlass_cli::export`, `actions export`, format 1), CLI tree and file schemas, and the `docs export` command (feature `command`). No app is forced to depend on it, and no `windlass-*` crate names a product. Notes, Quarry and the kernel write into `docs/generated/<app>/` (`scripts/generated-docs.sh`; CI checks drift); Dispatcher uses only its CLI tree and file schemas, keeping `site/generated/` byte-identical (ARCHITECTURE.md §12).
 - **`dispatcher-cli`** and **`dispatcher-app`** are thin clients.
   - They invoke actions through the host and must not reimplement behavior.
   - The app may import core model types for rendering.
@@ -131,6 +133,7 @@ tests/fixtures/            shared fixture workspaces
 scripts/, packaging/       macOS bundle, CLI tarballs, Homebrew cask and formula templates
 site/                      dispatche.rs (Astro + Starlight); reference pages generated from site/generated/
 scripts/docs-export.sh     dispatch docs export into site/generated/
+scripts/generated-docs.sh  other apps' and the kernel's reference into docs/generated/
 ARCHITECTURE.md            decisions and reasons
 ```
 
