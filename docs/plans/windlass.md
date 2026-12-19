@@ -334,6 +334,10 @@ C, then D, merging main into each branch in between.
 
 - Quarry GPUI app: connection tree, editor with results grid, schema
   browser, approvals.
+  **Done** (`quarry/app`): `crates/quarry-app` on `windlass-ui`. The shell
+  gained a data grid, approval card details, approval event handling and a
+  text dialog; daemon-first connection, settings and the rest are in the
+  app for now (quarry-friction "From the desktop app", D1–D7).
 - Postgres CI job (service container), MySQL engine.
 - Quarry's repo (`windlass-rs/quarry`), release flow (DMG + brew), and a
   site at `quarry.windlass.rs`. It depends on windlass by git until wave 4.
