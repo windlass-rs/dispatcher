@@ -40,6 +40,11 @@ pub struct CliApp {
     /// What [`run_main`](crate::run_main) prints before a failed command's
     /// error (`error: `).
     pub error_prefix: String,
+    /// The app joins the app mesh (`windlass_protocol::mesh`): its daemon
+    /// (`daemon run`, [`run_foreground`](crate::daemon::run_foreground))
+    /// writes a discovery entry, offering `<program> mcp` to `windlass
+    /// mcp`. Default `false`: opt in with [`with_mesh`](Self::with_mesh).
+    pub mesh: bool,
 }
 
 fn same_path(path: &Path) -> PathBuf {
@@ -73,7 +78,14 @@ impl CliApp {
                 "waiting for the user's approval in `{program} approvals watch`"
             ),
             error_prefix: "error: ".to_owned(),
+            mesh: false,
         }
+    }
+
+    /// See [`mesh`](Self::mesh).
+    pub fn with_mesh(mut self, mesh: bool) -> Self {
+        self.mesh = mesh;
+        self
     }
 
     /// See [`error_prefix`](Self::error_prefix).

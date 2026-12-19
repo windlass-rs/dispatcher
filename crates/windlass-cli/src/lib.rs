@@ -15,7 +15,8 @@
 //!   (`--daemon`, `--no-daemon`, `$CI`);
 //! - [`daemon`]: `daemon start|stop|restart|status`;
 //! - [`approvals`] and [`console`]: `approvals list|watch|allow|deny|grants|revoke`
-//!   and the terminal approval prompt;
+//!   and the terminal approval prompt; [`inbox`]: the same across every
+//!   app on the mesh (`windlass approvals`, `approvals --all-apps`);
 //! - [`harness`] and [`mcp_config`]: the coding harnesses on this machine
 //!   and their MCP client configs (print a snippet, or merge it with a diff);
 //! - [`export`]: the action schema export (`actions export`), one
@@ -36,6 +37,7 @@ pub mod edit;
 pub mod exit;
 pub mod export;
 pub mod harness;
+pub mod inbox;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod mcp_config;

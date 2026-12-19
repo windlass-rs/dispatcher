@@ -295,6 +295,11 @@ pub struct StatusArgs {
 /// `approvals`.
 #[derive(Debug, Clone, Args)]
 pub struct ApprovalsArgs {
+    /// Every Windlass app running on this computer, not only {display}:
+    /// list, watch, allow and deny their approvals in one place (ids are
+    /// `<app>:<id>`).
+    #[arg(long, global = true)]
+    pub all_apps: bool,
     #[command(subcommand)]
     pub command: Option<ApprovalsCommand>,
 }
@@ -700,8 +705,29 @@ async fn approvals<A: AppRuntime>(
         cli.program,
         &format!("{} approvals", cli.program),
     )?;
-    let socket = global.socket_path(cli)?;
     let json = global.json;
+    if args.all_apps {
+        let command = match &args.command {
+            None | Some(ApprovalsCommand::List) => crate::inbox::InboxCommand::List { json },
+            Some(ApprovalsCommand::Watch { .. }) => crate::inbox::InboxCommand::Watch,
+            Some(ApprovalsCommand::Allow { id, session }) => crate::inbox::InboxCommand::Allow {
+                id: id.clone(),
+                session: *session,
+            },
+            Some(ApprovalsCommand::Deny { id, reason }) => crate::inbox::InboxCommand::Deny {
+                id: id.clone(),
+                reason: reason.clone(),
+            },
+            Some(ApprovalsCommand::Grants | ApprovalsCommand::Revoke { .. }) => {
+                return Err(Exit::usage(
+                    "--all-apps works with list, watch, allow and deny; grants are per app",
+                )
+                .into());
+            }
+        };
+        return crate::inbox::run(cli, &command).await;
+    }
+    let socket = global.socket_path(cli)?;
     let command = match &args.command {
         None | Some(ApprovalsCommand::List) => Approvals::List { json },
         Some(ApprovalsCommand::Watch { rex: true }) => {
