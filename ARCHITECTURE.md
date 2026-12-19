@@ -62,9 +62,10 @@ crates/
   dispatcher-browser/   M3: browser bridge (bridge socket, native-messaging host, install), `browser.*` actions, in-page transport, core's BrowserSession service (per-domain consent, synced cookies; M4), CDP sessions for agent browsing (M4). Depends on core only.
   dispatcher-cli/       `dispatch` binary (clap). Thin client over Host.
   dispatcher-app/       GPUI desktop app on windlass-ui. Thin client over Host.
-  quarry-core/          spike (docs/plans/windlass.md): Quarry, a database client (SQLite, Postgres via sqlx) as actions on the windlass-core registry, with its own `Product`, policy and audit. Depends only on windlass-core. Not released.
+  quarry-core/          spike (docs/plans/windlass.md): Quarry, a database client (SQLite, Postgres, MySQL/MariaDB via sqlx) as actions on the windlass-core registry, with its own `Product`, policy and audit. Depends only on windlass-core. Not released.
   quarry-daemon/        spike: Quarry's AppIdentity (`QUARRY`, socket quarry.sock), its daemon's registry (interactive approvals) and its McpProducts. Not released.
   quarry-cli/           spike (docs/plans/windlass.md): the `quarry` binary: its domain commands plus windlass-cli's standard ones (`daemon`, `approvals`, `mcp`, `actions`, `call`, `setup`, `completions`). Not released.
+  quarry-app/           Quarry's desktop app (`quarry-app`, GPUI on windlass-ui): connection tree, SQL editor, results grid, saved queries, approvals. Daemon first, embedded fallback; every change is a Quarry action. Not released.
   # later
   dispatcher-plugin-api M5: WIT + wasmtime host
 extension/              M3: Chrome MV3 extension (TypeScript; §8c)

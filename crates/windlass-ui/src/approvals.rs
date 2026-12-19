@@ -27,6 +27,7 @@ use serde::Deserialize;
 use serde_json::json;
 use windlass_core::{
     action::{ActionError, ApprovalDecision, Caller, ErrorCode, PendingApproval},
+    events::Event,
     text::harness_name,
 };
 
@@ -70,6 +71,73 @@ pub trait ApprovalPresenter: 'static {
     /// (the error's message by default).
     fn error_summary(&self, error: &ActionError) -> String {
         error.message.clone()
+    }
+
+    /// Labelled lines shown under the summary: what the approval's target
+    /// says that the summary doesn't (a database connection, a statement
+    /// kind, ...). None by default.
+    fn details(&self, approval: &PendingApproval) -> Vec<ApprovalDetail> {
+        let _ = approval;
+        Vec::new()
+    }
+}
+
+/// One labelled line of a card ([`ApprovalPresenter::details`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalDetail {
+    pub label: String,
+    pub value: String,
+    /// Drawn in the warning color (a production connection, a dangerous
+    /// function).
+    pub emphasis: bool,
+}
+
+impl ApprovalDetail {
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+            emphasis: false,
+        }
+    }
+
+    /// Drawn in the warning color.
+    #[must_use]
+    pub fn emphasized(mut self) -> Self {
+        self.emphasis = true;
+        self
+    }
+}
+
+/// The pending approval an `ApprovalRequested` event describes.
+pub fn pending_from_event(event: &Event) -> Option<PendingApproval> {
+    match event {
+        Event::ApprovalRequested {
+            approval_id,
+            caller,
+            action,
+            summary,
+            input,
+            created_ms,
+            expires_ms,
+            grantable,
+            grant_scope,
+            context,
+            invocation_id,
+        } => Some(PendingApproval {
+            approval_id: approval_id.clone(),
+            caller: caller.clone(),
+            action: action.clone(),
+            summary: summary.clone(),
+            input: input.clone(),
+            created_ms: *created_ms,
+            expires_ms: *expires_ms,
+            grantable: *grantable,
+            grant_scope: grant_scope.clone(),
+            context: context.clone(),
+            invocation_id: *invocation_id,
+        }),
+        _ => None,
     }
 }
 
@@ -298,6 +366,25 @@ impl ApprovalStack {
         }
     }
 
+    /// Applies a kernel event: `ApprovalRequested` adds a card,
+    /// `ApprovalResolved` removes one. Returns whether the event was about
+    /// approvals.
+    pub fn on_event(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match event {
+            Event::ApprovalRequested { .. } => {
+                if let Some(approval) = pending_from_event(event) {
+                    self.requested(approval, window, cx);
+                }
+                true
+            }
+            Event::ApprovalResolved { approval_id, .. } => {
+                self.resolved(approval_id, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Re-reads `approval.list` (startup, after events were dropped).
     pub fn resync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = self.client.invoke("approval.list", json!({}));
@@ -467,6 +554,7 @@ impl ApprovalStack {
         let (allow_id, session_id, deny_id) = (id.clone(), id.clone(), id.clone());
         let (once_key, deny_key, toggle_id) = (id.clone(), id.clone(), id.clone());
         let busy = card.answering;
+        let details = self.presenter.details(approval);
         ui::v_flex()
             .id(SharedString::from(format!("approval-{id}")))
             .key_context(APPROVAL_CONTEXT)
@@ -514,6 +602,31 @@ impl ApprovalStack {
                     ),
             )
             .child(div().text_sm().child(approval.summary.clone()))
+            .when(!details.is_empty(), |el| {
+                el.child(
+                    ui::v_flex()
+                        .gap_0p5()
+                        .children(details.into_iter().map(|d| {
+                            ui::h_flex()
+                                .gap_2()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .w(px(76.))
+                                        .flex_none()
+                                        .text_color(theme.muted_foreground)
+                                        .child(d.label),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .when(d.emphasis, |v| v.text_color(theme.warning))
+                                        .child(d.value),
+                                )
+                        })),
+                )
+            })
             .when_some(note, |el, note| {
                 el.child(
                     div()
