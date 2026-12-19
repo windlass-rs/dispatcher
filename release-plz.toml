@@ -145,6 +145,12 @@ release = false
 name = "quarry-app"
 release = false
 
+# The app mesh's `windlass` tool: its own version, not released with
+# Dispatcher (yet).
+[[package]]
+name = "windlass-mesh"
+release = false
+
 # The Windlass example app (examples/notes): never released.
 [[package]]
 name = "windlass-example-notes"
