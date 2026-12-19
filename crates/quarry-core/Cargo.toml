@@ -10,10 +10,11 @@ repository.workspace = true
 publish = false
 
 [features]
-default = ["duckdb"]
-# The DuckDB engine (bundled: DuckDB is compiled from source, which is slow
-# and large; see the README). Without it, `engine = "duckdb"` connections
-# fail to connect with a message saying so.
+default = []
+# The DuckDB engine, opt-in (bundled: DuckDB is compiled from source, which
+# is slow and large; see the README). Without it, `engine = "duckdb"`
+# connections fail to connect with a message saying so. Classification and
+# the policy work either way.
 duckdb = ["dep:duckdb"]
 
 [dependencies]

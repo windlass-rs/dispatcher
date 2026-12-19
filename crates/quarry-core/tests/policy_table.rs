@@ -376,7 +376,12 @@ async fn quarrys_policy_decisions_are_pinned() {
             agent(),
             "query.run",
             json!({ "connection": "lake", "sql": "SELECT 42 AS answer" }),
-            "allow",
+            // Without the C++ library the connection fails, after the policy.
+            if cfg!(feature = "duckdb") {
+                "allow"
+            } else {
+                "allow, then invalid_input"
+            },
         ),
         (
             "duckdb read_csv",

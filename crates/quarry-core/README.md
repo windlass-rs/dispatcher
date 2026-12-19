@@ -92,8 +92,14 @@ functions, how it connects and what it can enforce on the server, its
 - **Neon** is Postgres: its connections use the Postgres driver, and a
   `[neon]` block adds branches (below).
 - **DuckDB** (`path`: a file relative to the workspace, or `:memory:`),
-  through the `duckdb` crate with DuckDB bundled (cargo feature `duckdb`,
-  on by default).
+  through the `duckdb` crate with DuckDB bundled: an **opt-in** cargo
+  feature, `duckdb` on `quarry-core`, `quarry-cli`, `quarry-daemon` and
+  `quarry-app` (`cargo build -p quarry-cli --features duckdb`). It stays
+  opt-in until Quarry has its own release flow, which will decide whether
+  release binaries include it. Without it, `engine = "duckdb"` connections
+  fail with "rebuild with `--features duckdb`"; classification and the
+  policy work either way (sqlparser's DuckDB dialect is pure Rust). CI
+  builds and tests it in the `quarry (databases)` job only.
   - Reads open the file with access mode `READ_ONLY` and
     `enable_external_access = false` (no files, URLs, other databases or
     extensions besides the database itself), extension autoloading off and
@@ -124,9 +130,8 @@ functions, how it connects and what it can enforce on the server, its
   - Build cost: DuckDB is C++ compiled from source. A release build of the
     crate alone takes about 3 minutes on 10 cores (~1,300 CPU-seconds) and
     a stripped binary that opens a DuckDB database is about 45 MB, most of
-    it DuckDB. Build without it with `--no-default-features` on
-    `quarry-core`; `engine = "duckdb"` connections then fail to connect
-    with a message saying so.
+    it DuckDB; with it on by default, the workspace's CI jobs went from
+    about 7 to 24–34 minutes, which is why it is opt-in.
 
 ## Neon branches
 

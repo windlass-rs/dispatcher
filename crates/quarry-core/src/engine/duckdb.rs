@@ -1,5 +1,6 @@
 //! DuckDB, a file (or `:memory:`) opened in-process through the `duckdb`
-//! crate (DuckDB bundled, built from source; cargo feature `duckdb`).
+//! crate (DuckDB bundled, built from source; opt-in cargo feature
+//! `duckdb`, `--features duckdb`). Classification needs no feature.
 //!
 //! - **Classification:** sqlparser's DuckDB dialect. Reading or writing
 //!   files, URLs and other databases makes a statement `unknown`: the
@@ -202,7 +203,7 @@ mod imp {
     ) -> Result<Box<dyn Session>, EngineError> {
         Err(EngineError::Config {
             connection: connection.to_owned(),
-            message: "this build of Quarry has no DuckDB engine (cargo feature `duckdb`)"
+            message: "this build of Quarry has no DuckDB engine: rebuild with `--features duckdb`"
                 .to_owned(),
         })
     }
