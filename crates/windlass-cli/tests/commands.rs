@@ -14,8 +14,9 @@ use futures::FutureExt;
 use serde_json::{Value, json};
 use windlass_cli::CliApp;
 use windlass_cli::commands::{
-    self, AppRuntime, DaemonCommand, GlobalArgs, McpCommand, StandardCommand,
+    self, ActionsCommand, AppRuntime, DaemonCommand, GlobalArgs, McpCommand, StandardCommand,
 };
+use windlass_cli::export::ExportOptions;
 use windlass_cli::mcp_config::{McpClient, Transport, snippet};
 use windlass_core::Product;
 use windlass_core::action::{
@@ -211,6 +212,24 @@ fn parses_the_standard_commands() {
     let error = parse(&["test-app", "mcp", "--tools", "nope"]).unwrap_err();
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
     assert!(parse(&["test-app", "completions", "zsh"]).is_ok());
+    match standard(&["test-app", "actions", "export", "--out", "a.json"]) {
+        StandardCommand::Actions(args) => match args.command {
+            ActionsCommand::Export { out } => assert_eq!(out, Some(PathBuf::from("a.json"))),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_export_is_the_embedded_registrys_specs() {
+    let export = commands::export_specs(&Runtime, ExportOptions::default()).unwrap();
+    assert_eq!(export.format, windlass_cli::export::FORMAT);
+    assert_eq!(export.app.name, "test-app");
+    assert_eq!(export.app.program, "test-app");
+    assert_eq!(export.app.version.as_deref(), Some("0.0.0"));
+    let ids: Vec<&str> = export.actions.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["test.root"]);
 }
 
 #[tokio::test]
