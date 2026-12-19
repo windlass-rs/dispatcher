@@ -2,7 +2,7 @@
 
 This crate is a spike of **Quarry** from the Windlass plan
 ([`docs/plans/windlass.md`](../../docs/plans/windlass.md)): a database client
-(SQLite and Postgres through `sqlx`) whose every capability is an action on
+(SQLite, Postgres and MySQL/MariaDB through `sqlx`) whose every capability is an action on
 the kernel's registry, so people, the `quarry` CLI and coding agents use the
 same path, with the same approval policy and audit log.
 
@@ -34,16 +34,71 @@ Not released: `publish = false`, and release-plz skips it.
   agents may read, writes/DDL/unknown ask, connections tagged `prod` always
   ask.
 
+## Engines
+
+Each engine is a `Driver` (`engine/`): its SQL dialect, its dangerous
+functions, how it connects and what it can enforce on the server, its
+**capabilities**. `connection.test` reports them; the app reads
+`Engine::capabilities()`.
+
+| engine | read-only session | statement timeout | server-side row limit | cost estimate | branches |
+|---|---|---|---|---|---|
+| SQLite (`engine = "sqlite"`, `path`) | yes | yes | yes | no | no |
+| Postgres (`engine = "postgres"`) | yes | yes | yes | partial | no |
+| MySQL, MariaDB (`engine = "mysql"`) | yes | yes | partial | partial | no |
+
+- **SQLite.** The file is opened read-only with `PRAGMA query_only` for
+  reads. Statements step on a worker thread that stops when Quarry stops
+  reading; a progress handler interrupts them at the deadline.
+- **Postgres.** Reads run in `BEGIN READ ONLY` on a session with
+  `default_transaction_read_only`; each query of a read goes through a
+  cursor that fetches at most the limit plus one row; `statement_timeout`
+  on the session. `EXPLAIN` plans carry the planner's costs.
+- **MySQL and MariaDB** (MySQL 5.7+, MariaDB 10.3+; `host`, `port`
+  (3306), `database`, `user` (default `root`), `sslmode`: Postgres' names
+  or MySQL's, `disabled` to `verify_identity`; TLS through rustls).
+  - Reads run in `START TRANSACTION READ ONLY` on a session set `READ
+    ONLY`: a write or DDL fails with error 1792.
+  - Timeouts: `max_execution_time` (MySQL, `SELECT` only) or
+    `max_statement_time` (MariaDB, every statement), and at the deadline
+    Quarry kills the connection from a second one, so a write stops too.
+  - Row limits: sqlx has no server-side cursors for MySQL. Each statement
+    of a read runs with `sql_select_limit` set to the rows left plus one,
+    so the server stops at the limit for any top-level `SELECT`, `TABLE`
+    or `VALUES` without a `LIMIT` of its own. A statement with its own,
+    larger `LIMIT`, or a write script's rows, is read from the stream:
+    Quarry stops reading at the limit and kills the connection unless the
+    statement ended right there. The server may produce what fits in the
+    network buffers before the kill stops it.
+  - The session's SQL mode drops `NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES` and
+    the combined modes that include it, so the server tokenizes strings,
+    quoted names and statement boundaries the way the classifier did.
+    Executable comments (`/*! ... */`, MariaDB's `/*M! ... */`) are
+    classified as the code they hold.
+  - `schema.describe` reads `information_schema` (the `schema` filter is a
+    database; default: the connection's, else every non-system database).
+    `query.explain` returns `EXPLAIN FORMAT=JSON` and, on MySQL 8.0.16+,
+    `EXPLAIN FORMAT=TREE` as text (plain `EXPLAIN` rows on servers without
+    them). MySQL won't explain a write in a read-only transaction, so
+    writes are explained in a read-write one, rolled back; `EXPLAIN` never
+    runs them.
+
 ## Safety, in layers
 
 1. **Classification** (`classify.rs`). Each statement is read, write, DDL
    or unknown. A statement that calls a built-in function with side effects
-   (`classify::DANGEROUS_FUNCTIONS`: `pg_terminate_backend`,
-   `pg_cancel_backend`, `pg_reload_conf`, `set_config`, `lo_import`,
-   `lo_export`, `pg_read_file`, `dblink*`, `nextval`, `setval`, advisory
-   locks, `load_extension`, ...) is unknown, so agents are asked every time.
-2. **Read-only execution** (`engine.rs`). Reads run in `BEGIN READ ONLY` on
-   a session with `default_transaction_read_only` (Postgres) or on a file
+   (Postgres and SQLite, `classify::DANGEROUS_FUNCTIONS`:
+   `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`,
+   `set_config`, `lo_import`, `lo_export`, `pg_read_file`, `dblink*`,
+   `nextval`, `setval`, advisory locks, `load_extension`, ...; MySQL,
+   `classify::MYSQL_DANGEROUS_FUNCTIONS`: `SLEEP`, `BENCHMARK`,
+   `LOAD_FILE`, `GET_LOCK`, `RELEASE_LOCK`, replication waits, MariaDB's
+   `NEXTVAL`/`SETVAL`, `sys_exec`, ...) is unknown, so agents are asked
+   every time. On MySQL, `SELECT ... INTO OUTFILE/DUMPFILE/@var`, `LOAD
+   DATA`, `SET GLOBAL`, `KILL`, `DO`, `LOCK TABLES` and the like are
+   unknown too.
+2. **Read-only execution** (`engine/`). Reads run in a read-only
+   transaction on a read-only session (Postgres, MySQL) or on a file
    opened read-only with `PRAGMA query_only` (SQLite), so a misjudged write
    fails.
 3. **The approval policy** (`policy/`). Rules on the kernel's engine:
@@ -62,9 +117,12 @@ Not released: `publish = false`, and release-plz skips it.
    passwords), is refused before any connection or password is touched.
 4. **Limits.** Rows are capped on the server: Postgres reads go through a
    cursor that fetches at most the limit plus one row (`truncated: true`
-   when it was hit); SQLite stops stepping when the limit is reached.
-   Statements time out (`statement_timeout` on Postgres, a progress handler
-   that interrupts SQLite in `query.run`, `query.explain` and
+   when it was hit); SQLite stops stepping when the limit is reached;
+   MySQL uses `sql_select_limit` and kills the connection where that
+   doesn't apply ("Engines" above). Statements time out
+   (`statement_timeout` on Postgres, `max_execution_time` or
+   `max_statement_time` plus a kill at the deadline on MySQL, a progress
+   handler that interrupts SQLite in `query.run`, `query.explain` and
    `schema.describe`).
 
 What these layers can't see: functions defined in your own schemas or in
@@ -77,6 +135,13 @@ connection that logs in as a read-only role.** For Postgres:
 CREATE ROLE agent_ro LOGIN PASSWORD '...';
 GRANT pg_read_all_data TO agent_ro;  -- Postgres 14+; or GRANT SELECT per schema
 ALTER ROLE agent_ro SET default_transaction_read_only = on;
+```
+
+For MySQL or MariaDB:
+
+```sql
+CREATE USER 'agent_ro'@'%' IDENTIFIED BY '...';
+GRANT SELECT, SHOW VIEW ON app.* TO 'agent_ro'@'%';  -- no FILE, PROCESS or SUPER
 ```
 
 ```toml

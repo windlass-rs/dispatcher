@@ -745,13 +745,13 @@ approved root are left for later.
 ## Deferred in the spike (not kernel friction)
 
 - ~~`quarry setup`~~: done in `quarry/round-2` (`windlass_cli::harness`, `mcp_config`).
-- MySQL.
+- ~~MySQL~~: done in `quarry/mysql` (see "Engines" below).
 
 Closed after the spike (`quarry/hardening`):
 
-- **Postgres is tested in CI**: the `quarry (postgres)` job runs the
-  quarry tests against a `postgres:17` service container. Not a required
-  check.
+- **Postgres is tested in CI**: the `quarry (databases)` job (was
+  `quarry (postgres)`) runs the quarry tests against `postgres:17`,
+  `mysql:8.4` and `mariadb:11.4` service containers. Not a required check.
 - **Row limits are server-side.** Postgres reads run each statement in the
   read-only transaction through `DECLARE ... NO SCROLL CURSOR` and `FETCH
   FORWARD <left + 1>`; SQLite stops stepping when the stream is dropped.
@@ -777,3 +777,26 @@ Closed after the spike (`quarry/hardening`):
   (`CallTarget::summary`), not by the policy.
 - **F13 again (resolved in `quarry/on-kernel`):** the rotation copy is
   gone; SQL literals are masked.
+
+## Engines (`quarry/mysql`)
+
+Engines moved behind a `Driver` trait with capabilities, and MySQL/MariaDB
+joined SQLite and Postgres. All of it is Quarry's domain: **the kernel
+needed no change**, and no new friction was found. Notes for later:
+
+- **Per-engine policy input.** The resolver classifies with the
+  connection's engine, so each engine's dialect and dangerous functions
+  reach the policy through `DbTarget` unchanged. When an engine's
+  capabilities should change a decision (ask for MySQL reads with a large
+  `LIMIT`, or above a warehouse cost), that is a `QuarryRule` condition
+  over the target, not a kernel change.
+- **The audit doesn't know the engine.** `AuditSink` gets the action and
+  its input, not the resolved target, so SQL literals are masked without
+  knowing the dialect; SQL that MySQL and Postgres would cut differently
+  (backslash escapes, `#` comments) is masked only when both agree, else
+  cut at its first quote. A resolved target on `AuditRecord` would let
+  the product mask per engine (F7-adjacent; small).
+- **Cancelling work a dropped future started** is engine code
+  (`Session::cancel`: MySQL kills the connection from a second one). The
+  kernel's invocation pipeline has no cancellation hook, and doesn't need
+  one: dropping the future is the signal, the session does the rest.
