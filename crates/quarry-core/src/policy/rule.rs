@@ -59,6 +59,20 @@ windlass_core::policy_rule! {
         /// connection.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub tags: Option<OneOrMany>,
+        /// Neon branch names, with `*` wildcards (`agent/*`): the branch a
+        /// `branch.*` or `connection.use_branch` call names. A branch named
+        /// by id matches only when this process knows its name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub branch: Option<OneOrMany>,
+        /// `true`: the branch was created by the same caller in this
+        /// session (the daemon's life, or one in-process command).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub session_branch: Option<bool>,
+        /// `true`: the branch is the Neon project's default branch, as far
+        /// as this process has seen (`branch.list` and the other branch
+        /// actions record it).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub default_branch: Option<bool>,
     }
 }
 
@@ -118,7 +132,8 @@ impl Rule for QuarryRule {
     const USER_CLIENTS_REASON: &'static str = "your own `quarry` commands act for you";
     const LIST_HINT: &'static str = " (`quarry policy rules` shows the ids)";
 
-    /// Checked in this order: workspace, resolved, connection, tags, kind.
+    /// Checked in this order: workspace, resolved, connection, tags, kind,
+    /// branch, session_branch, default_branch.
     fn conditions(&self) -> Result<Vec<Arc<dyn Condition<CallTarget>>>, RuleError> {
         let mut out: Vec<Arc<dyn Condition<CallTarget>>> = Vec::new();
         if let Some(workspace) = self.workspace {
@@ -143,12 +158,21 @@ impl Rule for QuarryRule {
                 .collect::<Result<Vec<_>, _>>()?;
             out.push(Arc::new(Kinds(kinds, shown(list))));
         }
+        if let Some(list) = &self.branch {
+            out.push(Arc::new(Branches(entries(list, "branch")?, shown(list))));
+        }
+        if let Some(own) = self.session_branch {
+            out.push(Arc::new(SessionBranch(own)));
+        }
+        if let Some(default) = self.default_branch {
+            out.push(Arc::new(DefaultBranch(default)));
+        }
         Ok(out)
     }
 
-    /// The first connection, else the first tag.
+    /// The first connection, else the first tag, else the first branch.
     fn id_subject(&self) -> Option<String> {
-        [&self.connection, &self.tags]
+        [&self.connection, &self.tags, &self.branch]
             .into_iter()
             .flatten()
             .find_map(|l| l.list().first().map(|s| (*s).to_owned()))
@@ -286,5 +310,85 @@ impl Condition<CallTarget> for Kinds {
 
     fn describe(&self) -> String {
         format!("kind {}", self.1)
+    }
+}
+
+fn branch<'a>(s: &QuarrySubject<'a>) -> Result<&'a super::BranchTarget, String> {
+    call(s)?
+        .branch
+        .as_ref()
+        .ok_or_else(|| format!("{} touches no Neon branch", s.action))
+}
+
+/// `branch = ...`.
+#[derive(Debug)]
+struct Branches(Vec<String>, String);
+
+impl Condition<CallTarget> for Branches {
+    fn check(&self, s: &QuarrySubject<'_>, _rule: &RuleHead<'_>) -> Result<(), String> {
+        let target = branch(s)?;
+        let Some(name) = &target.name else {
+            return Err(match &target.branch {
+                Some(given) => format!("the name of branch {given} is not known"),
+                None => format!("{} names no branch", s.action),
+            });
+        };
+        if self.0.iter().any(|p| wildcard_matches(p, name)) {
+            Ok(())
+        } else {
+            Err(format!("branch {name} is not {}", self.0.join(", ")))
+        }
+    }
+
+    fn describe(&self) -> String {
+        format!("branch {}", self.1)
+    }
+}
+
+/// `session_branch = ...`.
+#[derive(Debug)]
+struct SessionBranch(bool);
+
+impl Condition<CallTarget> for SessionBranch {
+    fn check(&self, s: &QuarrySubject<'_>, _rule: &RuleHead<'_>) -> Result<(), String> {
+        let created = branch(s)?.created_in_session.is_some();
+        match (self.0, created) {
+            (true, true) | (false, false) => Ok(()),
+            (true, false) => Err("the caller didn't create the branch in this session".to_owned()),
+            (false, true) => Err("the caller created the branch in this session".to_owned()),
+        }
+    }
+
+    fn describe(&self) -> String {
+        if self.0 {
+            "a branch the caller created in this session"
+        } else {
+            "a branch the caller didn't create in this session"
+        }
+        .to_owned()
+    }
+}
+
+/// `default_branch = ...`.
+#[derive(Debug)]
+struct DefaultBranch(bool);
+
+impl Condition<CallTarget> for DefaultBranch {
+    fn check(&self, s: &QuarrySubject<'_>, _rule: &RuleHead<'_>) -> Result<(), String> {
+        let default = branch(s)?.default;
+        match (self.0, default) {
+            (true, true) | (false, false) => Ok(()),
+            (true, false) => Err("the branch is not known to be the default one".to_owned()),
+            (false, true) => Err("the branch is the default one".to_owned()),
+        }
+    }
+
+    fn describe(&self) -> String {
+        if self.0 {
+            "the default branch"
+        } else {
+            "not the default branch"
+        }
+        .to_owned()
     }
 }

@@ -1,4 +1,5 @@
-//! Postgres, and what speaks its protocol.
+//! Postgres, and what speaks its protocol (Neon: a `[neon]` block adds
+//! branches, [`crate::neon`]).
 //!
 //! - **Read-only:** the session starts with
 //!   `default_transaction_read_only=on` and the script runs inside `BEGIN
@@ -64,7 +65,16 @@ impl Driver for Postgres {
     }
 
     fn check(&self, file: &ConnectionFile) -> Result<(), String> {
-        check_server(file, "Postgres", &[])
+        check_server(file, "Postgres", &[])?;
+        if let Some(neon) = &file.neon {
+            if neon.project_id.trim().is_empty() {
+                return Err("`[neon]` needs `project_id`".to_owned());
+            }
+            if neon.branch.as_deref().is_some_and(|b| b.trim().is_empty()) {
+                return Err("`[neon] branch` can't be empty".to_owned());
+            }
+        }
+        Ok(())
     }
 
     fn connect<'a>(

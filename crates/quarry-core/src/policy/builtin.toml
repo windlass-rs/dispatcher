@@ -24,12 +24,83 @@ resolved = false
 decision = "allow"
 note = "what the call names can't be found: the action reports why"
 
+# Neon branches (connections with a [neon] block). Listing them is
+# metadata; agents may delete or reset their own throwaway branches: ones
+# named `agent/*`, or ones they created in this session (the daemon's life,
+# or one in-process `quarry` command). The default branch never: see
+# fixed:default-branch.
+[[rule]]
+id = "branch-list"
+action = "branch.list"
+decision = "allow"
+note = "listing branches only reads"
+
+# A branch copies the database it comes from.
+[[rule]]
+id = "branch-create-prod"
+action = "branch.create"
+tags = ["prod", "production"]
+decision = "ask"
+allow_session = false
+note = "a branch of a prod connection copies its data: asks every time"
+
+# Creating, deleting or resetting one.
+[[rule]]
+id = "agent-branches"
+action = "branch.*"
+branch = "agent/*"
+decision = "allow"
+note = "branches named agent/* are agents' own throwaway branches"
+
+[[rule]]
+id = "session-branches"
+action = "branch.*"
+session_branch = true
+decision = "allow"
+note = "the caller created this branch in this session"
+
 [[rule]]
 id = "prod"
 tags = ["prod", "production"]
 decision = "ask"
 allow_session = false
 note = "connections tagged prod: every agent call asks"
+
+# "Allow for session" covers that connection.
+[[rule]]
+id = "branch-create"
+action = "branch.create"
+decision = "ask"
+note = "branches not named agent/* ask"
+
+[[rule]]
+id = "branches"
+action = "branch.*"
+decision = "ask"
+allow_session = false
+note = "deleting or resetting a branch agents didn't create asks every time"
+
+# Pointing a connection at a branch decides what its SQL touches.
+[[rule]]
+id = "use-agent-branch"
+action = "connection.use_branch"
+branch = "agent/*"
+decision = "allow"
+note = "pointing a connection at an agent/* branch"
+
+[[rule]]
+id = "use-session-branch"
+action = "connection.use_branch"
+session_branch = true
+decision = "allow"
+note = "pointing a connection at a branch the caller created in this session"
+
+[[rule]]
+id = "use-branch"
+action = "connection.use_branch"
+decision = "ask"
+allow_session = false
+note = "pointing a connection at another branch asks every time"
 
 [[rule]]
 id = "reads"

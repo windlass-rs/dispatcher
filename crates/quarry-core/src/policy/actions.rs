@@ -10,7 +10,8 @@ pub use kernel::{ListRulesInput, ListRulesOutput, RuleEntry, TestPolicyInput, Te
 
 use super::QuarryRule;
 use crate::actions::{
-    ConnectionAdd, ConnectionList, ConnectionTest, QueryExplain, QueryList, QueryRun, QuerySave,
+    BranchCreate, BranchDelete, BranchList, BranchReset, ConnectionAdd, ConnectionList,
+    ConnectionTest, ConnectionUseBranch, QueryExplain, QueryList, QueryRun, QuerySave,
     SchemaDescribe, SecretDelete, SecretSet, WorkspaceAdd, WorkspaceInit,
 };
 use crate::approvals::{ListApprovals, ListGrants, RespondApproval, RevokeGrant};
@@ -35,6 +36,11 @@ pub const ACTIONS: &[(&str, &str, SideEffect)] = &[
     action::<SecretDelete>(),
     action::<WorkspaceInit>(),
     action::<WorkspaceAdd>(),
+    action::<BranchList>(),
+    action::<BranchCreate>(),
+    action::<BranchDelete>(),
+    action::<BranchReset>(),
+    action::<ConnectionUseBranch>(),
     action::<ListApprovals>(),
     action::<RespondApproval>(),
     action::<ListGrants>(),

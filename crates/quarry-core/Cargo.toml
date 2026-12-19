@@ -9,9 +9,19 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+default = ["duckdb"]
+# The DuckDB engine (bundled: DuckDB is compiled from source, which is slow
+# and large; see the README). Without it, `engine = "duckdb"` connections
+# fail to connect with a message saying so.
+duckdb = ["dep:duckdb"]
+
 [dependencies]
 windlass-core = { path = "../windlass-core" }
+duckdb = { workspace = true, optional = true }
 futures.workspace = true
+# The Neon API (`branch.*`), over rustls.
+reqwest.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -19,7 +29,7 @@ serde_json.workspace = true
 sqlparser = { workspace = true, features = ["visitor"] }
 sqlx.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["rt", "time"] }
 toml.workspace = true
 toml_edit.workspace = true
 uuid.workspace = true
@@ -28,6 +38,7 @@ uuid.workspace = true
 tempfile.workspace = true
 url.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+wiremock.workspace = true
 
 [lints]
 workspace = true

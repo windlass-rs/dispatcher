@@ -12,9 +12,11 @@
 pub mod actions;
 pub mod approvals;
 pub mod audit;
+pub mod branches;
 pub mod classify;
 pub mod engine;
 pub mod known;
+pub mod neon;
 pub mod policy;
 pub mod product;
 pub mod schema;
@@ -46,6 +48,13 @@ pub fn register(
     builder.insert_service(workspace);
     builder.insert_service_arc(known);
     builder.insert_service::<Arc<dyn SecretStore>>(secrets);
+    // A test or the app may have installed its own (another API URL).
+    if builder.get_service::<neon::NeonApi>().is_none() {
+        builder.insert_service(neon::NeonApi::from_env());
+    }
+    if builder.get_service::<neon::NeonState>().is_none() {
+        builder.insert_service(neon::NeonState::new());
+    }
     use actions::*;
     builder
         .register(ConnectionList)?
@@ -59,7 +68,12 @@ pub fn register(
         .register(SecretSet)?
         .register(SecretDelete)?
         .register(WorkspaceInit)?
-        .register(WorkspaceAdd)?;
+        .register(WorkspaceAdd)?
+        .register(BranchList)?
+        .register(BranchCreate)?
+        .register(BranchDelete)?
+        .register(BranchReset)?
+        .register(ConnectionUseBranch)?;
     approvals::register(builder)?;
     policy::actions::register(builder)?;
     Ok(())

@@ -120,6 +120,9 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 # classification. sqlx without default features (no macros, no `any`).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite-bundled", "postgres", "mysql", "json"] }
 sqlparser = "0.64"
+# Quarry's DuckDB engine. `bundled` compiles DuckDB (C++) from source: about
+# 3 minutes of release build on 10 cores, and ~45 MB in a stripped binary.
+duckdb = { version = "1.20001.0", features = ["bundled"] }
 
 # GPUI is pre-1.0 and breaks between minors, so it is pinned exactly
 # (ARCHITECTURE.md §7).

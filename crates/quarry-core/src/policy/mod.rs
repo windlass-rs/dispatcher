@@ -18,10 +18,19 @@
 //! | `fixed:known-workspaces` | a workspace that isn't [known](crate::known) (id and location) | deny |
 //! | `fixed:approvals` | `approval.*` | deny |
 //! | `fixed:policy` | `policy.*` (`policy.rules`, `policy.test`) | deny |
+//! | `fixed:default-branch` | `branch.delete`/`branch.reset` of the project's default branch (as far as this process has seen it; the actions check with the Neon API too) | deny |
 //! | `builtin:query-save` | `query.save` | ask; a session grant covers later saves |
 //! | `builtin:connection-add` | `connection.add` | ask, every time |
 //! | `builtin:unresolved` | the workspace, connection or saved query named doesn't exist | allow (the action reports why) |
+//! | `builtin:branch-list` | `branch.list` | allow |
+//! | `builtin:branch-create-prod` | `branch.create` on a connection tagged `prod` (a branch copies its data) | ask, every time |
+//! | `builtin:agent-branches` | `branch.create`/`delete`/`reset` of a branch named `agent/*` | allow |
+//! | `builtin:session-branches` | `branch.delete`/`branch.reset` of a branch the same caller created in this session | allow |
 //! | `builtin:prod` | any call on a connection tagged `prod` or `production` | ask, every time |
+//! | `builtin:branch-create` | `branch.create` of any other name | ask; a session grant covers that connection |
+//! | `builtin:branches` | other `branch.delete`/`branch.reset` | ask, every time |
+//! | `builtin:use-agent-branch`, `builtin:use-session-branch` | `connection.use_branch` to an `agent/*` branch, or one the caller created in this session | allow |
+//! | `builtin:use-branch` | other `connection.use_branch` | ask, every time |
 //! | `builtin:reads` | a read (`connection.test`, `schema.describe`, `query.explain`, a `query.run` that only reads) | allow |
 //! | `builtin:write`, `builtin:ddl` | a `query.run` that writes or changes the schema | ask; a session grant covers that connection and kind |
 //! | `builtin:unknown` | a `query.run` whose SQL is unknown, doesn't parse or calls a function with side effects (`classify::DANGEROUS_FUNCTIONS`) | ask, every time |
@@ -54,8 +63,11 @@ use windlass_core::text::{caller_label, effect_word, sanitize};
 pub use rule::{QuarryRule, WorkspaceMatch};
 pub use windlass_core::policy::OneOrMany;
 
+use windlass_core::action::Caller;
+
 use crate::classify::{StatementKind, classify};
 use crate::known::KnownWorkspaces;
+use crate::neon::{NeonState, is_branch_id};
 use crate::state::{WORKSPACE_ACTIONS, WorkspaceHandle};
 use crate::workspace::Workspace;
 
@@ -122,7 +134,123 @@ const CONNECTION_ACTIONS: &[&str] = &[
     "schema.describe",
     "query.run",
     "query.explain",
+    "branch.list",
+    "branch.create",
+    "branch.delete",
+    "branch.reset",
+    "connection.use_branch",
 ];
+
+/// The Neon branch actions, and `connection.use_branch`.
+pub const BRANCH_ACTIONS: &[&str] = &[
+    "branch.list",
+    "branch.create",
+    "branch.delete",
+    "branch.reset",
+    "connection.use_branch",
+];
+
+/// What a branch action touches: the connection's Neon project and the
+/// branch the call names. Handed to the action, which refuses to touch any
+/// other branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchTarget {
+    pub connection: String,
+    pub project_id: String,
+    /// The branch as the call names it, an id (`br-...`) or a name
+    /// (`branch.create`: the new branch's name). Absent for `branch.list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Its name, when known: given as a name, or an id this process has
+    /// seen. Rules' `branch` patterns match it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The id of the branch, when the same caller created it in this
+    /// session (rules' `session_branch`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_in_session: Option<String>,
+    /// It is the project's default branch, as far as this process has
+    /// seen (rules' `default_branch`).
+    #[serde(default)]
+    pub default: bool,
+}
+
+impl BranchTarget {
+    /// For prompts: `the Neon branch "agent/x" of "app"`.
+    pub fn describe(&self) -> String {
+        match &self.branch {
+            Some(b) => format!(
+                "the Neon branch {b:?}{} of {:?}",
+                if self.default {
+                    " (the default branch)"
+                } else {
+                    ""
+                },
+                self.connection
+            ),
+            None => format!("the Neon branches of {:?}", self.connection),
+        }
+    }
+}
+
+/// The key approvals show a [`BranchTarget`] under.
+pub const BRANCH_TARGET_KEY: &str = "neon_branch";
+
+/// The branch target of `action` with `input` on `workspace`, for the
+/// branch actions; `state` and `caller` say whether the caller created the
+/// branch in this session and whether it is the default one. `Ok(None)`:
+/// not a branch action.
+pub fn resolve_branch(
+    workspace: &Workspace,
+    action: &str,
+    input: &Value,
+    state: Option<&NeonState>,
+    caller: &Caller,
+) -> Result<Option<BranchTarget>, String> {
+    if !BRANCH_ACTIONS.contains(&action) {
+        return Ok(None);
+    }
+    let name = input
+        .get("connection")
+        .and_then(Value::as_str)
+        .ok_or("no connection in the input")?;
+    let connection = workspace.connection(name).map_err(|e| e.to_string())?;
+    let neon = connection.file.neon.as_ref().ok_or_else(|| {
+        format!("connection {name:?} has no [neon] block: branches are for Neon projects")
+    })?;
+    let given = input
+        .get(if action == "branch.create" {
+            "name"
+        } else {
+            "branch"
+        })
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if action != "branch.list" && given.as_deref().is_none_or(str::is_empty) {
+        return Err(format!("{action} needs a branch"));
+    }
+    let project = neon.project_id.as_str();
+    let mut target = BranchTarget {
+        connection: connection.name.clone(),
+        project_id: neon.project_id.clone(),
+        branch: given.clone(),
+        name: None,
+        created_in_session: None,
+        default: false,
+    };
+    if let Some(given) = &given {
+        target.name = match state {
+            Some(state) => state.name_of(project, given),
+            None => (!is_branch_id(given)).then(|| given.clone()),
+        };
+        if let Some(state) = state {
+            target.created_in_session = state.created_by(caller, project, given).map(|(id, _)| id);
+            target.default = matches!(action, "branch.delete" | "branch.reset")
+                && state.is_default(project, given);
+        }
+    }
+    Ok(Some(target))
+}
 
 /// Resolves the database target of `action` with `input`, reading the
 /// workspace from disk. `Ok(None)`: the action touches no connection.
@@ -148,6 +276,13 @@ pub fn resolve(
         functions: Vec::new(),
         sql: None,
     };
+    if BRANCH_ACTIONS.contains(&action) {
+        // Writes to Neon or to the connection file; `branch.list` reads.
+        if action != "branch.list" {
+            target.kind = StatementKind::Write;
+        }
+        return Ok(Some(target));
+    }
     if action == "query.run" || action == "query.explain" {
         let sql = sql_of(workspace, input)?;
         if action == "query.run" {
@@ -194,14 +329,21 @@ pub struct CallTarget {
     /// What the call would do, for prompts (`save queries/top.sql: ...`),
     /// when the action says more than its title.
     pub summary: Option<String>,
+    /// The Neon branch a branch action touches.
+    pub branch: Option<BranchTarget>,
 }
 
 /// The actions [`resolve_call`] works out a target for: every action that
 /// reads a workspace, and `workspace.init`.
 pub const RESOLVED_ACTIONS: &[&str] = &[
+    "branch.create",
+    "branch.delete",
+    "branch.list",
+    "branch.reset",
     "connection.add",
     "connection.list",
     "connection.test",
+    "connection.use_branch",
     "query.explain",
     "query.list",
     "query.run",
@@ -212,6 +354,16 @@ pub const RESOLVED_ACTIONS: &[&str] = &[
     "workspace.init",
 ];
 
+/// Where a call comes from, for [`resolve_call`].
+#[derive(Debug, Clone, Copy)]
+pub struct CallOrigin<'a> {
+    pub caller: &'a Caller,
+    /// The connection's client root (the CLI's workspace).
+    pub client_root: Option<&'a Path>,
+    /// What this process has seen of Neon.
+    pub neon: Option<&'a NeonState>,
+}
+
 /// What an agent's call of `action` with `input` would touch, reading the
 /// workspace it names (else the connection's `client_root`, else
 /// `handle`'s) from disk. Never reads a secret.
@@ -220,13 +372,15 @@ pub fn resolve_call(
     known: &KnownWorkspaces,
     action: &str,
     input: &Value,
-    client_root: Option<&Path>,
+    origin: CallOrigin<'_>,
 ) -> CallTarget {
+    let client_root = origin.client_root;
     let mut call = CallTarget {
         unapproved: None,
         resolved: false,
         db: None,
         summary: summary_of(action, input),
+        branch: None,
     };
     let Ok(workspace) = handle.open_for(input, client_root) else {
         // The action opens it again and reports the error.
@@ -235,9 +389,11 @@ pub fn resolve_call(
     if WORKSPACE_ACTIONS.contains(&action) {
         call.unapproved = known.check(&workspace).err();
     }
-    if let Ok(db) = resolve(&workspace, action, input) {
+    let branch = resolve_branch(&workspace, action, input, origin.neon, origin.caller);
+    if let (Ok(db), Ok(branch)) = (resolve(&workspace, action, input), branch) {
         call.resolved = true;
         call.db = db;
+        call.branch = branch;
     }
     call
 }
@@ -285,6 +441,40 @@ fn summary_of(action: &str, input: &Value) -> Option<String> {
             ));
             Some(format!("add the connection {what}"))
         }
+        "branch.create" => {
+            let mut what = format!(
+                "create the Neon branch {:?} on {:?}",
+                text("name"),
+                text("connection")
+            );
+            if !text("parent").is_empty() {
+                what.push_str(&format!(" from {:?}", text("parent")));
+            }
+            if !text("at").is_empty() {
+                what.push_str(&format!(" as of {}", text("at")));
+            }
+            Some(what)
+        }
+        "branch.delete" | "branch.reset" => Some(format!(
+            "{} the Neon branch {:?} of {:?}{}",
+            if action == "branch.delete" {
+                "delete"
+            } else {
+                "reset"
+            },
+            text("branch"),
+            text("connection"),
+            if action == "branch.reset" {
+                " to its parent (its changes are lost)"
+            } else {
+                ""
+            }
+        )),
+        "connection.use_branch" => Some(format!(
+            "point the connection {:?} at the Neon branch {:?}",
+            text("connection"),
+            text("branch")
+        )),
         _ => None,
     }
 }
@@ -294,12 +484,17 @@ fn summary_of(action: &str, input: &Value) -> Option<String> {
 fn resolve_target(cx: &ResolveContext<'_>, input: &Value) -> Result<TargetCheck, ActionError> {
     let handle = cx.service::<WorkspaceHandle>()?;
     let known = cx.service::<KnownWorkspaces>()?;
+    let neon = cx.service::<NeonState>().ok();
     let call = resolve_call(
         &handle,
         &known,
         cx.spec().id.as_str(),
         input,
-        cx.client_root(),
+        CallOrigin {
+            caller: cx.caller(),
+            client_root: cx.client_root(),
+            neon: neon.as_deref(),
+        },
     );
     let effect = call.db.as_ref().map(DbTarget::effect);
     let mut target = ApprovalTarget::new(TARGET_KEY, call);
@@ -345,8 +540,8 @@ pub fn policy(user_file: Option<PathBuf>) -> QuarryPolicy {
 pub struct Words;
 
 impl PolicyHooks<QuarryRule> for Words {
-    /// What would be saved or added, else the database target, else the
-    /// action's title.
+    /// What would be saved, added or done to a branch, else the database
+    /// target, else the action's title.
     fn prompt(&self, call: &Call<'_, CallTarget>) -> String {
         let who = caller_label(call.caller);
         let id = &call.spec.id;
@@ -372,20 +567,40 @@ impl PolicyHooks<QuarryRule> for Words {
                 db.functions.join(", ")
             ),
             ("builtin:ask", _) => format!("{} actions ask", effect_word(call.spec.side_effect)),
+            ("fixed:default-branch", _) => {
+                "agents can never delete or reset the project's default branch".to_owned()
+            }
             _ => call.evaluation.reason.clone(),
         }
     }
 
-    /// A session grant covers the same connection and statement kind.
+    /// A session grant covers the same connection and statement kind;
+    /// for branch actions, the same connection and action.
     fn grant_key(&self, call: &Call<'_, CallTarget>) -> Option<String> {
-        let db = call.target?.db.as_ref()?;
+        let target = call.target?;
+        let db = target.db.as_ref()?;
+        if target.branch.is_some() {
+            return Some(format!("{}:{}", db.connection, call.spec.id));
+        }
         Some(format!("{}:{}", db.connection, db.kind))
     }
 
-    /// What the handler checks it runs: the database target decided on.
+    /// What the handler checks it runs: the database target decided on
+    /// (for branch actions, the branch target).
     fn hand_off(&self, call: &CallTarget, _resolved: ApprovalTarget) -> TargetCheck {
-        match &call.db {
+        match (&call.db, &call.branch) {
             _ if !call.resolved => TargetCheck::Unresolved,
+            (Some(db), Some(branch)) => TargetCheck::Resolved(
+                ApprovalTarget::new(BRANCH_TARGET_KEY, branch.clone()).with_effect(db.effect()),
+            ),
+            _ => self.hand_off_db(call),
+        }
+    }
+}
+
+impl Words {
+    fn hand_off_db(&self, call: &CallTarget) -> TargetCheck {
+        match &call.db {
             Some(db) => TargetCheck::Resolved(
                 ApprovalTarget::new(TARGET_KEY, db.clone()).with_effect(db.effect()),
             ),
@@ -416,7 +631,8 @@ mod tests {
                 "fixed:workspace-add",
                 "fixed:known-workspaces",
                 "fixed:approvals",
-                "fixed:policy"
+                "fixed:policy",
+                "fixed:default-branch"
             ]
         );
         assert_eq!(
@@ -425,7 +641,16 @@ mod tests {
                 "builtin:query-save",
                 "builtin:connection-add",
                 "builtin:unresolved",
+                "builtin:branch-list",
+                "builtin:branch-create-prod",
+                "builtin:agent-branches",
+                "builtin:session-branches",
                 "builtin:prod",
+                "builtin:branch-create",
+                "builtin:branches",
+                "builtin:use-agent-branch",
+                "builtin:use-session-branch",
+                "builtin:use-branch",
                 "builtin:reads",
                 "builtin:write",
                 "builtin:ddl",
@@ -477,6 +702,7 @@ mod tests {
                 sql: Some("x".into()),
             }),
             summary: None,
+            branch: None,
         };
         let explain = |c: &CallTarget| {
             let subject = Subject {

@@ -19,7 +19,7 @@
 //! the names are reported in [`Classification::functions`]. Each engine has
 //! its list ([`crate::engine::Driver::dangerous_functions`]): Postgres and
 //! SQLite share [`DANGEROUS_FUNCTIONS`], MySQL has
-//! [`MYSQL_DANGEROUS_FUNCTIONS`].
+//! [`MYSQL_DANGEROUS_FUNCTIONS`], DuckDB [`DUCKDB_DANGEROUS_FUNCTIONS`].
 //!
 //! The list can't cover functions defined in the user's own schemas (any
 //! of which may write), nor extensions it doesn't name. For those, the
@@ -215,6 +215,54 @@ pub const MYSQL_DANGEROUS_FUNCTIONS: &[&str] = &[
     "set_firewall_*",
     "masking_dictionary_*",
     "version_tokens_*",
+];
+
+/// DuckDB's built-in functions that reach outside the database: files and
+/// URLs (`read_csv`, `read_parquet`, `read_json`, `read_text`, `read_blob`,
+/// `glob`, `sniff_csv`, the parquet metadata functions, the Excel, Iceberg,
+/// Delta and spatial readers; on `http(s)://` and `s3://` paths too, which
+/// `httpfs` serves), other databases (`sqlite_scan`, `postgres_*`,
+/// `mysql_*`), the environment (`getenv`), secrets (`duckdb_secrets`,
+/// `which_secret`, `load_aws_credentials`), SQL in a string (`query`,
+/// `query_table`) and checkpoints. Statements with the same effect (`COPY`,
+/// `ATTACH`, `INSTALL`/`LOAD`, tables named by a path) are classified
+/// `unknown` by the DuckDB driver itself.
+pub const DUCKDB_DANGEROUS_FUNCTIONS: &[&str] = &[
+    // Files and URLs.
+    "read_csv*",
+    "csv_scan*",
+    "sniff_csv",
+    "read_parquet",
+    "parquet_*",
+    "read_json*",
+    "read_ndjson*",
+    "json_scan*",
+    "read_text",
+    "read_blob",
+    "glob",
+    "read_xlsx",
+    "read_excel",
+    "iceberg_*",
+    "delta_scan",
+    "st_read*",
+    "read_osm",
+    // Other databases.
+    "sqlite_scan",
+    "sqlite_attach",
+    "sqlite_query",
+    "postgres_*",
+    "mysql_*",
+    // The environment and secrets.
+    "getenv",
+    "duckdb_secrets",
+    "which_secret",
+    "load_aws_credentials",
+    // SQL in a string, which the classifier can't see.
+    "query",
+    "query_table",
+    // Writes the database file.
+    "checkpoint",
+    "force_checkpoint",
 ];
 
 /// Whether `name` (unqualified, any case) is in [`DANGEROUS_FUNCTIONS`].

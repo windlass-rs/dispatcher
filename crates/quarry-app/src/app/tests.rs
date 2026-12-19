@@ -37,6 +37,7 @@ fn workspace() -> tempfile::TempDir {
                 path: Some("app.db".into()),
                 sslmode: None,
                 tags: vec!["dev".into()],
+                neon: None,
             },
         )
         .unwrap();

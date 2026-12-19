@@ -53,6 +53,7 @@ fn sqlite_connection(path: &str, tags: &[&str]) -> ConnectionFile {
         path: Some(path.into()),
         sslmode: None,
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+        neon: None,
     }
 }
 
@@ -67,6 +68,7 @@ fn postgres_connection() -> ConnectionFile {
         path: None,
         sslmode: Some("disable".into()),
         tags: vec![],
+        neon: None,
     }
 }
 

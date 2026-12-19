@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 use windlass_cli::commands::StandardCommand;
 
+use crate::commands::branch::BranchArgs;
 use crate::commands::connection::ConnectionArgs;
 use crate::commands::init::InitArgs;
 use crate::commands::query::QueryArgs;
@@ -22,6 +23,7 @@ const TOP_EXAMPLES: &str = "Examples:
   quarry query explain local 'SELECT * FROM users WHERE email = $1'
   quarry query save reports/top 'SELECT * FROM users ORDER BY score DESC'
   quarry query list
+  quarry branch create neon agent/try-migration && quarry branch use scratch agent/try-migration
   quarry call query.run --input '{\"connection\": \"local\", \"sql\": \"SELECT 1\"}'
   quarry daemon start && quarry approvals watch
   quarry policy test query.run '{\"connection\": \"local\", \"sql\": \"DELETE FROM t\"}'
@@ -36,8 +38,10 @@ add`), at the place you approved them. With the daemon
 running (`quarry daemon start`), an agent's call waits for the answer in
 `quarry approvals watch`; without it, it exits 3. Passwords come from the OS
 keychain (`quarry connection password NAME`) or, in CI, from
-QUARRY_SECRET_<CONNECTION>. Exit codes: 0 ok, 1 failed, 2 usage/workspace/not
-found, 3 approval needed but nobody can answer, or the daemon is not running.";
+QUARRY_SECRET_<CONNECTION>. Agents may create, delete and reset Neon
+branches named agent/* (`quarry branch`), never the default branch. Exit
+codes: 0 ok, 1 failed, 2 usage/workspace/not found, 3 approval needed but
+nobody can answer, or the daemon is not running.";
 
 /// Quarry: a database client your coding agent can use safely.
 #[derive(Debug, Parser)]
@@ -78,6 +82,8 @@ pub enum Command {
     Schema(SchemaArgs),
     /// Run, explain, save and list SQL.
     Query(QueryArgs),
+    /// Neon branches: list, create, delete, reset, use.
+    Branch(BranchArgs),
     /// The reference docs (`docs export --out DIR`): opt-in, from
     /// `windlass-docs`.
     #[command(hide = true)]

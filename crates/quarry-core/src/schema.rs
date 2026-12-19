@@ -62,7 +62,7 @@ pub struct Filter {
 }
 
 impl Filter {
-    fn keeps(&self, schema: Option<&str>, table: &str) -> bool {
+    pub(crate) fn keeps(&self, schema: Option<&str>, table: &str) -> bool {
         self.table.as_deref().is_none_or(|t| t == table)
             && match (&self.schema, schema) {
                 (Some(want), Some(have)) => want == have,

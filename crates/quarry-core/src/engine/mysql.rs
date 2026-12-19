@@ -145,6 +145,9 @@ impl Driver for MySql {
     }
 
     fn check(&self, file: &ConnectionFile) -> Result<(), String> {
+        if file.neon.is_some() {
+            return Err("`[neon]` is for Postgres connections to Neon".to_owned());
+        }
         check_server(file, "MySQL", MYSQL_SSL_MODES)
     }
 

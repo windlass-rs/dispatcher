@@ -69,6 +69,7 @@ impl Driver for Sqlite {
             || file.database.is_some()
             || file.user.is_some()
             || file.sslmode.is_some()
+            || file.neon.is_some()
         {
             return Err("a SQLite connection takes only `path` and `tags`".to_owned());
         }
