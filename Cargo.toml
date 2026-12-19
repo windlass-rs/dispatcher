@@ -118,7 +118,7 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 
 # Quarry spike (docs/plans/windlass.md): database engines and statement
 # classification. sqlx without default features (no macros, no `any`).
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite-bundled", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite-bundled", "postgres", "mysql", "json"] }
 sqlparser = "0.64"
 
 # GPUI is pre-1.0 and breaks between minors, so it is pinned exactly

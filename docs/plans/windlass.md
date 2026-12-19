@@ -190,6 +190,18 @@ Warehouses change the safety model in two ways:
   history of the current session.
 - **BigQuery:** dry runs as `query.estimate`.
 
+**As built:** the trait is `quarry_core::engine::Driver` (`Engine` is the
+connection file's enum), with a `Session` per connection behind `Db`,
+which applies the deadline for every engine. `connection.test` reports
+the capabilities. Results are still row-major JSON; Arrow waits for the
+first warehouse engine.
+
+| engine | read-only session | statement timeout | server-side row limit | cost estimate | branches |
+|---|---|---|---|---|---|
+| SQLite | yes (read-only file, `query_only`) | yes (progress handler) | yes (stops stepping) | no | no |
+| Postgres | yes (`BEGIN READ ONLY`, session default) | yes (`statement_timeout`) | yes (cursor, `FETCH limit + 1`) | partial (planner costs in `EXPLAIN`) | no |
+| MySQL/MariaDB (**done**, `quarry/mysql`) | yes (`START TRANSACTION READ ONLY`, session `READ ONLY`) | yes (`max_execution_time` for MySQL `SELECT`s, `max_statement_time` on MariaDB, a kill at the deadline) | partial (`sql_select_limit` for top-level `SELECT`s without their own `LIMIT`; otherwise Quarry stops reading and kills the connection) | partial (`EXPLAIN FORMAT=JSON` costs) | no |
+
 Order: Postgres + SQLite (v0.1), then Neon branches, MySQL, DuckDB (v0.2),
 then Snowflake, Databricks, BigQuery, ClickHouse (v0.3). Warehouse tests
 run against recorded HTTP fixtures (wiremock), plus live jobs gated on
@@ -338,7 +350,9 @@ C, then D, merging main into each branch in between.
   gained a data grid, approval card details, approval event handling and a
   text dialog; daemon-first connection, settings and the rest are in the
   app for now (quarry-friction "From the desktop app", D1–D7).
-- Postgres CI job (service container), MySQL engine.
+- Postgres CI job (service container), MySQL engine. **Done:** the
+  `quarry (databases)` job runs Quarry's tests against `postgres:17`,
+  `mysql:8.4` and `mariadb:11.4` service containers (`quarry/mysql`).
 - Quarry's repo (`windlass-rs/quarry`), release flow (DMG + brew), and a
   site at `quarry.windlass.rs`. It depends on windlass by git until wave 4.
 

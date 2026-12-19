@@ -179,11 +179,12 @@ jobs:
           cargo test -p dispatcher-http -p dispatcher-host -p dispatcher-cli
           --features dispatcher-cli/impersonate --locked
 
-  # Quarry against a real Postgres (crates/quarry-core/tests/postgres.rs and
-  # the CLI tests skip their Postgres parts without QUARRY_TEST_POSTGRES_URL).
-  # Not a required check.
-  quarry-postgres:
-    name: quarry (postgres)
+  # Quarry against real databases: Postgres, MySQL and MariaDB
+  # (crates/quarry-core/tests/{postgres,mysql}.rs and the CLI tests skip
+  # their parts without QUARRY_TEST_{POSTGRES,MYSQL,MARIADB}_URL). Runs on
+  # merge groups too (`changes` says rust there). Not a required check.
+  quarry-databases:
+    name: quarry (databases)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -199,8 +200,35 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: quarry
+        ports:
+          - 3306:3306
+        # Over TCP: the entrypoint's first, temporary server has no network.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: quarry
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
     env:
       QUARRY_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+      QUARRY_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/quarry
+      QUARRY_TEST_MARIADB_URL: mysql://root:root@127.0.0.1:3307/quarry
     steps:
       - uses: actions/checkout@v4
       # The same packages as `check`, so this job builds like the others.

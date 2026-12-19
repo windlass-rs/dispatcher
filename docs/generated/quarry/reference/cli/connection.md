@@ -41,19 +41,20 @@ quarry connection add [OPTIONS] <NAME>
 | Argument | Description |
 | --- | --- |
 | `<NAME>` | The connection name. |
-| `--engine <sqlite\|postgres>` | One of: `sqlite`, `postgres`. Required. |
-| `--host <HOST>` | Postgres: server host. |
-| `--port <PORT>` | Postgres: server port (default 5432). |
-| `--database <DATABASE>` | Postgres: database name. |
-| `--user <USER>` | Postgres: user (a read-only role for agents). |
+| `--engine <sqlite\|postgres\|mysql>` | One of: `sqlite`, `postgres`, `mysql` (MySQL or MariaDB). Required. |
+| `--host <HOST>` | Postgres/MySQL: server host. |
+| `--port <PORT>` | Postgres/MySQL: server port (default 5432 / 3306). |
+| `--database <DATABASE>` | Postgres/MySQL: database name. |
+| `--user <USER>` | Postgres/MySQL: user (a read-only role for agents). |
 | `--path <PATH>` | SQLite: the database file, relative to the workspace. |
-| `--sslmode <SSLMODE>` | Postgres: disable, allow, prefer, require, verify-ca, verify-full. |
+| `--sslmode <SSLMODE>` | Postgres/MySQL: disable, allow, prefer, require, verify-ca, verify-full. |
 | `--tag <TAG>` | A tag (repeatable); `prod` makes every agent call ask. |
 
 ```text
 Examples:
   quarry connection add app --engine postgres --host db.internal --database app \
       --user agent_ro --tag prod
+  quarry connection add shop --engine mysql --host db.internal --database shop --user agent_ro
   quarry connection add scratch --engine sqlite --path scratch.db
 
 For connections agents use, a read-only database role is the strongest guard.

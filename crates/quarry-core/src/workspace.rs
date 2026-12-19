@@ -112,6 +112,9 @@ fn default_timeout_ms() -> u64 {
 pub enum Engine {
     Sqlite,
     Postgres,
+    /// MySQL and MariaDB.
+    #[serde(alias = "mariadb")]
+    Mysql,
 }
 
 impl Engine {
@@ -119,6 +122,7 @@ impl Engine {
         match self {
             Self::Sqlite => "sqlite",
             Self::Postgres => "postgres",
+            Self::Mysql => "mysql",
         }
     }
 }
@@ -127,26 +131,28 @@ impl Engine {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConnectionFile {
     pub engine: Engine,
-    /// Postgres: server host.
+    /// Postgres/MySQL: server host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    /// Postgres: server port (default 5432).
+    /// Postgres/MySQL: server port (default 5432 / 3306).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    /// Postgres: database name.
+    /// Postgres/MySQL: database name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database: Option<String>,
-    /// Postgres: user name. For connections agents use, a read-only
-    /// database role is recommended (crate README, "Safety, in layers"):
-    /// what the database refuses, no approval can let through.
+    /// Postgres/MySQL: user name (MySQL's default is `root`). For
+    /// connections agents use, a read-only database role is recommended
+    /// (crate README, "Safety, in layers"): what the database refuses, no
+    /// approval can let through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
     /// SQLite: the database file, relative to the workspace root (or
     /// absolute); `:memory:` for a throwaway database.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Postgres: `disable`, `prefer` (default), `require`, `verify-ca`,
-    /// `verify-full`.
+    /// Postgres/MySQL: `disable`, `prefer` (default), `require`,
+    /// `verify-ca`, `verify-full`. MySQL also takes its own names
+    /// (`disabled`, `preferred`, `required`, `verify_ca`, `verify_identity`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sslmode: Option<String>,
     /// Free-form labels. `prod` makes every agent call on this connection

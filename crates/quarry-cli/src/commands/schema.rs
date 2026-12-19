@@ -21,7 +21,7 @@ pub enum SchemaCommand {
   quarry schema describe app --schema public --table users --json")]
     Describe {
         connection: String,
-        /// Only this schema (Postgres).
+        /// Only this schema (Postgres) or database (MySQL).
         #[arg(long)]
         schema: Option<String>,
         /// Only this table or view.

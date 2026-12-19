@@ -30,7 +30,7 @@ quarry schema describe [OPTIONS] <CONNECTION>
 | Argument | Description |
 | --- | --- |
 | `<CONNECTION>` |  |
-| `--schema <SCHEMA>` | Only this schema (Postgres). |
+| `--schema <SCHEMA>` | Only this schema (Postgres) or database (MySQL). |
 | `--table <TABLE>` | Only this table or view. |
 
 ```text

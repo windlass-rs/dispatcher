@@ -15,8 +15,8 @@ use windlass_core::action::{
 use windlass_core::known_roots::AddRootError;
 use windlass_core::secrets::{Secret, SecretStore};
 
-use crate::classify::{self, StatementKind, classify, statement_kind};
-use crate::engine::{self, Db, EngineError, Limits, Plan, ResultSet, elapsed_ms};
+use crate::classify::{self, StatementKind, classify};
+use crate::engine::{self, Capabilities, Db, EngineError, Limits, Plan, ResultSet, elapsed_ms};
 use crate::known::{KnownWorkspace, KnownWorkspaces};
 use crate::policy::{self, DbTarget};
 use crate::schema::{self, TableInfo};
@@ -77,13 +77,14 @@ fn store(cx: &ActionContext) -> Result<Arc<dyn SecretStore>, ActionError> {
     cx.secret_store()
 }
 
-/// The password of `connection`, if one is stored. SQLite needs none.
+/// The password of `connection`, if one is stored and its engine uses one
+/// (SQLite doesn't).
 fn password(
     cx: &ActionContext,
     workspace: &Workspace,
     connection: &Connection,
 ) -> Result<Option<Secret>, ActionError> {
-    if connection.file.engine == Engine::Sqlite {
+    if !connection.file.engine.driver().needs_password() {
         return Ok(None);
     }
     store(cx)?
@@ -203,7 +204,7 @@ impl Action for ConnectionList {
                 .map_err(workspace_error)?
                 .into_iter()
                 .map(|c| {
-                    let password_stored = c.file.engine != Engine::Sqlite
+                    let password_stored = c.file.engine.driver().needs_password()
                         && store
                             .contains(&workspace.password_key(&c.name))
                             .unwrap_or(false);
@@ -248,6 +249,9 @@ pub struct ConnectionTestOutput {
     pub connection: String,
     pub engine: Engine,
     pub server_version: String,
+    /// What the engine enforces on the server: read-only sessions,
+    /// statement timeouts, row limits, cost estimates, branches.
+    pub capabilities: Capabilities,
     pub elapsed_ms: u64,
 }
 
@@ -258,7 +262,8 @@ pub struct ConnectionTest;
 impl Action for ConnectionTest {
     const ID: &'static str = "connection.test";
     const TITLE: &'static str = "Test Connection";
-    const DESCRIPTION: &'static str = "Connects (read-only) and returns the server version.";
+    const DESCRIPTION: &'static str = "Connects (read-only) and returns the server version and \
+        what the engine enforces (capabilities).";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = ConnectionInput;
     type Output = ConnectionTestOutput;
@@ -287,6 +292,7 @@ impl Action for ConnectionTest {
                 connection: connection.name,
                 engine: connection.file.engine,
                 server_version: version?,
+                capabilities: connection.file.engine.capabilities(),
                 elapsed_ms: elapsed_ms(started),
             })
         }
@@ -304,7 +310,8 @@ pub struct SchemaDescribeInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     pub connection: String,
-    /// Only this schema (Postgres).
+    /// Only this schema (Postgres) or database (MySQL; default: the
+    /// connection's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     /// Only this table or view.
@@ -327,7 +334,7 @@ impl Action for SchemaDescribe {
     const ID: &'static str = "schema.describe";
     const TITLE: &'static str = "Describe Schema";
     const DESCRIPTION: &'static str = "Tables and views with their columns, indexes and foreign \
-        keys. Filter with `schema` (Postgres) and `table`. Read-only.";
+        keys. Filter with `schema` (Postgres schema, MySQL database) and `table`. Read-only.";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = SchemaDescribeInput;
     type Output = SchemaDescribeOutput;
@@ -506,7 +513,8 @@ impl Action for QueryExplain {
     const ID: &'static str = "query.explain";
     const TITLE: &'static str = "Explain Query";
     const DESCRIPTION: &'static str = "The query plan of one statement (SELECT, INSERT, UPDATE, \
-        DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), SQLite EXPLAIN QUERY PLAN.";
+        DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), MySQL EXPLAIN FORMAT=JSON, \
+        SQLite EXPLAIN QUERY PLAN.";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = QueryExplainInput;
     type Output = QueryExplainOutput;
@@ -545,7 +553,7 @@ impl Action for QueryExplain {
                     "query.explain takes a SELECT, INSERT, UPDATE, DELETE or MERGE",
                 ));
             }
-            let kind = statement_kind(statement);
+            let kind = classify::statement_kind_in(connection.file.engine, statement);
             let limits = limits(&workspace, None, None);
             let mut db = connect(&cx, &workspace, &connection, true, limits).await?;
             let plan = db.explain(&statement.to_string(), limits).await;
@@ -693,22 +701,24 @@ pub struct ConnectionAddInput {
     /// The connection name: `connections/<name>.toml`.
     pub name: String,
     pub engine: Engine,
-    /// Postgres: server host.
+    /// Postgres/MySQL: server host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    /// Postgres: server port (default 5432).
+    /// Postgres/MySQL: server port (default 5432 / 3306).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    /// Postgres: database name.
+    /// Postgres/MySQL: database name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database: Option<String>,
-    /// Postgres: user name (a read-only role is recommended for agents).
+    /// Postgres/MySQL: user name (a read-only role is recommended for agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
     /// SQLite: the database file, relative to the workspace, or `:memory:`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Postgres: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`.
+    /// Postgres/MySQL: `disable`, `prefer`, `require`, `verify-ca`,
+    /// `verify-full` (MySQL also takes `disabled`, `preferred`, `required`,
+    /// `verify_ca`, `verify_identity`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sslmode: Option<String>,
     /// Labels; `prod` makes every agent call on the connection ask.
@@ -721,19 +731,10 @@ pub struct ConnectionAddOutput {
     pub name: String,
     /// The file, relative to the workspace root.
     pub path: String,
-    /// Whether the connection still needs a password (Postgres): set it
+    /// Whether the connection still needs a password (Postgres, MySQL): set it
     /// with `quarry connection password <name>`.
     pub needs_password: bool,
 }
-
-const SSL_MODES: &[&str] = &[
-    "disable",
-    "allow",
-    "prefer",
-    "require",
-    "verify-ca",
-    "verify-full",
-];
 
 /// `connection.add`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -765,40 +766,10 @@ impl Action for ConnectionAdd {
                 sslmode: input.sslmode,
                 tags: input.tags,
             };
-            match file.engine {
-                Engine::Sqlite => {
-                    if file.path.as_deref().is_none_or(str::is_empty) {
-                        return Err(ActionError::invalid_input(
-                            "a SQLite connection needs `path`",
-                        ));
-                    }
-                    if file.host.is_some()
-                        || file.port.is_some()
-                        || file.database.is_some()
-                        || file.user.is_some()
-                        || file.sslmode.is_some()
-                    {
-                        return Err(ActionError::invalid_input(
-                            "a SQLite connection takes only `path` and `tags`",
-                        ));
-                    }
-                }
-                Engine::Postgres => {
-                    if file.path.is_some() {
-                        return Err(ActionError::invalid_input(
-                            "`path` is for SQLite; Postgres takes host, port, database and user",
-                        ));
-                    }
-                    if let Some(mode) = &file.sslmode
-                        && !SSL_MODES.contains(&mode.as_str())
-                    {
-                        return Err(ActionError::invalid_input(format!(
-                            "unknown sslmode {mode:?}: use one of {}",
-                            SSL_MODES.join(", ")
-                        )));
-                    }
-                }
-            }
+            file.engine
+                .driver()
+                .check(&file)
+                .map_err(ActionError::invalid_input)?;
             let workspace = open(&cx, input.workspace.as_deref())?;
             let path = workspace
                 .add_connection(&input.name, &file)
@@ -806,7 +777,7 @@ impl Action for ConnectionAdd {
             Ok(ConnectionAddOutput {
                 name: input.name,
                 path: relative(&workspace, &path),
-                needs_password: file.engine == Engine::Postgres,
+                needs_password: file.engine.driver().needs_password(),
             })
         }
         .boxed()

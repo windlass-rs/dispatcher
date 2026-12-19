@@ -35,7 +35,7 @@ quarry call connection.list
 | --- | --- |
 | `connections`<br><span class="wl-type">object[], required</span> |  |
 | `connections[].database`<br><span class="wl-type">string (nullable)</span> |  |
-| `connections[].engine`<br><span class="wl-type">"sqlite" &#124; "postgres", required</span> | A database engine. |
+| `connections[].engine`<br><span class="wl-type">"sqlite" &#124; "postgres" &#124; "mysql", required</span> | A database engine. |
 | `connections[].host`<br><span class="wl-type">string (nullable)</span> |  |
 | `connections[].name`<br><span class="wl-type">string, required</span> |  |
 | `connections[].password_stored`<br><span class="wl-type">boolean, required</span> | Whether a password is stored (never the password itself). |
@@ -91,11 +91,20 @@ The exact schemas the registry validates against. Agents and MCP clients see the
           },
           "engine": {
             "description": "A database engine.",
-            "enum": [
-              "sqlite",
-              "postgres"
-            ],
-            "type": "string"
+            "oneOf": [
+              {
+                "enum": [
+                  "sqlite",
+                  "postgres"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "mysql",
+                "description": "MySQL and MariaDB.",
+                "type": "string"
+              }
+            ]
           },
           "host": {
             "type": [
