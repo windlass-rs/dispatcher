@@ -2059,6 +2059,7 @@ dependencies = [
  "tracing",
  "uuid",
  "windlass-cli",
+ "windlass-docs",
  "windlass-mcp",
  "windlass-protocol",
  "wiremock",
@@ -6413,6 +6414,7 @@ dependencies = [
  "tracing",
  "windlass-cli",
  "windlass-core",
+ "windlass-docs",
  "windlass-keychain",
  "windlass-mcp",
  "windlass-protocol",
@@ -9802,6 +9804,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "windlass-docs"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "futures",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "windlass-cli",
+ "windlass-core",
+ "windlass-docs",
+ "windlass-mcp",
+ "windlass-protocol",
+]
+
+[[package]]
 name = "windlass-example-notes"
 version = "0.0.1"
 dependencies = [
@@ -9821,6 +9843,7 @@ dependencies = [
  "windlass-cli",
  "windlass-core",
  "windlass-daemon",
+ "windlass-docs",
  "windlass-mcp",
  "windlass-protocol",
 ]

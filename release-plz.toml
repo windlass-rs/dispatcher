@@ -50,6 +50,7 @@ changelog_include = [
   "windlass-cli",
   "windlass-core",
   "windlass-daemon",
+  "windlass-docs",
   "windlass-keychain",
   "windlass-mcp",
   "windlass-protocol",
@@ -104,6 +105,10 @@ version_group = "dispatcher"
 
 [[package]]
 name = "windlass-daemon"
+version_group = "dispatcher"
+
+[[package]]
+name = "windlass-docs"
 version_group = "dispatcher"
 
 [[package]]

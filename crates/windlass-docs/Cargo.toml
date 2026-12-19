@@ -1,0 +1,46 @@
+[package]
+name = "windlass-docs"
+description = "Windlass kernel, opt-in: reference docs from an app's registry (action schema export, CLI tree, file schemas) as Starlight-ready Markdown, plus a `docs export` command"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+readme.workspace = true
+keywords = ["docs", "json-schema", "starlight", "cli", "local-first"]
+categories = ["development-tools", "command-line-interface"]
+
+[features]
+# `cli_tree`: a clap command tree as JSON (cli.json), for the CLI pages.
+cli-tree = ["dep:clap"]
+# `windlass_docs::command`: the `docs export` subcommand for an app on
+# `windlass-cli`'s standard commands (its `AppRuntime`).
+command = ["cli-tree", "windlass-cli/clap"]
+
+[dependencies]
+anyhow.workspace = true
+clap = { workspace = true, optional = true }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windlass-cli = { path = "../windlass-cli" }
+windlass-core = { path = "../windlass-core" }
+
+[dev-dependencies]
+clap.workspace = true
+futures.workspace = true
+schemars.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+windlass-docs = { path = ".", features = ["command"] }
+windlass-mcp = { path = "../windlass-mcp" }
+windlass-protocol = { path = "../windlass-protocol" }
+
+[[example]]
+name = "kernel-reference"
+path = "examples/kernel_reference.rs"
+
+[lints]
+workspace = true
