@@ -21,6 +21,8 @@ path = "src/main.rs"
 windlass-cli = { path = "../../crates/windlass-cli", features = ["clap"] }
 windlass-core = { path = "../../crates/windlass-core" }
 windlass-daemon = { path = "../../crates/windlass-daemon" }
+# Opt-in: `notes docs export` (reference pages under docs/generated/notes).
+windlass-docs = { path = "../../crates/windlass-docs", features = ["command"] }
 windlass-mcp = { path = "../../crates/windlass-mcp" }
 windlass-protocol = { path = "../../crates/windlass-protocol" }
 anyhow.workspace = true

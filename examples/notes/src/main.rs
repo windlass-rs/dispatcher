@@ -2,6 +2,7 @@
 //! `commands` (feature `clap`) brings the rest: `daemon`, `approvals`,
 //! `mcp`, `mcp config`, `actions`, `call`, `setup`, `completions`, with
 //! the daemon wiring, agent detection, exit codes and the audit log.
+//! `windlass-docs` (opt-in) adds the hidden `docs export`.
 
 use std::io::{IsTerminal, Read};
 use std::net::SocketAddr;
@@ -17,6 +18,8 @@ use windlass_cli::commands::{self, AppRuntime, GlobalArgs, StandardCommand};
 use windlass_cli::{CliApp, Code, Exit};
 use windlass_core::action::{ApprovalBroker, Invocation};
 use windlass_core::file_audit::FileAudit;
+use windlass_docs::FileSchema;
+use windlass_docs::command::DocsConfig;
 use windlass_mcp::McpProduct;
 
 static APP: LazyLock<CliApp> =
@@ -132,6 +135,10 @@ enum Command {
     Search { query: String },
     /// "Publish" a note (copies it to outbox/).
     Publish { id: String },
+    /// The reference docs (`docs export --out DIR`): opt-in, from
+    /// `windlass-docs`.
+    #[command(hide = true)]
+    Docs(windlass_docs::command::DocsArgs),
     #[command(flatten)]
     Standard(StandardCommand),
 }
@@ -150,6 +157,9 @@ fn run(cli: &Cli) -> anyhow::Result<Code> {
     let (action, input) = match &cli.command {
         Command::Standard(command) => {
             return commands::run::<_, Cli>(&NotesApp, &cli.global, root, command);
+        }
+        Command::Docs(args) => {
+            return windlass_docs::command::run::<_, Cli>(&NotesApp, &docs(), args);
         }
         Command::Init { path, name } => {
             let path = std::path::absolute(path.clone().unwrap_or_else(|| ".".into()))?;
@@ -194,6 +204,19 @@ fn run(cli: &Cli) -> anyhow::Result<Code> {
         print_human(action, &out);
     }
     Ok(Code::OK)
+}
+
+/// What the reference documents beyond actions and commands.
+fn docs() -> DocsConfig {
+    DocsConfig {
+        files: vec![FileSchema::new(
+            "manifest",
+            notes::workspace::MANIFEST,
+            "The workspace manifest. Its presence marks the workspace root.",
+            notes::workspace::manifest_schema(),
+        )],
+        ..DocsConfig::default()
+    }
 }
 
 fn stdin() -> anyhow::Result<String> {

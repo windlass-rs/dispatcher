@@ -1,0 +1,1603 @@
+{
+  "actions": [
+    {
+      "description": "List the allow_session grants: which caller may run which action without asking, until the daemon restarts. Remove one with approval.revoke.",
+      "id": "approval.grants",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `approval.grants` (no parameters).",
+        "title": "ListGrantsInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `approval.grants`.",
+        "properties": {
+          "grants": {
+            "description": "Session grants, oldest first.",
+            "items": {
+              "description": "A remembered `allow_session` answer.",
+              "properties": {
+                "action": {
+                  "description": "The action id the grant applies to.",
+                  "type": "string"
+                },
+                "caller": {
+                  "description": "The caller the grant applies to (exactly: one agent session or one\nMCP client).",
+                  "oneOf": [
+                    {
+                      "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "ui",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The built-in agent, in a given chat session.",
+                      "properties": {
+                        "kind": {
+                          "const": "agent",
+                          "type": "string"
+                        },
+                        "session": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "session"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "An external MCP client, identified by its client name.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "mcp",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                      "properties": {
+                        "harness": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "agent_cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "harness"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "grant_id": {
+                  "description": "Pass this to `approval.revoke`.",
+                  "type": "string"
+                },
+                "granted_by": {
+                  "description": "Who answered `allow_session`.",
+                  "oneOf": [
+                    {
+                      "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "ui",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The built-in agent, in a given chat session.",
+                      "properties": {
+                        "kind": {
+                          "const": "agent",
+                          "type": "string"
+                        },
+                        "session": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "session"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "An external MCP client, identified by its client name.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "mcp",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                      "properties": {
+                        "harness": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "agent_cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "harness"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "granted_ms": {
+                  "description": "Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "scope": {
+                  "description": "Only calls with this key (e.g. one target) are covered; `None`:\nevery call of the action.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "grant_id",
+                "caller",
+                "action",
+                "granted_by",
+                "granted_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "title": "ListGrantsOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Session Grants"
+    },
+    {
+      "description": "List the agent and MCP invocations waiting for the user's approval, oldest first, with their caller, action, summary and (redacted) input. Answer one with approval.respond.",
+      "id": "approval.list",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `approval.list` (no parameters).",
+        "title": "ListApprovalsInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `approval.list`.",
+        "properties": {
+          "approvals": {
+            "description": "Pending approvals, oldest first.",
+            "items": {
+              "description": "An invocation waiting for a human. What `approval.list` returns and\n[`Event::ApprovalRequested`] carries.",
+              "properties": {
+                "action": {
+                  "description": "The action id.",
+                  "type": "string"
+                },
+                "approval_id": {
+                  "description": "Pass this to `approval.respond`.",
+                  "type": "string"
+                },
+                "caller": {
+                  "description": "Who wants to run the action.",
+                  "oneOf": [
+                    {
+                      "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "ui",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The built-in agent, in a given chat session.",
+                      "properties": {
+                        "kind": {
+                          "const": "agent",
+                          "type": "string"
+                        },
+                        "session": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "session"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "An external MCP client, identified by its client name.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "mcp",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                      "properties": {
+                        "harness": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "agent_cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "harness"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "context": {
+                  "description": "The deciding rule and the resolved target.",
+                  "properties": {
+                    "reason": {
+                      "description": "Why, in words.",
+                      "type": "string"
+                    },
+                    "rule": {
+                      "description": "The rule that asked, `<source>:<id>` (e.g. `builtin:ask`).",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "rule",
+                    "reason"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "created_ms": {
+                  "description": "Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "expires_ms": {
+                  "description": "Unix milliseconds; the approval is denied as expired after this.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "grant_scope": {
+                  "description": "What an `allow_session` grant covers besides the caller and the\naction, e.g. one target; `None`: every call of the action.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "grantable": {
+                  "description": "Whether `allow_session` is remembered; when `false` it counts as\n`allow_once` (the action asks every time).",
+                  "type": "boolean"
+                },
+                "input": {
+                  "description": "The invocation input, with credentials masked\n([`redact_action_input`](super::redact_action_input))."
+                },
+                "invocation_id": {
+                  "description": "The invocation waiting for the answer.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "summary": {
+                  "description": "The policy's prompt, a one-line description for the user.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "approval_id",
+                "caller",
+                "action",
+                "summary",
+                "input",
+                "created_ms",
+                "expires_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "approvals"
+        ],
+        "title": "ListApprovalsOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Pending Approvals"
+    },
+    {
+      "description": "Answer a pending approval: allow_once, allow_session (remember for this caller and action, or for the approval's grant_scope, until the daemon restarts; allow_once when the approval is not grantable) or deny, with an optional reason. Fails with not_found if it was already answered, expired or cancelled.",
+      "id": "approval.respond",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `approval.respond`.",
+        "properties": {
+          "approval_id": {
+            "description": "The `approval_id` from `approval.list` or the `approval_requested`\nevent.",
+            "type": "string"
+          },
+          "decision": {
+            "description": "`allow_once`, `allow_session` (also allow later calls of this action\nby the same caller until the daemon restarts) or `deny`.",
+            "oneOf": [
+              {
+                "const": "allow_once",
+                "description": "Run this one invocation.",
+                "type": "string"
+              },
+              {
+                "const": "allow_session",
+                "description": "Run it, and allow the same caller to run the same action without\nasking until the daemon restarts (or the grant is revoked).",
+                "type": "string"
+              },
+              {
+                "const": "deny",
+                "description": "Refuse; the invocation fails with `denied`.",
+                "type": "string"
+              }
+            ]
+          },
+          "reason": {
+            "description": "Optional reason, passed to the caller with a denial.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision"
+        ],
+        "title": "RespondApprovalInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `approval.respond`.",
+        "properties": {
+          "action": {
+            "description": "The action that was waiting.",
+            "type": "string"
+          },
+          "approval_id": {
+            "description": "The approval that was answered.",
+            "type": "string"
+          },
+          "caller": {
+            "description": "Who was waiting.",
+            "oneOf": [
+              {
+                "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                "properties": {
+                  "client": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "ui",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "client"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                "properties": {
+                  "client": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "cli",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "client"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The built-in agent, in a given chat session.",
+                "properties": {
+                  "kind": {
+                    "const": "agent",
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "session"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "An external MCP client, identified by its client name.",
+                "properties": {
+                  "client": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "mcp",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "client"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                "properties": {
+                  "harness": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "agent_cli",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "harness"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "decision": {
+            "description": "An answer to a pending approval, as given to `approval.respond`.",
+            "oneOf": [
+              {
+                "const": "allow_once",
+                "description": "Run this one invocation.",
+                "type": "string"
+              },
+              {
+                "const": "allow_session",
+                "description": "Run it, and allow the same caller to run the same action without\nasking until the daemon restarts (or the grant is revoked).",
+                "type": "string"
+              },
+              {
+                "const": "deny",
+                "description": "Refuse; the invocation fails with `denied`.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision",
+          "caller",
+          "action"
+        ],
+        "title": "RespondApprovalOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Answer Approval"
+    },
+    {
+      "description": "Remove an allow_session grant, so the caller is asked again next time. Fails with not_found for an unknown grant_id.",
+      "id": "approval.revoke",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `approval.revoke`.",
+        "properties": {
+          "grant_id": {
+            "description": "The `grant_id` from `approval.grants`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id"
+        ],
+        "title": "RevokeGrantInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `approval.revoke`.",
+        "properties": {
+          "grant": {
+            "description": "The grant that was removed.",
+            "properties": {
+              "action": {
+                "description": "The action id the grant applies to.",
+                "type": "string"
+              },
+              "caller": {
+                "description": "The caller the grant applies to (exactly: one agent session or one\nMCP client).",
+                "oneOf": [
+                  {
+                    "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "ui",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "cli",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "The built-in agent, in a given chat session.",
+                    "properties": {
+                      "kind": {
+                        "const": "agent",
+                        "type": "string"
+                      },
+                      "session": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "session"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "An external MCP client, identified by its client name.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "mcp",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                    "properties": {
+                      "harness": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "agent_cli",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "harness"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "grant_id": {
+                "description": "Pass this to `approval.revoke`.",
+                "type": "string"
+              },
+              "granted_by": {
+                "description": "Who answered `allow_session`.",
+                "oneOf": [
+                  {
+                    "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "ui",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "cli",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "The built-in agent, in a given chat session.",
+                    "properties": {
+                      "kind": {
+                        "const": "agent",
+                        "type": "string"
+                      },
+                      "session": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "session"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "An external MCP client, identified by its client name.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "mcp",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                    "properties": {
+                      "harness": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "agent_cli",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "harness"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "granted_ms": {
+                "description": "Unix milliseconds.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "scope": {
+                "description": "Only calls with this key (e.g. one target) are covered; `None`:\nevery call of the action.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "grant_id",
+              "caller",
+              "action",
+              "granted_by",
+              "granted_ms"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "grant"
+        ],
+        "title": "RevokeGrantOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Revoke Session Grant"
+    },
+    {
+      "description": "Creates a note; its id is made from the title.",
+      "id": "note.create",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Every note action's `workspace` field.",
+        "properties": {
+          "body": {
+            "default": "",
+            "description": "Markdown.",
+            "type": "string"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace (absolute path of the directory with notes.toml).\nDefault: the client's (the one around the CLI's current directory).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "CreateInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One note: its id (the file name without `.md`), front matter and body.",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "tags",
+          "body"
+        ],
+        "title": "Note",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "New Note"
+    },
+    {
+      "description": "Deletes a note's file.",
+      "id": "note.delete",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Every note action's `workspace` field.",
+        "properties": {
+          "id": {
+            "description": "The note's id (its file name without `.md`).",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace (absolute path of the directory with notes.toml).\nDefault: the client's (the one around the CLI's current directory).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "IdInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "Done",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Delete Note"
+    },
+    {
+      "description": "Returns a note: title, tags and Markdown body.",
+      "id": "note.get",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Every note action's `workspace` field.",
+        "properties": {
+          "id": {
+            "description": "The note's id (its file name without `.md`).",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace (absolute path of the directory with notes.toml).\nDefault: the client's (the one around the CLI's current directory).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "IdInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One note: its id (the file name without `.md`), front matter and body.",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "tags",
+          "body"
+        ],
+        "title": "Note",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "Open Note"
+    },
+    {
+      "description": "Lists the workspace's notes (id, title, tags).",
+      "id": "note.list",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Every note action's `workspace` field.",
+        "properties": {
+          "tag": {
+            "default": null,
+            "description": "Only notes with this tag.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "description": "The workspace (absolute path of the directory with notes.toml).\nDefault: the client's (the one around the CLI's current directory).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "ListInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "notes": {
+            "items": {
+              "description": "A note without its body.",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "tags"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "notes"
+        ],
+        "title": "ListOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Notes"
+    },
+    {
+      "description": "Publishes a note (to the workspace's outbox/ folder: a stand-in for a real blog or gist).",
+      "id": "note.publish",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Every note action's `workspace` field.",
+        "properties": {
+          "id": {
+            "description": "The note's id (its file name without `.md`).",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace (absolute path of the directory with notes.toml).\nDefault: the client's (the one around the CLI's current directory).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "IdInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ],
+        "title": "Published",
+        "type": "object"
+      },
+      "side_effect": "external",
+      "title": "Publish Note"
+    },
+    {
+      "description": "Finds notes whose title or body contains the text.",
+      "id": "note.search",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Every note action's `workspace` field.",
+        "properties": {
+          "query": {
+            "description": "Text to find in titles and bodies (case-insensitive).",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace (absolute path of the directory with notes.toml).\nDefault: the client's (the one around the CLI's current directory).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "SearchInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "matches": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "line": {
+                  "description": "The first line that matches.",
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "line"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "matches"
+        ],
+        "title": "SearchOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "Search Notes"
+    },
+    {
+      "description": "Replaces a note's title, body or tags (what is given).",
+      "id": "note.update",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Every note action's `workspace` field.",
+        "properties": {
+          "body": {
+            "default": null,
+            "description": "The new body; default: unchanged.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "tags": {
+            "default": null,
+            "description": "The new tags; default: unchanged.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "default": null,
+            "description": "The new title; default: unchanged.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "description": "The workspace (absolute path of the directory with notes.toml).\nDefault: the client's (the one around the CLI's current directory).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "UpdateInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One note: its id (the file name without `.md`), front matter and body.",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "tags",
+          "body"
+        ],
+        "title": "Note",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Edit Note"
+    },
+    {
+      "description": "The approval rules in the order they are checked (fixed, the user's policy.toml, built-in): the first that matches an agent's call decides.",
+      "id": "policy.rules",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `policy.rules` (no parameters).",
+        "title": "ListRulesInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `policy.rules`.",
+        "properties": {
+          "error": {
+            "description": "Why the user's file was refused, if it was (its previous rules, or\nnone, apply).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policy_file": {
+            "description": "The user's policy file, if this policy reads one (it may not exist).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rules": {
+            "description": "Every rule, in the order they are checked: fixed, the user's,\nbuilt-in.",
+            "items": {
+              "description": "One rule, as `policy.rules` lists it.",
+              "properties": {
+                "allow_session": {
+                  "description": "For `ask`: whether \"Allow for session\" is offered.",
+                  "type": "boolean"
+                },
+                "conditions": {
+                  "description": "Its conditions in words.",
+                  "type": "string"
+                },
+                "decision": {
+                  "description": "What a rule decides. Ordered from loosest to strictest, so the stricter\nof two decisions is their `max`.",
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ],
+                  "type": "string"
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rule": {
+                  "description": "`<source>:<id>`, e.g. `builtin:reads`.",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "Where a rule comes from, in evaluation order.",
+                  "oneOf": [
+                    {
+                      "const": "fixed",
+                      "description": "Built in and checked first; no file can change it (`approval.*`,\n`secret.*` writes, `policy.add` / `policy.remove` are denied to agents).",
+                      "type": "string"
+                    },
+                    {
+                      "const": "workspace",
+                      "description": "The workspace's policy file; can only make a decision stricter.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "user",
+                      "description": "The user's `policy.toml`.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "builtin",
+                      "description": "The defaults, checked after the user's rules.",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "rule",
+                "source",
+                "decision",
+                "allow_session",
+                "conditions"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "title": "ListRulesOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Approval Rules"
+    },
+    {
+      "description": "Explains what the approval policy would decide if an agent called an action with an input: the decision, the deciding rule, why, the prompt, and every rule checked on the way. Runs nothing.",
+      "id": "policy.test",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `policy.test`.",
+        "properties": {
+          "action": {
+            "description": "The action's id.",
+            "type": "string"
+          },
+          "caller": {
+            "description": "Who calls: `agent-cli:<harness>` (default `agent-cli:claude-code`),\n`mcp:<client>` or `agent:<session>`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input": {
+            "description": "Its input."
+          },
+          "workspace": {
+            "description": "The workspace the call would name: an absolute path, filled into\nthe input's `workspace` when it has none. The CLI fills it in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "TestPolicyInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `policy.test`.",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "caller": {
+            "type": "string"
+          },
+          "decision": {
+            "description": "What a rule decides. Ordered from loosest to strictest, so the stricter\nof two decisions is their `max`.",
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "grant": {
+            "description": "For `ask`: what \"Allow for session\" would cover: `action` (every\ncall of it), a key (one target of it), or `never` (asks every time).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "description": "For `ask`: the prompt.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why, as the caller or the approval would be told.",
+            "type": "string"
+          },
+          "rule": {
+            "description": "The deciding rule, `<source>:<id>`.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The target the handler would get, if the call has one."
+          },
+          "trace": {
+            "description": "Every rule checked, in order.",
+            "items": {
+              "description": "One rule considered by [`PolicyService::explain`].",
+              "properties": {
+                "decision": {
+                  "description": "What a rule decides. Ordered from loosest to strictest, so the stricter\nof two decisions is their `max`.",
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ],
+                  "type": "string"
+                },
+                "matched": {
+                  "type": "boolean"
+                },
+                "rule": {
+                  "description": "`<source>:<id>`.",
+                  "type": "string"
+                },
+                "why_not": {
+                  "description": "Why it didn't match; empty when it did.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rule",
+                "decision",
+                "matched"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "caller",
+          "action",
+          "decision",
+          "rule",
+          "reason",
+          "trace"
+        ],
+        "title": "TestPolicyOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "Test Approval Rules"
+    },
+    {
+      "description": "Makes a directory a notes workspace (keeping one that is there) and approves it for agents.",
+      "id": "workspace.init",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "name": {
+            "default": null,
+            "description": "Its name; default: the directory's name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "The directory to make a workspace (absolute).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "InitInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "id",
+          "name"
+        ],
+        "title": "InitOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Create Workspace"
+    }
+  ],
+  "app": {
+    "display_name": "Notes",
+    "name": "notes",
+    "program": "notes"
+  },
+  "format": 1
+}

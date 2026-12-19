@@ -380,11 +380,22 @@ C, then D, merging main into each branch in between.
   - **Schema export:** `<app> actions export` in `windlass-cli` writes every
     action's id, side effect and input/output JSON Schemas to one JSON file.
     Anyone can then generate clients with existing tools.
+    **Done** (`windlass/generated-docs`): `windlass_cli::export`, format 1
+    (`{ format, app: { name, display_name, program, version }, actions }`),
+    a standard command, so Notes and Quarry have it.
   - **Docs:** a `windlass-docs` crate generalizes Dispatcher's
     `docs export` → `site/generated/` → Starlight reference pages. Any app
     gets action reference pages, and its CLI tree and file schemas when it
     provides them, plus a CI drift check like Dispatcher's. windlass.rs
     documents the kernel's own actions (`approval.*`) this way.
+    **Done** (`windlass/generated-docs`): the generator is Rust (a port of
+    `gen-reference.ts`; no Node step), `docs export` behind the `command`
+    feature. `docs/generated/{notes,quarry,windlass}/` hold the JSON and
+    Markdown (the kernel's `approval.*` and `policy.*` in `windlass/`),
+    checked by `scripts/generated-docs.sh --check` in CI. Dispatcher takes
+    its CLI tree and file schemas from `windlass-docs` (byte-identical) and
+    keeps its own `actions.json` shape and TS pages (ARCHITECTURE.md §12).
+    Next: the windlass.rs and `quarry.windlass.rs` sites read these pages.
   - **Typed Rust client (maybe):** `client.call::<A>(input)` in
     `windlass-protocol`, returning `A::Output`. Built when the app mesh's
     cross-app calls need it.
