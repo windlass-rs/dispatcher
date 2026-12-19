@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::json;
 use windlass_core::{
     action::{ActionError, ApprovalDecision, Caller, ErrorCode, PendingApproval},
-    events::Event,
+    events::{Event, KernelEventView},
     text::harness_name,
 };
 
@@ -109,9 +109,10 @@ impl ApprovalDetail {
     }
 }
 
-/// The pending approval an `ApprovalRequested` event describes.
-pub fn pending_from_event(event: &Event) -> Option<PendingApproval> {
-    match event {
+/// The pending approval an `ApprovalRequested` event describes, from any
+/// product's events ([`KernelEventView`]).
+pub fn pending_from_event<E: KernelEventView + ?Sized>(event: &E) -> Option<PendingApproval> {
+    match &*event.kernel_event()? {
         Event::ApprovalRequested {
             approval_id,
             caller,
@@ -366,13 +367,22 @@ impl ApprovalStack {
         }
     }
 
-    /// Applies a kernel event: `ApprovalRequested` adds a card,
-    /// `ApprovalResolved` removes one. Returns whether the event was about
-    /// approvals.
-    pub fn on_event(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match event {
+    /// Applies an event: `ApprovalRequested` adds a card,
+    /// `ApprovalResolved` removes one. Takes any product's events
+    /// ([`KernelEventView`]: the kernel's own, or a product's enum that
+    /// carries them). Returns whether the event was about approvals.
+    pub fn on_event<E: KernelEventView + ?Sized>(
+        &mut self,
+        event: &E,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(event) = event.kernel_event() else {
+            return false;
+        };
+        match &*event {
             Event::ApprovalRequested { .. } => {
-                if let Some(approval) = pending_from_event(event) {
+                if let Some(approval) = pending_from_event(&*event) {
                     self.requested(approval, window, cx);
                 }
                 true

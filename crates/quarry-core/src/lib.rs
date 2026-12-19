@@ -54,12 +54,14 @@ pub fn register(
         .register(QueryRun)?
         .register(QueryExplain)?
         .register(QueryList)?
+        .register(QueryGet)?
         .register(QuerySave)?
         .register(ConnectionAdd)?
         .register(SecretSet)?
         .register(SecretDelete)?
         .register(WorkspaceInit)?
         .register(WorkspaceAdd)?;
+    known::register_workspace_list(builder)?;
     approvals::register(builder)?;
     policy::actions::register(builder)?;
     Ok(())

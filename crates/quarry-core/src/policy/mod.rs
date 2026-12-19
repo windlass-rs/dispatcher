@@ -15,6 +15,7 @@
 //! |---|---|---|
 //! | `fixed:secrets` | `secret.*` | deny |
 //! | `fixed:workspace-add` | `workspace.add` | deny |
+//! | `fixed:workspace-list` | `workspace.list` | deny |
 //! | `fixed:known-workspaces` | a workspace that isn't [known](crate::known) (id and location) | deny |
 //! | `fixed:approvals` | `approval.*` | deny |
 //! | `fixed:policy` | `policy.*` (`policy.rules`, `policy.test`) | deny |
@@ -25,7 +26,7 @@
 //! | `builtin:reads` | a read (`connection.test`, `schema.describe`, `query.explain`, a `query.run` that only reads) | allow |
 //! | `builtin:write`, `builtin:ddl` | a `query.run` that writes or changes the schema | ask; a session grant covers that connection and kind |
 //! | `builtin:unknown` | a `query.run` whose SQL is unknown, doesn't parse or calls a function with side effects (`classify::DANGEROUS_FUNCTIONS`) | ask, every time |
-//! | `builtin:read-actions` | other actions that only read (`connection.list`, `query.list`) | allow |
+//! | `builtin:read-actions` | other actions that only read (`connection.list`, `query.list`, `query.get`) | allow |
 //! | `builtin:ask` | anything else | ask |
 //!
 //! What a call touches is worked out before the policy decides, by a
@@ -203,6 +204,7 @@ pub const RESOLVED_ACTIONS: &[&str] = &[
     "connection.list",
     "connection.test",
     "query.explain",
+    "query.get",
     "query.list",
     "query.run",
     "query.save",
@@ -414,6 +416,7 @@ mod tests {
             [
                 "fixed:secrets",
                 "fixed:workspace-add",
+                "fixed:workspace-list",
                 "fixed:known-workspaces",
                 "fixed:approvals",
                 "fixed:policy"

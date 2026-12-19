@@ -14,6 +14,14 @@ action = "workspace.add"
 decision = "deny"
 note = "only the user approves workspaces for agents"
 
+# The list of approved workspaces is the user's own record of what agents
+# may touch.
+[[rule]]
+id = "workspace-list"
+action = "workspace.list"
+decision = "deny"
+note = "the approved workspaces are listed to the user only"
+
 # A workspace must be one the user approved (`quarry workspace add`), at the
 # place they approved it: never one an agent wrote, nor a copy of a real one.
 [[rule]]

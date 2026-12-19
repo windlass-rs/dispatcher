@@ -230,6 +230,13 @@ async fn quarrys_policy_decisions_are_pinned() {
         ),
         ("list", mcp(), "connection.list", json!({}), "allow"),
         ("queries", agent(), "query.list", json!({}), "allow"),
+        (
+            "saved query text",
+            mcp(),
+            "query.get",
+            json!({ "name": "purge" }),
+            "allow",
+        ),
         // Writes, DDL and unknown statements.
         (
             "write",
@@ -459,6 +466,14 @@ async fn quarrys_policy_decisions_are_pinned() {
              workspaces for agents",
         ),
         (
+            "list approved workspaces",
+            mcp(),
+            "workspace.list",
+            json!({}),
+            "deny: MCP client \"cursor\" cannot run workspace.list: the approved workspaces \
+             are listed to the user only",
+        ),
+        (
             "approvals",
             mcp(),
             "approval.list",
@@ -496,6 +511,13 @@ async fn quarrys_policy_decisions_are_pinned() {
             "connection.list",
             json!({ "workspace": f.rogue }),
             "UNKNOWN_WORKSPACE connection.list",
+        ),
+        (
+            "unknown workspace saved query",
+            agent(),
+            "query.get",
+            json!({ "workspace": f.rogue, "name": "purge" }),
+            "UNKNOWN_WORKSPACE query.get",
         ),
         (
             "unknown workspace password",
@@ -548,6 +570,20 @@ async fn quarrys_policy_decisions_are_pinned() {
             "secret.set",
             json!({ "connection": "local", "value": "x" }),
             "allow",
+        ),
+        (
+            "user lists approved workspaces",
+            user(),
+            "workspace.list",
+            json!({}),
+            "allow",
+        ),
+        (
+            "missing saved query text",
+            agent(),
+            "query.get",
+            json!({ "name": "nope" }),
+            "allow, then not_found",
         ),
         (
             "user unknown workspace",

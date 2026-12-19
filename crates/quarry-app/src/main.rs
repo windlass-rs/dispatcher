@@ -11,7 +11,6 @@ mod editor;
 mod model;
 mod palette;
 mod results;
-mod secrets;
 mod settings;
 mod sidebar;
 mod ui;

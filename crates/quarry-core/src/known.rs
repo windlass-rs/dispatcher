@@ -140,6 +140,29 @@ impl KnownWorkspaces {
     }
 }
 
+impl AsRef<KnownRoots> for KnownWorkspaces {
+    fn as_ref(&self) -> &KnownRoots {
+        &self.roots
+    }
+}
+
+/// `workspace.list`: the kernel's action over these workspaces, in
+/// Quarry's words. The user only (a fixed rule, and the action itself).
+pub fn register_workspace_list(
+    builder: &mut crate::RegistryBuilder,
+) -> Result<(), windlass_core::action::RegistryError> {
+    windlass_core::known_roots::register_list_known_roots::<crate::Quarry, KnownWorkspaces>(
+        builder,
+        |spec| {
+            spec.description = "Lists the workspaces the user approved for agents (`quarry \
+                workspace add`): each one's root and quarry.toml id, sorted by root. The user \
+                only."
+                .into();
+        },
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

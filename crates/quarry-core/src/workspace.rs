@@ -464,6 +464,18 @@ impl Workspace {
         fs::read_to_string(&path).map_err(|source| WorkspaceError::Read { path, source })
     }
 
+    /// The saved query `name` as `query.list` reports it, with its text.
+    pub fn saved_query_file(&self, name: &str) -> Result<(SavedQuery, String), WorkspaceError> {
+        let sql = self.saved_query(name)?;
+        let name = name.strip_suffix(".sql").unwrap_or(name);
+        let query = SavedQuery {
+            name: name.to_owned(),
+            path: format!("{QUERIES_DIR}/{name}.sql"),
+            description: description(&sql),
+        };
+        Ok((query, sql))
+    }
+
     /// The saved query name of `path`, if it is a `.sql` file inside
     /// `queries/`.
     pub fn query_name_of(&self, path: &Path) -> Option<String> {
@@ -703,6 +715,11 @@ mod tests {
         fs::write(dir.path().join("queries/reports/top.sql"), "SELECT 1").unwrap();
         assert_eq!(ws.saved_query("reports/top").unwrap(), "SELECT 1");
         assert_eq!(ws.saved_query("reports/top.sql").unwrap(), "SELECT 1");
+        let (query, sql) = ws.saved_query_file("reports/top.sql").unwrap();
+        assert_eq!(
+            (query.name.as_str(), query.path.as_str(), sql.as_str()),
+            ("reports/top", "queries/reports/top.sql", "SELECT 1")
+        );
         assert!(matches!(
             ws.saved_query("../quarry"),
             Err(WorkspaceError::InvalidName(_))
