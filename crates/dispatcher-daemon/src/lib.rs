@@ -112,6 +112,13 @@ pub struct DaemonConfig {
     /// replacement wait for it and then let go by removing the file.
     #[doc(hidden)]
     pub exit_gate: Option<PathBuf>,
+    /// Join the Windlass app mesh: see `windlass_daemon::DaemonConfig::discoverable`
+    /// (only on the per-user socket, unless `$WINDLASS_HOME` is set).
+    /// Default `false`; `dispatch daemon run` turns it on.
+    pub discoverable: bool,
+    /// The discovery entry's MCP command
+    /// (`windlass_daemon::DaemonConfig::mcp_command`).
+    pub mcp_command: Option<Vec<String>>,
 }
 
 impl DaemonConfig {
@@ -138,6 +145,8 @@ impl DaemonConfig {
             exe: std::env::current_exe().ok(),
             exe_poll: DEFAULT_EXE_POLL,
             exit_gate: None,
+            discoverable: false,
+            mcp_command: None,
         }
     }
 
@@ -244,6 +253,8 @@ pub async fn run(config: DaemonConfig, host: Host) -> Result<(), DaemonError> {
     lifecycle.exe = config.exe;
     lifecycle.exe_poll = config.exe_poll;
     lifecycle.exit_gate = config.exit_gate;
+    lifecycle.discoverable = config.discoverable;
+    lifecycle.mcp_command = config.mcp_command;
     windlass_daemon::run(lifecycle, app)
         .await
         .map_err(DaemonError::from)
