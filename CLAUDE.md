@@ -37,6 +37,7 @@ DISPATCHER_NO_DAEMON=1 cargo run -p dispatcher-app         # ... embedded host, 
 scripts/bundle-mac.sh --native-only                        # Dispatcher.app + DMG in target/bundle (ad-hoc signed; docs/releasing.md)
 ./scripts/docs-export.sh                                   # regenerate site/generated/ (CI fails if stale)
 scripts/generated-docs.sh [--check]                        # regenerate docs/generated/ (notes, quarry, kernel; windlass-docs)
+cargo run -p windlass-mesh -- apps|approvals [watch]|mcp    # the app mesh: running apps, one approvals inbox, one MCP entry (`mcp config --client ...`)
 cd site && pnpm install && pnpm dev                        # website (dispatche.rs) at localhost:4321
 cd site && pnpm typecheck && pnpm build                    # site checks; run before committing site changes
 ```
@@ -87,6 +88,8 @@ The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.0). GPUI tracks the
 - **`extension/`** is the Chrome MV3 extension (TypeScript, pnpm). `pnpm typecheck` (`tsc --noEmit`) and `pnpm test` must pass before commits that touch it; `pnpm build` writes `extension/dist/` (dev build, keeps the manifest `key`), `pnpm build:store` writes `extension/dist-store/` and the Chrome Web Store zip (no `key`). Store listing material: `extension/store/`.
 - **`windlass-ui`** is the Windlass app shell (ARCHITECTURE.md §7, §15): the `gpui-component` wrapper (`src/ui/`), the command palette (`Palette<C>`), the approval cards (`ApprovalStack`) and status-bar pieces. It depends on `windlass-core`, gpui and gpui-component only, never on a `dispatcher-*` crate, and names no product (no HTTP, requests, browser, Dispatcher, Quarry). Products plug in through `ActionClient` (invoking actions; the app's `Api` implements it) and `ApprovalPresenter` (caller labels, confirmation cards, error wording). Anything only Dispatcher draws stays in `dispatcher-app`.
 - **`windlass-docs`** is an opt-in extension: reference docs (JSON plus Starlight Markdown) from an app's schema export (`windlass_cli::export`, `actions export`, format 1), CLI tree and file schemas, and the `docs export` command (feature `command`). No app is forced to depend on it, and no `windlass-*` crate names a product. Notes, Quarry and the kernel write into `docs/generated/<app>/` (`scripts/generated-docs.sh`; CI checks drift); Dispatcher uses only its CLI tree and file schemas, keeping `site/generated/` byte-identical (ARCHITECTURE.md §12).
+- **`windlass-mesh`** is the app mesh's opt-in tool, binary `windlass` (`release = false`; ARCHITECTURE.md §2b "App mesh"): `windlass apps`, `windlass approvals list|watch|allow|deny` (`windlass_cli::inbox`, also `<program> approvals --all-apps`) and `windlass mcp` (each running app's own `mcp` command as a child, tools re-exported as `<app>.<tool>`; `mcp config --client`). Discovery entries are `windlass_protocol::mesh` (`<windlass home>/apps/<name>.json`, `$WINDLASS_HOME` overrides); a daemon advertises itself only with `discoverable` (`CliApp::with_mesh(true)`; Notes, Quarry and `dispatch daemon run` set it) and only on its per-user socket unless `$WINDLASS_HOME` is set. Cross-app calls: `mesh::connect` + `Client::call::<A>`, running as `Caller::Mcp { client: "app:<name>" }` in the callee.
+  - Its tests (`tests/mesh.rs`) run two copies of `windlass-mesh-test-app` (feature `test-app`, on by the crate's dev-dependency on itself; the name comes from `$WINDLASS_TEST_APP`) with a temp `HOME` and `WINDLASS_HOME`, no `XDG_*` and no agent variables, and stop every daemon (`pgrep -fl windlass-mesh-test-app` must show nothing).
 - **`dispatcher-cli`** and **`dispatcher-app`** are thin clients.
   - They invoke actions through the host and must not reimplement behavior.
   - The app may import core model types for rendering.
@@ -126,6 +129,7 @@ The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.0). GPUI tracks the
 
 ```
 crates/windlass-{core,keychain,cli,protocol,daemon,mcp}/  the Windlass kernel
+crates/windlass-{docs,mesh}/  opt-in kernel extensions (reference docs; the app mesh's `windlass` tool)
 crates/windlass-ui/         the Windlass app shell (GPUI)
 crates/dispatcher-{core,http,host,protocol,daemon,mcp,agent,browser,cli,app}/
 extension/                 Chrome MV3 extension (TypeScript)
