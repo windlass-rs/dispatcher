@@ -500,8 +500,14 @@ format.
     server's is rejected with `-32003`. Additive changes don't bump it.
   - The connection's `Caller` comes from `client.kind` and `client.name`:
     `ui`, `cli` and `mcp` map to the variant of the same name, `agent` maps to
-    `Agent { session: name }`, and `other` maps to
-    `Mcp { client: "other:<name>" }`, the least trusted caller.
+    `Agent { session: name }`, `agent_cli` to `AgentCli { harness: name }`,
+    `other` maps to `Mcp { client: "other:<name>" }`, the least trusted
+    caller, and `app` (another app on the mesh) to
+    `Mcp { client: "app:<name>" }`.
+  - The result names the app reached (`server.name`, its
+    `AppIdentity::name`) and the server's `protocol_version`, so a client
+    can check it reached the app it meant to (the mesh's `connect_entry`
+    does).
   - Every invocation on the connection runs as that caller. There is no way
     to pass another caller.
 - **Caller secret env.** `actions.invoke` takes an optional `secret_env`
@@ -540,7 +546,7 @@ format.
 
 | method | params | result |
 |---|---|---|
-| `initialize` | `{ protocol_version, client: { name, kind: ui\|cli\|mcp\|agent\|other, version, reconnects? } }` | `{ protocol_version, server: { name, version, pid, build_id?, exe? }, capabilities: { events, detach, cancel_request, max_message_bytes }, caller }` |
+| `initialize` | `{ protocol_version, client: { name, kind: ui\|cli\|mcp\|agent\|agent_cli\|other\|app, version, reconnects?, root? } }` | `{ protocol_version, server: { name, version, pid, build_id?, exe? }, capabilities: { events, detach, cancel_request, max_message_bytes }, caller }` |
 | `actions.list` | none | `[ActionSpec]` |
 | `actions.invoke` | `{ action, input?, detach?, secret_env? }` | the output (or a `-32000` error); `{ job_id }` if `detach` |
 | `jobs.list` | none | `[Job]` |
@@ -558,6 +564,96 @@ format.
 The last notification goes to a subscriber that reads too slowly. Once its
 outgoing queue fills, the broadcast channel drops events for it, and it gets
 `events.lagged` instead of being disconnected.
+
+### App mesh: Windlass apps on one computer
+
+Each app keeps its own daemon, socket, version and keychain items; there is
+no shared process. The mesh is a convention on top (`windlass_protocol::mesh`),
+and every piece is opt-in.
+
+- **Windlass home.** `$WINDLASS_HOME`, else the per-user state directory
+  plus `windlass`: `$XDG_STATE_HOME/windlass` (`~/.local/state/windlass`) on
+  Linux, `~/Library/Application Support/windlass` on macOS (no state
+  directory there, so the local data directory).
+- **Discovery.** A daemon with `discoverable` set writes
+  `<home>/apps/<name>.json` once it listens (atomically: a temp file and a
+  rename; directory 0700, file 0600) and removes it on a clean exit, before
+  its socket, only if the file still names its pid. Only a daemon on its
+  app's per-user socket is advertised; one on a socket of its own
+  (`--socket`, `<PREFIX>_SOCKET`) is private, unless `$WINDLASS_HOME` is set.
+  That keeps test and private daemons from replacing the user's entry.
+  Writing is best effort (a warning in the log). Format 1:
+
+  ```json
+  {
+    "format": 1,
+    "name": "quarry",
+    "display_name": "Quarry",
+    "version": "0.0.1",
+    "protocol_version": 1,
+    "socket": "/Users/me/Library/Application Support/quarry/daemon.sock",
+    "pid": 4242,
+    "started_ms": 1766150000000,
+    "exe": "/opt/homebrew/bin/quarry",
+    "mcp": ["/opt/homebrew/bin/quarry", "--socket", "/Users/me/Library/Application Support/quarry/daemon.sock", "mcp"]
+  }
+  ```
+
+  `exe` and `mcp` are optional; `mcp` is the command that serves the app's
+  tools on stdio against this daemon. Readers skip files of another format
+  or whose stem isn't the name, and treat an entry as stale (skipped and
+  deleted) when its pid is gone (signal 0) or its socket refuses a
+  connection. App names are `[a-z][a-z0-9-]*`.
+- **Inbox.** `windlass approvals` and `<program> approvals --all-apps`
+  connect to every live app as the user's CLI, list `approval.list` from
+  each (ids shown as `<app>:<id>`), and answer with `approval.respond` on
+  the approval's own daemon. `watch` subscribes to every app (so it counts
+  as each one's approval responder), picks up apps that start later
+  (every 3 s) and drops apps that stop.
+- **One MCP entry.** `windlass mcp` (stdio) learns its client's name at
+  `initialize`, then starts each app's `mcp` command as a child with that
+  name as its `clientInfo`, so calls run in each daemon as `Caller::Mcp {
+  client: <the real client> }`. Tools are `<app>.<tool>` (SEP-986 allows
+  dots; app names have none, so the first `.` splits it back), the
+  description gets the app's display name in front, and the instructions
+  are each app's own under a heading. Each app's groups (`--tools
+  APP=GROUPS` passes its `--tools`), hidden tools and schemas apply because
+  its own server produces them. New apps are linked every 3 s with
+  `notifications/tools/list_changed`; children run in their own process
+  group and die with the proxy.
+- **Cross-app calls.** `mesh::connect(name, &from)` finds the entry,
+  connects as `ClientKind::App` named `from.name`, and checks the
+  handshake's `server.name` and `protocol_version`;
+  `Client::call::<A>(A::Input)` returns `A::Output`. The callee's policy
+  sees `Caller::Mcp { client: "app:<from>" }` (rules: `mcp:app:<from>`,
+  `mcp`, `any-agent`), so a call from another app is asked like any agent's
+  and audited in the callee.
+- **Security: who may be `app:<name>`.** A caller name is normally
+  self-reported (an MCP client's `clientInfo.name`, a `ClientInfo.name`), so
+  the `app:` namespace is reserved and checked by the kernel:
+  - Every self-reported name starting with `app:` is rewritten to `app_`
+    (`windlass_protocol::reported_client_name`): in the handshake for
+    `mcp` connections, in `windlass-mcp`'s server over stdio and HTTP
+    (`caller_name`), and in the `windlass mcp` proxy. A client called
+    `app:quarry` runs as `mcp:app_quarry`, which no `mcp:app:quarry` rule
+    matches.
+  - Only a `ClientKind::App` connection runs as `app:<name>`, and the
+    daemon accepts one only from the process that `<name>`'s discovery
+    entry names: the socket peer's pid, read from the kernel
+    (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS), must equal the
+    entry's `pid`. Otherwise `initialize` fails with `-32005`
+    (`APP_NOT_VERIFIED`). Elsewhere the peer can't be identified, so app
+    connections are refused. So only an app's advertised daemon can make
+    cross-app calls (`mesh::connect` from its action handlers), not its
+    CLI or another program.
+  - Residual risk: the discovery directory and every socket are the
+    user's own (0700), so a process running as the same user can still
+    write a false entry naming its own pid, or start a daemon under an
+    app's name, and then pass as that app. That is the trust boundary the
+    sockets already have: such a process can connect as the user's CLI
+    (`Caller::Cli`, which skips the rules entirely) anyway. Rules for
+    `mcp:app:<name>` protect against agents and MCP clients, not against
+    code running as the user.
 
 ## 3. Async model
 
@@ -5231,6 +5327,37 @@ client, Quarry. Plan and waves: `docs/plans/windlass.md`.
     on any difference. CI's `generated docs drift check` job (in `ci.yml`,
     not required) runs it when Rust or `docs/generated/` changes. Another
     repository copies the script's three lines per app.
-  - Not built yet: a typed Rust client (`client.call::<A>(input)`), TS or
-    Python SDKs, OpenAPI. Each would be another extension on the export,
-    built for a real consumer.
+  - The typed Rust client is `Client::call::<A>(input)` (app mesh, below).
+    Not built yet: TS or Python SDKs, OpenAPI. Each would be another
+    extension on the export, built for a real consumer.
+- **The app mesh (wave 3, as built; §2b "App mesh").** Windlass apps on one
+  computer find each other and share one approvals inbox and one optional
+  MCP entry, with no shared process; each piece is opt-in.
+  - *Discovery* (`windlass_protocol::mesh`): an advertised daemon writes
+    `<windlass home>/apps/<name>.json` and removes it on a clean exit;
+    readers drop stale entries. `windlass_daemon::DaemonConfig::discoverable`
+    and `mcp_command`; `CliApp::with_mesh(true)` turns both on for an app on
+    the standard commands (Notes, Quarry). Dispatcher's `daemon run` turns
+    them on too: the entry is a file in the windlass home, nothing
+    Dispatcher prints, serves or stores changes.
+  - *Inbox* (`windlass_cli::inbox`): `windlass approvals list|watch|allow|
+    deny` and `<program> approvals --all-apps ...` (standard commands; not
+    in Dispatcher's own `approvals`, whose help is pinned). Each answer
+    goes through `approval.respond` in the approval's own daemon, as the
+    user's CLI, so each app's policy, audit and grants apply.
+  - *One MCP entry* (`windlass-mesh`, binary `windlass`, `release = false`):
+    `windlass mcp` starts each app's own stdio server (its entry's `mcp`
+    command) and re-exports its tools as `<app>.<tool>`. Running the app's
+    own server, not talking to its daemon directly, is what keeps each
+    app's tool groups, hidden tools, schema tweaks and instructions without
+    publishing them anywhere. `windlass mcp config --client ...` uses the
+    kernel's config writer.
+  - *Cross-app calls:* `mesh::connect(app, &from_identity)` and
+    `Client::call::<A>`; the callee sees `Caller::Mcp { client:
+    "app:<from>" }` (`ClientKind::App`), only after checking the peer pid
+    against `<from>`'s discovery entry; self-reported `app:` names are
+    rewritten to `app_` everywhere (§2b, "Security"). No new `Caller` variant: it would
+    change the `approval.*` schemas every app publishes, Dispatcher's
+    generated reference among them.
+  - *Cross-app policy* is designed, not built (docs/plans/windlass.md,
+    "Cross-app policy").

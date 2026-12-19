@@ -409,6 +409,60 @@ C, then D, merging main into each branch in between.
     app's daemon, so its approvals and audit still apply.
   - Wave 1/2 constraint: the protocol handshake must carry the app identity
     and protocol version, so a client can tell which app it reached.
+  - **Done** (`windlass/app-mesh`; ARCHITECTURE.md §2b "App mesh", §15):
+    - Handshake: it already carried both (`server.name` is the app's
+      `AppIdentity::name`, plus `protocol_version`); additive: a
+      `ClientKind::App` for cross-app calls.
+    - Discovery: `windlass_protocol::mesh`, entries in
+      `<windlass home>/apps/<name>.json` (`$WINDLASS_HOME`, else
+      `$XDG_STATE_HOME/windlass` / `~/Library/Application Support/windlass`);
+      `CliApp::with_mesh(true)` for an app on the standard commands. Notes,
+      Quarry and Dispatcher advertise themselves (Dispatcher's outputs are
+      unchanged: the entry is a file nothing of Dispatcher's reads).
+    - Inbox: `windlass approvals list|watch|allow|deny` and
+      `<program> approvals --all-apps` (`windlass_cli::inbox`).
+    - One MCP entry: `windlass mcp` in the new `windlass-mesh` crate
+      (`release = false`), tools named `<app>.<tool>`, and `windlass mcp
+      config --client ...`. The app's panel in its desktop app is left for
+      the app shell work.
+    - Cross-app calls: `mesh::connect` and `Client::call::<A>`. The
+      `app:` caller is unforgeable by agents: self-reported `app:` names
+      become `app_`, and an app connection is accepted only from the
+      daemon its discovery entry names (peer pid). Same-user processes
+      remain trusted, as with the sockets (ARCHITECTURE.md §2b,
+      "Security").
+    - Tests: `crates/windlass-mesh/tests/mesh.rs`, two copies of a small
+      test app (`windlass-mesh-test-app`, feature `test-app`).
+
+#### Cross-app policy (design only, not built)
+
+Rules about a caller that every app honors: "Claude Code may read
+anywhere", "Cursor never writes", without repeating them in each app's
+`policy.toml`.
+
+- **Where.** One file, `<windlass home>/policy.toml`, next to `apps/`. Same
+  format as an app's rule file, minus conditions: a rule is `caller`,
+  `action` glob, `side_effect` (optional), `decision` and `note`. Conditions
+  are app-specific (a host, a connection tag), so they stay in each app's
+  own file; a shared rule can't name them.
+- **Order.** Each app checks its tiers as today, with the shared file as a
+  new tier between the user's own rules and the built-in ones: fixed rules,
+  then the app's user rules, then the shared rules, then the app's built-in
+  rules. First match wins, so the app's own rules (fixed or the user's)
+  always take priority, and a shared rule only replaces what the app would
+  have decided by default.
+- **Limits.** A shared rule may tighten anything, but may loosen only up to
+  what the app allows for that side effect: an app can mark actions as
+  never allowed by shared rules (`secret.*`, `approval.*`,
+  `policy.*` are never matched). A shared `allow` of a `write` or
+  `external` action is refused unless the app opts in.
+- **Who reads it.** `windlass_core::policy::PolicyEngine` gets an optional
+  shared tier, re-read like the user file (so editing it needs no
+  restart); `policy rules` and `policy test` show which tier matched
+  (`shared:<index>`). Apps opt in with one builder call, like the mesh.
+- **Cross-app callers.** Calls from another app arrive as
+  `mcp:app:<name>`; shared rules can name them (`caller = "mcp:app:notes"`),
+  which is how "Notes may read Quarry" would be written once.
 
 - **Generated artifacts, as opt-in extensions.** A Windlass app needs nothing
   but its registry. Everything generated from the registry's specs is an
@@ -433,9 +487,9 @@ C, then D, merging main into each branch in between.
     its CLI tree and file schemas from `windlass-docs` (byte-identical) and
     keeps its own `actions.json` shape and TS pages (ARCHITECTURE.md §12).
     Next: the windlass.rs and `quarry.windlass.rs` sites read these pages.
-  - **Typed Rust client (maybe):** `client.call::<A>(input)` in
-    `windlass-protocol`, returning `A::Output`. Built when the app mesh's
-    cross-app calls need it.
+  - **Typed Rust client:** `client.call::<A>(input)` in
+    `windlass-protocol`, returning `A::Output`. **Done** with the app
+    mesh's cross-app calls.
   - **Later, only for a real consumer** (a VS Code extension, a web UI, CI):
     TypeScript/Python SDKs or an OpenAPI document, each its own optional
     extension built on the schema export.

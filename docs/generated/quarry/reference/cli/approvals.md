@@ -21,8 +21,12 @@ Answer the approvals agents and MCP clients wait for (needs the daemon).
 | [`quarry approvals revoke`](#quarry-approvals-revoke) | Remove a session grant, so the caller is asked again. |
 
 ```sh
-quarry approvals <COMMAND>
+quarry approvals <COMMAND> [OPTIONS]
 ```
+
+| Argument | Description |
+| --- | --- |
+| `--all-apps` | Every Windlass app running on this computer, not only Quarry: list, watch, allow and deny their approvals in one place (ids are `<app>:<id>`). |
 
 ## `quarry approvals list`
 

@@ -598,13 +598,21 @@ fn percent_decode(value: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// The MCP client's name for this request.
+/// The MCP client's name for this request ([`caller_name`]).
 fn client_name(context: &RequestContext<RoleServer>) -> String {
-    context
-        .client_info()
-        .map(|info| info.name)
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| UNKNOWN_CLIENT.to_owned())
+    caller_name(context.client_info().map(|info| info.name).as_deref())
+}
+
+/// The caller name for a client's reported `clientInfo.name`: the name,
+/// [`UNKNOWN_CLIENT`] when it is missing or empty, and never one in the
+/// app mesh's reserved `app:` namespace (`app:x` becomes `app_x`,
+/// `windlass_protocol::reported_client_name`): only a daemon-verified app
+/// connection may run as `app:<name>`, whatever an MCP client says.
+pub fn caller_name(reported: Option<&str>) -> String {
+    match reported.filter(|name| !name.is_empty()) {
+        Some(name) => windlass_protocol::reported_client_name(name),
+        None => UNKNOWN_CLIENT.to_owned(),
+    }
 }
 
 impl<E: WireEvent> ServerHandler for McpServer<E> {
@@ -622,11 +630,11 @@ impl<E: WireEvent> ServerHandler for McpServer<E> {
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         let peer = context.peer;
         *self.peer.lock().unwrap_or_else(PoisonError::into_inner) = Some(peer.clone());
-        let client = peer
-            .peer_info()
-            .map(|info| info.client_info.name.clone())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| UNKNOWN_CLIENT.to_owned());
+        let client = caller_name(
+            peer.peer_info()
+                .map(|info| info.client_info.name.clone())
+                .as_deref(),
+        );
         self.ensure_watch(&client, &peer).await;
     }
 

@@ -19,7 +19,7 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::AbortHandle;
-use windlass_core::action::{ActionError, ActionSpec, Caller, Invocation, Job, JobId};
+use windlass_core::action::{Action, ActionError, ActionSpec, Caller, Invocation, Job, JobId};
 use windlass_core::secrets::CallerSecretEnv;
 
 use crate::backend::{Backend, EventStream, WireEvent};
@@ -267,6 +267,26 @@ impl<E: WireEvent> Client<E> {
     /// `actions.list`.
     pub async fn actions(&self) -> Result<Vec<ActionSpec>, ClientError> {
         self.request(methods::ACTIONS_LIST, Empty {}).await
+    }
+
+    /// `actions.invoke` of the typed action `A`: its input serialized, its
+    /// output deserialized, so a caller that links the action's crate
+    /// (another app on the mesh, say) gets compile-time types. Fails with
+    /// the action's error, `transport` for the connection, and `internal`
+    /// when the output doesn't match `A::Output`.
+    pub async fn call<A: Action>(&self, input: A::Input) -> Result<A::Output, ActionError>
+    where
+        A::Input: Serialize,
+        A::Output: DeserializeOwned,
+    {
+        let input = serde_json::to_value(input)
+            .map_err(|e| ActionError::invalid_input(format!("cannot serialize the input: {e}")))?;
+        let output = self
+            .invoke(A::ID, input)
+            .await
+            .map_err(ClientError::into_action_error)?;
+        serde_json::from_value(output)
+            .map_err(|e| ActionError::internal(format!("unexpected output from {}: {e}", A::ID)))
     }
 
     /// `actions.invoke`: runs an action and returns its output.

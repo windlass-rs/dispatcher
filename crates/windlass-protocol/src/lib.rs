@@ -19,6 +19,9 @@
 //!   (in-process) and [`Client`] (remote) implement it, and
 //!   [`serve_with_config`] exposes any `Backend` on a socket.
 //!
+//! - **Mesh.** Apps on one computer find each other through discovery
+//!   entries and call each other through their daemons ([`mesh`]).
+//!
 //! The method table lives in ARCHITECTURE.md §2b ("Wire protocol") and in
 //! [`wire::methods`].
 
@@ -27,6 +30,7 @@ pub mod build_info;
 #[cfg(unix)]
 mod frame;
 mod identity;
+pub mod mesh;
 pub mod wire;
 
 #[cfg(unix)]
@@ -45,9 +49,9 @@ pub use backend::{
 pub use build_info::{BuildInfo, Freshness};
 pub use identity::{AppIdentity, SOCKET_FILE};
 pub use wire::{
-    Capabilities, ClientInfo, ClientKind, DEFAULT_MAX_MESSAGE_BYTES, DaemonStatus, IdleShutdown,
-    InitializeResult, Lagged, PROTOCOL_VERSION, RpcError, ServerInfo, is_connection_error,
-    is_retryable,
+    APP_CALLER_PREFIX, Capabilities, ClientInfo, ClientKind, DEFAULT_MAX_MESSAGE_BYTES,
+    DaemonStatus, IdleShutdown, InitializeResult, Lagged, PROTOCOL_VERSION, RpcError, ServerInfo,
+    is_connection_error, is_retryable, reported_client_name,
 };
 
 #[cfg(unix)]

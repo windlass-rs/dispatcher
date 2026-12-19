@@ -1,0 +1,57 @@
+[package]
+name = "windlass-mesh"
+description = "Windlass kernel, opt-in: the app mesh tool `windlass`: every running Windlass app's approvals in one inbox, and their MCP tools behind one optional server"
+# Its own version: a tool, not released with Dispatcher (release-plz.toml).
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+readme.workspace = true
+keywords = ["mcp", "approvals", "ai-agents", "local-first"]
+categories = ["command-line-interface", "development-tools"]
+
+[[bin]]
+name = "windlass"
+path = "src/main.rs"
+
+# A tiny app on the standard commands whose name comes from
+# `$WINDLASS_TEST_APP`, so the tests run two apps side by side. Dev-only:
+# the dev-dependency on this crate turns the feature on for `cargo test`.
+[[bin]]
+name = "windlass-mesh-test-app"
+path = "src/bin/windlass-mesh-test-app.rs"
+required-features = ["test-app"]
+test = false
+doc = false
+
+[features]
+test-app = ["dep:schemars", "dep:serde", "dep:windlass-mcp"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+futures.workspace = true
+process-wrap = { version = "11", default-features = false, features = ["tokio1", "kill-on-drop", "process-group"] }
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
+tracing.workspace = true
+windlass-cli = { path = "../windlass-cli", features = ["clap"] }
+windlass-core = { path = "../windlass-core" }
+windlass-daemon = { path = "../windlass-daemon" }
+windlass-mcp = { path = "../windlass-mcp", optional = true }
+windlass-protocol = { path = "../windlass-protocol" }
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
+serde.workspace = true
+tempfile.workspace = true
+windlass-mesh = { path = ".", features = ["test-app"] }
+
+[lints]
+workspace = true
