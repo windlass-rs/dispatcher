@@ -19,7 +19,13 @@ gpui-component.workspace = true
 gpui-kit-assets.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# `runtime` and `connection`: the daemon client and embedded registries
+# need tokio; GPUI has its own executor.
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync"] }
+# Only `backend::ForwardSecretEnv`: no clap, no MCP.
+windlass-cli = { path = "../windlass-cli", default-features = false }
 windlass-core = { path = "../windlass-core" }
+windlass-protocol = { path = "../windlass-protocol" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

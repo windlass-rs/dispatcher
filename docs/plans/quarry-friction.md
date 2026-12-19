@@ -823,9 +823,9 @@ defaults Dispatcher doesn't override):
 - **Text dialog.** `ui::open_text_dialog`, one input and a confirm button
   (Quarry asks for a saved query's name).
 
-Built in `quarry-app`, to move into the kernel when a second app needs it:
+Built in `quarry-app` first, then moved into the kernel (`windlass/domain-only-2`; each item says where):
 
-### D1. No daemon-first connection in the shell (open)
+### D1. No daemon-first connection in the shell (done)
 
 Dispatcher's `Api::connect` (connect, else start the daemon with the
 sibling binary, else embedded; reconnect from Settings; the outdated
@@ -839,14 +839,18 @@ app, not the `quarry` binary that would replace the daemon. A
 sibling binary's name and an embedded-registry closure would serve both,
 with `build-id` of the sibling as the local build.
 
-### D2. Actions need their own tokio runtime (open)
+**Done:** `windlass_ui::connection::AppConnection<E>` with `ConnectOptions` (identity, CLI name, version, embedded closure, secret forwarding, timeouts). The outdated-daemon check runs `<cli> build-id` (a hidden standard command in `windlass_cli::commands`) and compares with that. Quarry's `api.rs` is its options; Dispatcher's `Api` is a newtype over it, tests unchanged.
+
+### D2. Actions need their own tokio runtime (done)
 
 sqlx and the daemon client need tokio; GPUI has its own executor. Every
 call goes through `Api::on_runtime` (spawn on the API's runtime, await the
 `JoinHandle`). Dispatcher's `Host` hides this; a kernel `Backend` wrapper
 that runs calls on a runtime it owns would serve every app.
 
-### D3. No settings frame (open)
+**Done:** `windlass_ui::runtime` (`ClientRuntime`, `on_runtime`, `RuntimeBackend<B>`); Quarry wraps its embedded registry once (`RuntimeBackend::build`).
+
+### D3. No settings frame (done)
 
 The plan's settings frame (daemon, MCP clients, approvals, harness setup)
 isn't in `windlass-ui`. Quarry's settings are one dialog: where actions run
@@ -855,33 +859,43 @@ policy, audit log, approved workspaces, password store). Dispatcher's
 Settings window is ~2,300 lines and Dispatcher-shaped; the generic half
 (daemon status, start/stop/restart, MCP client config) should move first.
 
-### D4. No action returns a saved query's SQL (open, Quarry)
+**Done:** `windlass_ui::settings::Settings<E>`: where actions run (with the daemon / embedded switch), the files (policy, audit log, the app's paths) and `SettingsSection`s the app adds. Quarry's settings are the frame plus its approved-workspaces path and a Passwords row. Dispatcher's window stays its own (Dispatcher-shaped sections, pinned look).
+
+### D4. No action returns a saved query's SQL (done, Quarry)
 
 `query.list` gives names and `query.run` takes a name, but opening a saved
 query in the editor needs its text. The app reads the file itself
 (`Workspace::saved_query`, read-only). A `query.get` action would keep
 the app on actions only and give agents the same.
 
-### D5. No `workspace.list` (open, Quarry)
+**Done:** `query.get` (`workspace`, `name` → `name`, `path`, `description`, `sql`), read; agents may run it (`builtin:read-actions`), MCP group `extra`. The app opens saved queries through it.
+
+### D5. No `workspace.list` (done)
 
 The tree's workspaces come from the app's own `app.json`, the startup
 argument (`QUARRY_WORKSPACE`, or the one around the current directory)
 and the approved-workspaces file, read directly. An action listing the
 known workspaces would serve the app, the CLI and agents.
 
-### D6. The secret store choice is in a binary crate (open, small)
+**Done:** in the kernel, `windlass_core::known_roots::ListKnownRoots<S>` (`workspace.list`, read, user-only in the action itself) over any service `S: AsRef<KnownRoots>`; Quarry registers it over `KnownWorkspaces` with its words, denies it to agents (`fixed:workspace-list`) and hides it from MCP. The app adds the approved workspaces to its tree through it.
+
+### D6. The secret store choice is in a binary crate (done)
 
 `QUARRY_SECRETS` (keychain / env / memory) is picked in `quarry-cli`'s
 `secrets` module, a binary crate; the app copies its 20 lines. It belongs
 in `quarry-daemon` (or a kernel helper taking the identity).
 
-### D7. The registry's kernel events need decoding by hand (open, small)
+**Done:** `windlass_keychain::{SecretsChoice, secrets_var, product_secret_store}`; `quarry_daemon::secret_store` is Quarry's, used by `quarry` and `quarry-app`.
+
+### D7. The registry's kernel events need decoding by hand (done)
 
 Kernel events reach an app inside its product enum
 (`QuarryEvent::Kernel`), so the app matches it before handing the event to
 `ApprovalStack::on_event`; Dispatcher's flat `Event` can't use `on_event`
 at all and copies `ApprovalRequested`'s fields. `windlass_protocol::kernel_event`
 (a JSON round trip) works for both but costs a serialization per event.
+
+**Done:** `windlass_core::events::KernelEventView` (the kernel `Event` a product event carries, borrowed or rebuilt); implemented for the kernel's `Event`, `QuarryEvent` and Dispatcher's flat `Event`. `ApprovalStack::on_event` and `pending_from_event` take any of them; both apps hand their events over as they come.
 
 ## Neon branches and DuckDB (`quarry/neon-duckdb`)
 

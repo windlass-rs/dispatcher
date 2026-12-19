@@ -3,10 +3,10 @@
 //! - Tool groups: `core` (the default: `connection.list`, `schema.describe`,
 //!   `query.run`, `query.explain`, `query.list`) and `extra` (every other
 //!   action an agent may call: `connection.test`, `connection.add`,
-//!   `query.save`, `workspace.init`).
+//!   `query.get`, `query.save`, `workspace.init`).
 //! - Never offered: the kernel's `approval.*` and `secret.*`,
-//!   `workspace.add` (the user approves workspaces) and `policy.*` (the
-//!   rules are explained to the user).
+//!   `workspace.add` and `workspace.list` (the user approves workspaces)
+//!   and `policy.*` (the rules are explained to the user).
 //! - Over stdio ([`product`]) the `workspace` argument is left out of every
 //!   tool: `quarry mcp` names the workspace around its current directory
 //!   once, as the client root of its daemon connection. Over HTTP
@@ -42,9 +42,9 @@ connection.list, then schema.describe on a connection, then query.run with `sql`
 classified, and anything on a connection tagged prod wait for the user's approval in `quarry \
 approvals watch`; a denied or unanswered approval is a tool error, so tell the user what you \
 wanted to run. Rows are capped (`limit`) and statements time out (`timeout_ms`). Passwords are \
-never visible to you. More tools (connection.test, connection.add, query.save, and Neon \
-branches: branch.list, branch.create, branch.delete, branch.reset, connection.use_branch; name \
-your branches agent/<something>): `quarry mcp --tools core,extra` or `--tools all`.";
+never visible to you. More tools (connection.test, connection.add, query.get, query.save, and \
+Neon branches: branch.list, branch.create, branch.delete, branch.reset, connection.use_branch; \
+name your branches agent/<something>): `quarry mcp --tools core,extra` or `--tools all`.";
 
 /// What the HTTP endpoint's instructions add: every workspace tool takes
 /// the workspace's path.
@@ -64,6 +64,7 @@ fn build(http: bool) -> McpProduct {
     // Only the user approves workspaces for agents (the policy denies it too).
     let mut hidden = HiddenActions::default();
     hidden.ids.push("workspace.add".into());
+    hidden.ids.push("workspace.list".into());
     // The approval rules are explained to the user (the policy denies them).
     hidden.ids.push("policy.rules".into());
     hidden.ids.push("policy.test".into());
@@ -127,12 +128,14 @@ mod tests {
         let all = parse_tools("all").unwrap();
         assert!(tools.offers(all, "query.save"));
         assert!(tools.offers(parse_tools("extra").unwrap(), "connection.add"));
+        assert!(tools.offers(parse_tools("extra").unwrap(), "query.get"));
         for id in [
             "secret.set",
             "secret.delete",
             "approval.list",
             "approval.respond",
             "workspace.add",
+            "workspace.list",
             "policy.rules",
             "policy.test",
         ] {

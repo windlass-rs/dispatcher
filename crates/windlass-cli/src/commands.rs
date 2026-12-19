@@ -181,6 +181,11 @@ pub enum StandardCommand {
     /// Print a shell completion script.
     #[command(after_help = "Example:\n  {program} completions zsh > ~/.zfunc/_{program}")]
     Completions(CompletionsArgs),
+    /// Print this build's identity as JSON: `version`, `build_id`, `exe`
+    /// (hidden; the desktop app asks its bundled CLI before replacing a
+    /// daemon).
+    #[command(hide = true)]
+    BuildId,
 }
 
 /// `actions`.
@@ -623,6 +628,11 @@ pub fn run<A: AppRuntime, C: CommandFactory>(
             let mut cmd = self::command::<C>(app);
             let program = app.cli().program;
             clap_complete::generate(args.shell, &mut cmd, program, &mut std::io::stdout());
+            Ok(Code::OK)
+        }
+        StandardCommand::BuildId => {
+            let build = crate::spawn::local_build(app.cli());
+            println!("{}", serde_json::to_string(&build)?);
             Ok(Code::OK)
         }
         StandardCommand::Approvals(args) => runtime()?.block_on(approvals(app, global, args)),

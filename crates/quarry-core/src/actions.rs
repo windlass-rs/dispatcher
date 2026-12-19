@@ -635,6 +635,66 @@ impl Action for QueryList {
     }
 }
 
+// ---------------------------------------------------------------- query.get
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QueryGetInput {
+    /// The workspace: the absolute path of the directory holding
+    /// quarry.toml. Default: the one the CLI or `quarry mcp` runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// The saved query's name, as `query.list` gives it (`reports/top`).
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct QueryGetOutput {
+    /// The name `query.run` takes.
+    pub name: String,
+    /// The file, relative to the workspace root.
+    pub path: String,
+    /// The leading `--` comment lines, joined; absent if there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The file's text, comments included.
+    pub sql: String,
+}
+
+/// `query.get`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct QueryGet;
+
+impl Action for QueryGet {
+    const ID: &'static str = "query.get";
+    const TITLE: &'static str = "Get Saved Query";
+    const DESCRIPTION: &'static str = "Returns a saved query's SQL (the whole file) with its \
+        name, path and description, without running it.";
+    const SIDE_EFFECT: SideEffect = SideEffect::Read;
+    type Input = QueryGetInput;
+    type Output = QueryGetOutput;
+
+    fn run(
+        &self,
+        cx: ActionContext,
+        input: QueryGetInput,
+    ) -> BoxFuture<'static, Result<QueryGetOutput, ActionError>> {
+        async move {
+            let workspace = open(&cx, input.workspace.as_deref())?;
+            let (query, sql) = workspace
+                .saved_query_file(&input.name)
+                .map_err(workspace_error)?;
+            Ok(QueryGetOutput {
+                name: query.name,
+                path: query.path,
+                description: query.description,
+                sql,
+            })
+        }
+        .boxed()
+    }
+}
+
 // ---------------------------------------------------------------- query.save
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

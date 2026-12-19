@@ -2220,6 +2220,66 @@
       "title": "Explain Query"
     },
     {
+      "description": "Returns a saved query's SQL (the whole file) with its name, path and description, without running it.",
+      "id": "query.get",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The saved query's name, as `query.list` gives it (`reports/top`).",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "QueryGetInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "description": {
+            "description": "The leading `--` comment lines, joined; absent if there are none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name `query.run` takes.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file, relative to the workspace root.",
+            "type": "string"
+          },
+          "sql": {
+            "description": "The file's text, comments included.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "sql"
+        ],
+        "title": "QueryGetOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "Get Saved Query"
+    },
+    {
       "description": "Lists the saved queries in queries/ (names `query.run` takes as `query`), with the leading `--` comment of each as its description.",
       "id": "query.list",
       "input_schema": {
@@ -2960,6 +3020,53 @@
       },
       "side_effect": "write",
       "title": "New Workspace"
+    },
+    {
+      "description": "Lists the workspaces the user approved for agents (`quarry workspace add`): each one's root and quarry.toml id, sorted by root. The user only.",
+      "id": "workspace.list",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `workspace.list` (no parameters).",
+        "title": "ListKnownRootsInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `workspace.list`.",
+        "properties": {
+          "workspaces": {
+            "description": "Sorted by root.",
+            "items": {
+              "description": "One approved workspace in `workspace.list`'s output.",
+              "properties": {
+                "id": {
+                  "description": "The id it had when the user approved it.",
+                  "type": "string"
+                },
+                "root": {
+                  "description": "Its canonical root directory.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "root",
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "workspaces"
+        ],
+        "title": "ListKnownRootsOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Approved Workspaces"
     }
   ],
   "app": {

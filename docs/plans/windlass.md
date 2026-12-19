@@ -363,8 +363,14 @@ C, then D, merging main into each branch in between.
   browser, approvals.
   **Done** (`quarry/app`): `crates/quarry-app` on `windlass-ui`. The shell
   gained a data grid, approval card details, approval event handling and a
-  text dialog; daemon-first connection, settings and the rest are in the
-  app for now (quarry-friction "From the desktop app", D1–D7).
+  text dialog; daemon-first connection, settings and the rest were in the
+  app (quarry-friction "From the desktop app", D1–D7).
+  **Done** (`windlass/domain-only-2`): D1–D7 moved into the kernel
+  (`windlass_ui::connection`, `runtime`, `settings`; `workspace.list` in
+  `windlass_core::known_roots`; `windlass_keychain::product_secret_store`;
+  `KernelEventView`) and Quarry gained `query.get`. Dispatcher's app runs
+  on the same `AppConnection`; its Settings window stays its own.
+  `quarry-app` 3,213 → 2,790 lines (non-blank, tests excluded).
 - Postgres CI job (service container), MySQL engine. **Done:** the
   `quarry (databases)` job runs Quarry's tests against `postgres:17`,
   `mysql:8.4` and `mariadb:11.4` service containers (`quarry/mysql`).

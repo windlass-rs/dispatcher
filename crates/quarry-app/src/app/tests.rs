@@ -46,7 +46,7 @@ fn workspace() -> tempfile::TempDir {
 
 fn api(root: &std::path::Path) -> Api {
     let root = root.to_path_buf();
-    Api::with_backend("test", move || {
+    crate::api::with_backend("test", move || {
         let known = Arc::new(KnownWorkspaces::memory());
         known.add(&Workspace::open(&root).unwrap()).unwrap();
         let registry = quarry_core::build(Options {

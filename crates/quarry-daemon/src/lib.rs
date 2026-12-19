@@ -54,6 +54,18 @@ pub fn known_workspaces() -> Arc<KnownWorkspaces> {
     })
 }
 
+/// The secret store this process uses, as `QUARRY_SECRETS` picks it
+/// (`keychain`, the default, then `QUARRY_SECRET_*` variables; `env`;
+/// `memory`): keychain items `quarry:<workspace id>` /
+/// `connections/<name>`. The CLI, the daemon and the app share it.
+pub fn secret_store() -> Arc<dyn SecretStore> {
+    windlass_keychain::product_secret_store::<quarry_core::Quarry>(
+        QUARRY.env_prefix,
+        QUARRY.keychain_service,
+        QUARRY.name,
+    )
+}
+
 pub use windlass_daemon::{
     DEFAULT_IDLE_TIMEOUT, DaemonConfig, LogTarget, init_logging, lock_holder, lock_path, log_path,
 };

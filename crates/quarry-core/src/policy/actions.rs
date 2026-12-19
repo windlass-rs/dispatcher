@@ -11,10 +11,11 @@ pub use kernel::{ListRulesInput, ListRulesOutput, RuleEntry, TestPolicyInput, Te
 use super::QuarryRule;
 use crate::actions::{
     BranchCreate, BranchDelete, BranchList, BranchReset, ConnectionAdd, ConnectionList,
-    ConnectionTest, ConnectionUseBranch, QueryExplain, QueryList, QueryRun, QuerySave,
+    ConnectionTest, ConnectionUseBranch, QueryExplain, QueryGet, QueryList, QueryRun, QuerySave,
     SchemaDescribe, SecretDelete, SecretSet, WorkspaceAdd, WorkspaceInit,
 };
 use crate::approvals::{ListApprovals, ListGrants, RespondApproval, RevokeGrant};
+use crate::known::KnownWorkspaces;
 
 /// `policy.rules`.
 pub type ListRules = kernel::ListRules<QuarryRule>;
@@ -30,12 +31,14 @@ pub const ACTIONS: &[(&str, &str, SideEffect)] = &[
     action::<QueryRun>(),
     action::<QueryExplain>(),
     action::<QueryList>(),
+    action::<QueryGet>(),
     action::<QuerySave>(),
     action::<ConnectionAdd>(),
     action::<SecretSet>(),
     action::<SecretDelete>(),
     action::<WorkspaceInit>(),
     action::<WorkspaceAdd>(),
+    action::<windlass_core::known_roots::ListKnownRoots<KnownWorkspaces>>(),
     action::<BranchList>(),
     action::<BranchCreate>(),
     action::<BranchDelete>(),
