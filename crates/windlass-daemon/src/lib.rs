@@ -20,9 +20,12 @@
 //!    [replaceable](DaemonConfig::replaceable) daemon, its executable
 //!    changing while it is idle. The app's tasks
 //!    ([`DaemonApp::spawn_tasks`]) run meanwhile.
+//!    A [discoverable](DaemonConfig::discoverable) daemon writes its app
+//!    mesh discovery entry once it listens.
 //! 6. Stop accepting, cancel in-flight requests (the protocol server does
-//!    this), remove the socket file, stop the tasks, cancel running jobs,
-//!    then [`DaemonApp::stop`], and release the lock.
+//!    this), remove the discovery entry and the socket file, stop the
+//!    tasks, cancel running jobs, then [`DaemonApp::stop`], and release
+//!    the lock.
 //!
 //! # Busy
 //!
@@ -52,8 +55,8 @@ use windlass_core::Product;
 use windlass_core::action::{ApprovalBroker, CancellationToken, JobState, Registry};
 use windlass_protocol::build_info::{self, fingerprint};
 use windlass_protocol::{
-    AppIdentity, Backend, BusyProbe, ServerConfig, ServerStats, WireEvent, prepare_socket_dir,
-    serve_with_config,
+    AppIdentity, Backend, BusyProbe, ServerConfig, ServerStats, WireEvent, mesh,
+    prepare_socket_dir, serve_with_config,
 };
 
 use crate::lock::{InstanceLock, LockError};
@@ -177,6 +180,18 @@ pub struct DaemonConfig {
     /// `<PREFIX>_TEST_NO_RESPONDER_MS` overrides both, so tests of "nobody
     /// is watching" stay fast.
     pub no_responder_timeout: Option<Duration>,
+    /// Advertise the daemon to the app mesh: write its discovery entry
+    /// (`windlass_protocol::mesh`) once it listens, and remove it on a
+    /// clean exit. Only a daemon on the app's per-user socket is
+    /// advertised (one on a socket of its own, from `--socket` or
+    /// `<PREFIX>_SOCKET`, is private), unless `$WINDLASS_HOME` is set.
+    /// Failing to write the entry is logged, never fatal. Default `false`:
+    /// apps opt in.
+    pub discoverable: bool,
+    /// The command that serves the app's MCP tools on stdio against this
+    /// daemon, for the discovery entry's `mcp` (what `windlass mcp` runs).
+    /// `None`: the app isn't offered through the mesh's MCP entry.
+    pub mcp_command: Option<Vec<String>>,
 }
 
 impl DaemonConfig {
@@ -193,6 +208,8 @@ impl DaemonConfig {
             exe_poll: DEFAULT_EXE_POLL,
             exit_gate: None,
             no_responder_timeout: None,
+            discoverable: false,
+            mcp_command: None,
         }
     }
 
@@ -215,6 +232,47 @@ impl DaemonConfig {
     /// extension (`daemon.log`).
     pub fn log_path(&self) -> PathBuf {
         log_path(&self.socket)
+    }
+
+    /// Whether this daemon writes a discovery entry: it is
+    /// [`discoverable`](Self::discoverable), and on its app's per-user
+    /// socket or `$WINDLASS_HOME` is set.
+    pub fn advertised(&self) -> bool {
+        self.discoverable && (mesh::home_is_explicit() || self.on_default_socket())
+    }
+
+    /// Whether [`socket`](Self::socket) is the identity's per-user socket,
+    /// not counting the `<PREFIX>_SOCKET` override.
+    fn on_default_socket(&self) -> bool {
+        self.identity
+            .socket_path_from(
+                None,
+                std::env::var_os("XDG_RUNTIME_DIR"),
+                std::env::home_dir(),
+                std::env::temp_dir(),
+            )
+            .is_ok_and(|default| default == self.socket)
+    }
+}
+
+/// Writes the daemon's discovery entry when it is
+/// [advertised](DaemonConfig::advertised).
+fn advertise(config: &DaemonConfig) -> Option<mesh::Registration> {
+    if !config.advertised() {
+        return None;
+    }
+    let entry = mesh::AppEntry::new(&config.identity, &config.socket)
+        .with_exe(config.exe.clone())
+        .with_mcp(config.mcp_command.clone());
+    match mesh::register(&entry) {
+        Ok(registration) => {
+            tracing::debug!(entry = %registration.path().display(), "advertised to the app mesh");
+            Some(registration)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot write the app mesh discovery entry");
+            None
+        }
     }
 }
 
@@ -399,11 +457,14 @@ pub async fn run<A: DaemonApp>(config: DaemonConfig, app: A) -> Result<(), Daemo
         busy: Some(busy_probe(Arc::clone(&app), config.replaceable)),
         ..ServerConfig::new(&config.identity)
     };
+    let advertised = advertise(&config);
     let served = serve_with_config(listener, app.backend(), shutdown, server_config).await;
     tracing::info!(
         reason = reason.get().copied().unwrap_or("daemon.shutdown"),
         "daemon shutting down"
     );
+    // Out of the mesh before the socket goes.
+    drop(advertised);
     // Gone at once, so clients see the daemon has stopped serving while it
     // winds down. A replacement can't bind before we release the lock below,
     // so this never removes another daemon's socket.
