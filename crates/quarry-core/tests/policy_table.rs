@@ -47,6 +47,21 @@ fn sqlite(path: &str, tags: &[&str]) -> ConnectionFile {
     }
 }
 
+/// A MySQL connection nothing listens on: reads are allowed, then fail to
+/// connect.
+fn mysql(tags: &[&str]) -> ConnectionFile {
+    ConnectionFile {
+        engine: Engine::Mysql,
+        host: Some("127.0.0.1".into()),
+        port: Some(1),
+        database: Some("shop".into()),
+        user: Some("agent_ro".into()),
+        path: None,
+        sslmode: None,
+        tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+    }
+}
+
 struct Fixture {
     _dirs: Vec<tempfile::TempDir>,
     rogue: String,
@@ -66,6 +81,10 @@ fn fixture() -> Fixture {
         .unwrap();
     workspace
         .write_connection("stage", &sqlite("app.db", &["Production", "eu"]))
+        .unwrap();
+    workspace.write_connection("shop", &mysql(&[])).unwrap();
+    workspace
+        .write_connection("shop-live", &mysql(&["prod"]))
         .unwrap();
     std::fs::write(dir.path().join("queries/purge.sql"), "DELETE FROM t").unwrap();
     // An empty file is an empty SQLite database.
@@ -261,6 +280,75 @@ async fn quarrys_policy_decisions_are_pinned() {
             "ask builtin:unknown scope=never target=database: Claude Code (via the CLI) wants \
              to run an unknown on \"local\": SELECT pg_terminate_backend(1) | it calls \
              functions with side effects (pg_terminate_backend): asks every time",
+        ),
+        // MySQL: the same rules, its own dialect and dangerous functions.
+        (
+            "mysql read",
+            agent(),
+            "query.run",
+            json!({ "connection": "shop", "sql": "SELECT `id` FROM t LIMIT 5" }),
+            "allow, then transport",
+        ),
+        (
+            "mysql write",
+            agent(),
+            "query.run",
+            json!({ "connection": "shop", "sql": "REPLACE INTO t VALUES (1)" }),
+            "ask builtin:write scope=shop:write target=database: Claude Code (via the CLI) \
+             wants to run a write on \"shop\": REPLACE INTO t VALUES (1) | write statements ask",
+        ),
+        (
+            "mysql ddl",
+            mcp(),
+            "query.run",
+            json!({ "connection": "shop", "sql": "DROP TABLE t" }),
+            "ask builtin:ddl scope=shop:ddl target=database: MCP client \"cursor\" wants to \
+             run a ddl on \"shop\": DROP TABLE t | ddl statements ask",
+        ),
+        (
+            "mysql sleep",
+            agent(),
+            "query.run",
+            json!({ "connection": "shop", "sql": "SELECT SLEEP(10)" }),
+            "ask builtin:unknown scope=never target=database: Claude Code (via the CLI) wants \
+             to run an unknown on \"shop\": SELECT SLEEP(10) | it calls functions with side \
+             effects (sleep): asks every time",
+        ),
+        (
+            "mysql executable comment",
+            agent(),
+            "query.run",
+            json!({ "connection": "shop", "sql": "SELECT 1 /*M!, LOAD_FILE('/etc/passwd') */" }),
+            "ask builtin:unknown scope=never target=database: Claude Code (via the CLI) wants \
+             to run an unknown on \"shop\": SELECT 1 /*M!, LOAD_FILE('/etc/passwd') */ | it \
+             calls functions with side effects (load_file): asks every time",
+        ),
+        (
+            "mysql outfile",
+            agent(),
+            "query.run",
+            json!({ "connection": "shop", "sql": "SELECT * FROM t INTO OUTFILE '/tmp/t'" }),
+            "ask builtin:unknown scope=never target=database: Claude Code (via the CLI) wants \
+             to run an unknown on \"shop\": SELECT * FROM t INTO OUTFILE '/tmp/t' | \
+             statements Quarry can't classify ask every time",
+        ),
+        (
+            "mysql set global",
+            mcp(),
+            "query.run",
+            json!({ "connection": "shop", "sql": "SET GLOBAL max_connections = 1" }),
+            "ask builtin:unknown scope=never target=database: MCP client \"cursor\" wants to \
+             run an unknown on \"shop\": SET GLOBAL max_connections = 1 | statements Quarry \
+             can't classify ask every time",
+        ),
+        (
+            "mysql prod read",
+            agent(),
+            "query.run",
+            json!({ "connection": "shop-live", "sql": "SELECT 1" }),
+            "ask builtin:prod scope=never target=database: Claude Code (via the CLI) wants to \
+             run query.run, a read on \"shop-live\" (tagged prod): SELECT 1 | connection \
+             \"shop-live\" is tagged prod: every agent call asks",
         ),
         // Connections tagged prod (or Production) ask every time.
         (

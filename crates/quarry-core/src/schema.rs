@@ -10,7 +10,7 @@ use crate::engine::EngineError;
 /// A table or view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TableInfo {
-    /// Postgres schema; absent for SQLite.
+    /// Postgres schema or MySQL database; absent for SQLite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     pub name: String,
@@ -42,7 +42,7 @@ pub struct IndexInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ForeignKeyInfo {
-    /// The constraint name (Postgres; SQLite has none).
+    /// The constraint name (Postgres, MySQL; SQLite has none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub columns: Vec<String>,
@@ -300,6 +300,155 @@ pub(crate) async fn postgres(
                 references_columns: f.6.clone(),
             })
             .collect();
+        out.push(TableInfo {
+            schema: Some(schema),
+            name,
+            kind,
+            columns,
+            indexes,
+            foreign_keys,
+        });
+    }
+    Ok(out)
+}
+
+const MYSQL_SYSTEM: &str = "TABLE_SCHEMA NOT IN ('mysql', 'information_schema', \
+                            'performance_schema', 'sys')";
+
+/// MySQL's schema, from `information_schema`: the filter's database, else
+/// the connection's, else every database but the system ones. Names are
+/// cast to `CHAR` (MySQL 8 reports some as binary).
+pub(crate) async fn mysql(
+    conn: &mut sqlx::MySqlConnection,
+    filter: &Filter,
+) -> Result<Vec<TableInfo>, EngineError> {
+    let current: Option<String> = sqlx::query_scalar("SELECT CAST(DATABASE() AS CHAR)")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(err)?;
+    let database = filter.schema.clone().or(current);
+    let scope = if database.is_some() {
+        "TABLE_SCHEMA = ?"
+    } else {
+        MYSQL_SYSTEM
+    };
+    // Every query takes the database once, or nothing.
+    async fn all<T>(
+        conn: &mut sqlx::MySqlConnection,
+        sql: String,
+        database: &Option<String>,
+    ) -> Result<Vec<T>, EngineError>
+    where
+        T: for<'r> sqlx::FromRow<'r, sqlx::mysql::MySqlRow> + Send + Unpin,
+    {
+        let mut query = sqlx::query_as::<_, T>(sqlx::AssertSqlSafe(sql));
+        if let Some(database) = database {
+            query = query.bind(database.clone());
+        }
+        query.fetch_all(&mut *conn).await.map_err(err)
+    }
+
+    let tables: Vec<(String, String, String)> = all(
+        conn,
+        format!(
+            "SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME AS CHAR), \
+                    CASE WHEN TABLE_TYPE = 'VIEW' THEN 'view' ELSE 'table' END \
+             FROM information_schema.TABLES WHERE {scope} ORDER BY 1, 2"
+        ),
+        &database,
+    )
+    .await?;
+
+    type ColumnRow = (String, String, String, String, i64, Option<String>, i64);
+    let columns: Vec<ColumnRow> = all(
+        conn,
+        format!(
+            "SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME AS CHAR), \
+                    CAST(COLUMN_NAME AS CHAR), CAST(COLUMN_TYPE AS CHAR), \
+                    CAST(IS_NULLABLE = 'YES' AS SIGNED), CAST(COLUMN_DEFAULT AS CHAR), \
+                    CAST(COLUMN_KEY = 'PRI' AS SIGNED) \
+             FROM information_schema.COLUMNS WHERE {scope} \
+             ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION"
+        ),
+        &database,
+    )
+    .await?;
+
+    let index_rows: Vec<(String, String, String, i64, Option<String>)> = all(
+        conn,
+        format!(
+            "SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME AS CHAR), \
+                    CAST(INDEX_NAME AS CHAR), CAST(NON_UNIQUE AS SIGNED), \
+                    CAST(COLUMN_NAME AS CHAR) \
+             FROM information_schema.STATISTICS WHERE {scope} \
+             ORDER BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX"
+        ),
+        &database,
+    )
+    .await?;
+
+    type FkRow = (String, String, String, String, String, String, String);
+    let fk_rows: Vec<FkRow> = all(
+        conn,
+        format!(
+            "SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME AS CHAR), \
+                    CAST(CONSTRAINT_NAME AS CHAR), CAST(COLUMN_NAME AS CHAR), \
+                    CAST(REFERENCED_TABLE_SCHEMA AS CHAR), CAST(REFERENCED_TABLE_NAME AS CHAR), \
+                    CAST(REFERENCED_COLUMN_NAME AS CHAR) \
+             FROM information_schema.KEY_COLUMN_USAGE \
+             WHERE REFERENCED_TABLE_NAME IS NOT NULL AND {scope} \
+             ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
+        ),
+        &database,
+    )
+    .await?;
+
+    let mut out = Vec::new();
+    for (schema, name, kind) in tables {
+        if !filter.keeps(Some(&schema), &name) {
+            continue;
+        }
+        let same = |s: &str, t: &str| s == schema && t == name;
+        let columns = columns
+            .iter()
+            .filter(|c| same(&c.0, &c.1))
+            .map(|c| ColumnInfo {
+                name: c.2.clone(),
+                data_type: c.3.clone(),
+                nullable: c.4 != 0,
+                default: c.5.clone(),
+                primary_key: c.6 != 0,
+            })
+            .collect();
+        let mut indexes: Vec<IndexInfo> = Vec::new();
+        for row in index_rows.iter().filter(|i| same(&i.0, &i.1)) {
+            let column = row.4.clone().unwrap_or_else(|| "<expression>".to_owned());
+            match indexes.last_mut() {
+                Some(index) if index.name == row.2 => index.columns.push(column),
+                _ => indexes.push(IndexInfo {
+                    name: row.2.clone(),
+                    columns: vec![column],
+                    unique: row.3 == 0,
+                    primary: row.2 == "PRIMARY",
+                }),
+            }
+        }
+        let mut foreign_keys: Vec<ForeignKeyInfo> = Vec::new();
+        for row in fk_rows.iter().filter(|f| same(&f.0, &f.1)) {
+            match foreign_keys.last_mut() {
+                Some(fk) if fk.name.as_deref() == Some(row.2.as_str()) => {
+                    fk.columns.push(row.3.clone());
+                    fk.references_columns.push(row.6.clone());
+                }
+                _ => foreign_keys.push(ForeignKeyInfo {
+                    name: Some(row.2.clone()),
+                    columns: vec![row.3.clone()],
+                    references_schema: Some(row.4.clone()),
+                    references_table: row.5.clone(),
+                    references_columns: vec![row.6.clone()],
+                }),
+            }
+        }
         out.push(TableInfo {
             schema: Some(schema),
             name,

@@ -18,7 +18,8 @@
 //! one is [`StatementKind::Unknown`], so agents are asked every time, and
 //! the names are reported in [`Classification::functions`]. Each engine has
 //! its list ([`crate::engine::Driver::dangerous_functions`]): Postgres and
-//! SQLite share [`DANGEROUS_FUNCTIONS`].
+//! SQLite share [`DANGEROUS_FUNCTIONS`], MySQL has
+//! [`MYSQL_DANGEROUS_FUNCTIONS`].
 //!
 //! The list can't cover functions defined in the user's own schemas (any
 //! of which may write), nor extensions it doesn't name. For those, the
@@ -168,6 +169,54 @@ pub const DANGEROUS_FUNCTIONS: &[&str] = &[
     "fts3_tokenizer",
 ];
 
+/// MySQL's and MariaDB's built-in functions that act on the server, its
+/// files, other sessions or sequences, or just hold the connection:
+/// `SLEEP` and `BENCHMARK` (a read that ties up the server), `LOAD_FILE`
+/// (a server file), named locks (`GET_LOCK`, `RELEASE_LOCK`, the locking
+/// service), replication waits and group replication changes, MariaDB's
+/// sequences (`NEXTVAL`, `SETVAL`), the `lib_mysqludf_sys` functions that
+/// run commands (`SYS_EXEC`, `SYS_EVAL`), and the Enterprise audit, keyring,
+/// firewall, masking and version-token functions. Statements with the same
+/// effect (`SELECT ... INTO OUTFILE`, `LOAD DATA`, `SET GLOBAL`, `KILL`,
+/// `DO`) are classified `unknown` by the MySQL driver itself.
+pub const MYSQL_DANGEROUS_FUNCTIONS: &[&str] = &[
+    // Holding the server.
+    "sleep",
+    "benchmark",
+    // Files.
+    "load_file",
+    // Named locks.
+    "get_lock",
+    "release_lock",
+    "release_all_locks",
+    "service_get_read_locks",
+    "service_get_write_locks",
+    "service_release_locks",
+    // Replication.
+    "master_pos_wait",
+    "source_pos_wait",
+    "master_gtid_wait",
+    "wait_for_executed_gtid_set",
+    "wait_until_sql_thread_after_gtids",
+    "group_replication_*",
+    "asynchronous_connection_failover_*",
+    // Sequences (MariaDB).
+    "nextval",
+    "setval",
+    // Commands (lib_mysqludf_sys).
+    "sys_exec",
+    "sys_eval",
+    "sys_get",
+    "sys_set",
+    // Enterprise plugins and components.
+    "audit_log_*",
+    "keyring_*",
+    "mysql_firewall_*",
+    "set_firewall_*",
+    "masking_dictionary_*",
+    "version_tokens_*",
+];
+
 /// Whether `name` (unqualified, any case) is in [`DANGEROUS_FUNCTIONS`].
 pub fn is_dangerous_function(name: &str) -> bool {
     is_listed(DANGEROUS_FUNCTIONS, name)
@@ -238,8 +287,8 @@ pub fn parse(engine: Engine, sql: &str) -> Result<Vec<Statement>, String> {
     Parser::parse_sql(driver.dialect().as_ref(), &driver.normalize(sql)).map_err(|e| e.to_string())
 }
 
-/// The kind of one parsed statement in `engine`
-/// ([`crate::engine::Driver::statement_kind`]).
+/// The kind of one parsed statement in `engine` (MySQL reads some
+/// statements differently: [`crate::engine::Driver::statement_kind`]).
 pub fn statement_kind_in(engine: Engine, statement: &Statement) -> StatementKind {
     engine.driver().statement_kind(statement)
 }
@@ -617,6 +666,94 @@ mod tests {
         );
         assert_eq!(split(";; -- only a comment\n"), Vec::<&str>::new());
         assert!(split_statements(Engine::Postgres, "SELECT 'unterminated").is_none());
+    }
+
+    #[test]
+    fn mysql() {
+        let k = |sql| classify(Engine::Mysql, sql).kind;
+        for sql in [
+            "SELECT a FROM t JOIN u ON t.id = u.t LIMIT 5",
+            "WITH x AS (SELECT 1) SELECT * FROM x",
+            "VALUES ROW(1), ROW(2)",
+            "SHOW TABLES",
+            "SHOW CREATE TABLE t",
+            "DESCRIBE t",
+            "EXPLAIN SELECT 1",
+            "SELECT 1 # a comment\n, 2",
+            // MySQL needs a space after `--`: this is 1 - -1.
+            "SELECT 1--1",
+            "SELECT '\\'; DROP TABLE t; -- '",
+            "SELECT `select` FROM `t`",
+        ] {
+            assert_eq!(k(sql), StatementKind::Read, "{sql}");
+        }
+        for sql in [
+            "REPLACE INTO t VALUES (1)",
+            "INSERT INTO t VALUES (1) ON DUPLICATE KEY UPDATE a = 1",
+            "DELETE t FROM t JOIN u ON t.a = u.a",
+            "UPDATE t JOIN u ON t.a = u.a SET t.b = 1",
+            "SELECT * FROM t FOR UPDATE",
+            "SELECT * FROM t FOR SHARE",
+        ] {
+            assert_eq!(k(sql), StatementKind::Write, "{sql}");
+        }
+        assert_eq!(k("CREATE TEMPORARY TABLE x (a int)"), StatementKind::Ddl);
+        assert_eq!(k("RENAME TABLE a TO b"), StatementKind::Ddl);
+        for sql in [
+            // Files, variables and the server.
+            "SELECT * FROM t INTO OUTFILE '/tmp/x'",
+            "SELECT a INTO DUMPFILE '/tmp/x' FROM t",
+            "SELECT a INTO @v FROM t",
+            "SELECT 1 UNION SELECT 2 INTO @v",
+            "LOAD DATA INFILE '/etc/passwd' INTO TABLE t",
+            "LOAD DATA LOCAL INFILE 'x' INTO TABLE t",
+            "SET GLOBAL max_connections = 1",
+            "SET SESSION TRANSACTION READ WRITE",
+            "KILL 5",
+            "DO SLEEP(1)",
+            "FLUSH TABLES",
+            "LOCK TABLES t READ",
+            "HANDLER t OPEN",
+            "USE other",
+            "CALL p()",
+            "PREPARE s FROM 'DELETE FROM t'",
+            "INSTALL PLUGIN x SONAME 'x.so'",
+            "SHUTDOWN",
+            "SELECT * FROM t LOCK IN SHARE MODE",
+        ] {
+            assert_eq!(k(sql), StatementKind::Unknown, "{sql}");
+        }
+        for (sql, function) in [
+            ("SELECT SLEEP(5)", "sleep"),
+            ("SELECT `sleep`(5)", "sleep"),
+            ("SELECT BENCHMARK(1000000, MD5('a'))", "benchmark"),
+            ("SELECT LOAD_FILE('/etc/passwd')", "load_file"),
+            ("SELECT GET_LOCK('a', 10)", "get_lock"),
+            ("SELECT RELEASE_LOCK('a')", "release_lock"),
+            ("SELECT * FROM t WHERE a = SLEEP(1)", "sleep"),
+            ("SELECT NEXTVAL(s)", "nextval"),
+            ("SELECT SOURCE_POS_WAIT('log', 4)", "source_pos_wait"),
+            (
+                "SELECT group_replication_set_as_primary('x')",
+                "group_replication_set_as_primary",
+            ),
+            // Executable comments are code: MySQL's, and MariaDB's.
+            ("SELECT 1 /*!, SLEEP(5) */", "sleep"),
+            ("SELECT 1 /*!50000 , SLEEP(5) */", "sleep"),
+            ("SELECT 1 /*M!, SLEEP(5) */", "sleep"),
+            ("SELECT 1 /*M!100000 , BENCHMARK(1, 1) */", "benchmark"),
+        ] {
+            let c = classify(Engine::Mysql, sql);
+            assert_eq!(c.kind, StatementKind::Unknown, "{sql}");
+            assert_eq!(c.functions, vec![function], "{sql}");
+        }
+        // Each engine has its own list.
+        assert_eq!(k("SELECT pg_terminate_backend(1)"), StatementKind::Read);
+        assert_eq!(kind("SELECT sleep(1)"), StatementKind::Read);
+        assert_eq!(
+            split_statements(Engine::Mysql, "SELECT ';' AS a; # x;\n SELECT `a;b` FROM t").unwrap(),
+            vec!["SELECT ';' AS a", "# x;\n SELECT `a;b` FROM t"]
+        );
     }
 
     #[test]

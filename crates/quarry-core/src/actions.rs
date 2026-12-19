@@ -310,7 +310,8 @@ pub struct SchemaDescribeInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     pub connection: String,
-    /// Only this schema (Postgres).
+    /// Only this schema (Postgres) or database (MySQL; default: the
+    /// connection's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     /// Only this table or view.
@@ -333,7 +334,7 @@ impl Action for SchemaDescribe {
     const ID: &'static str = "schema.describe";
     const TITLE: &'static str = "Describe Schema";
     const DESCRIPTION: &'static str = "Tables and views with their columns, indexes and foreign \
-        keys. Filter with `schema` (Postgres) and `table`. Read-only.";
+        keys. Filter with `schema` (Postgres schema, MySQL database) and `table`. Read-only.";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = SchemaDescribeInput;
     type Output = SchemaDescribeOutput;
@@ -512,7 +513,8 @@ impl Action for QueryExplain {
     const ID: &'static str = "query.explain";
     const TITLE: &'static str = "Explain Query";
     const DESCRIPTION: &'static str = "The query plan of one statement (SELECT, INSERT, UPDATE, \
-        DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), SQLite EXPLAIN QUERY PLAN.";
+        DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), MySQL EXPLAIN FORMAT=JSON, \
+        SQLite EXPLAIN QUERY PLAN.";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = QueryExplainInput;
     type Output = QueryExplainOutput;
@@ -699,22 +701,24 @@ pub struct ConnectionAddInput {
     /// The connection name: `connections/<name>.toml`.
     pub name: String,
     pub engine: Engine,
-    /// Postgres: server host.
+    /// Postgres/MySQL: server host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    /// Postgres: server port (default 5432).
+    /// Postgres/MySQL: server port (default 5432 / 3306).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    /// Postgres: database name.
+    /// Postgres/MySQL: database name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database: Option<String>,
-    /// Postgres: user name (a read-only role is recommended for agents).
+    /// Postgres/MySQL: user name (a read-only role is recommended for agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
     /// SQLite: the database file, relative to the workspace, or `:memory:`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Postgres: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`.
+    /// Postgres/MySQL: `disable`, `prefer`, `require`, `verify-ca`,
+    /// `verify-full` (MySQL also takes `disabled`, `preferred`, `required`,
+    /// `verify_ca`, `verify_identity`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sslmode: Option<String>,
     /// Labels; `prod` makes every agent call on the connection ask.
@@ -727,7 +731,7 @@ pub struct ConnectionAddOutput {
     pub name: String,
     /// The file, relative to the workspace root.
     pub path: String,
-    /// Whether the connection still needs a password (Postgres): set it
+    /// Whether the connection still needs a password (Postgres, MySQL): set it
     /// with `quarry connection password <name>`.
     pub needs_password: bool,
 }

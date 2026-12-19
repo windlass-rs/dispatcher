@@ -12,7 +12,7 @@ use std::io;
 use std::path::PathBuf;
 
 use serde_json::Value;
-use sqlparser::dialect::PostgreSqlDialect;
+use sqlparser::dialect::{Dialect, MySqlDialect, PostgreSqlDialect};
 use sqlparser::tokenizer::{Token, Tokenizer};
 
 use crate::classify::{byte_offset, line_starts};
@@ -63,33 +63,38 @@ pub fn mask_sql_input(action: &str, input: &Value) -> Value {
 /// `sql` with every string and number literal replaced by `?`, comments
 /// and the rest kept as written. SQL that doesn't tokenize is cut at its
 /// first quote, backtick or dollar sign, so nothing after it is logged.
+///
+/// The log doesn't know the connection's engine. Where MySQL would cut
+/// literals differently (backslash escapes, `#` comments), the SQL must
+/// mask the same in both dialects, or it is cut too.
 pub fn mask_sql_literals(sql: &str) -> String {
     let unparsed = || {
         let end = sql.find(['\'', '"', '$', '`']).unwrap_or(sql.len());
         format!("{}{MASK} (masked: the SQL doesn't tokenize)", &sql[..end])
     };
-    let Ok(tokens) = Tokenizer::new(&PostgreSqlDialect {}, sql).tokenize_with_location() else {
+    let Some(masked) = mask_in(&PostgreSqlDialect {}, sql) else {
         return unparsed();
     };
+    if sql.contains(['\\', '#']) && mask_in(&MySqlDialect {}, sql).as_ref() != Some(&masked) {
+        return unparsed();
+    }
+    masked
+}
+
+fn mask_in(dialect: &dyn Dialect, sql: &str) -> Option<String> {
+    let tokens = Tokenizer::new(dialect, sql).tokenize_with_location().ok()?;
     let lines = line_starts(sql);
     let mut out = String::with_capacity(sql.len());
     let mut copied = 0;
     for token in tokens.iter().filter(|t| is_literal(&t.token)) {
-        let (Some(start), Some(end)) = (
-            byte_offset(sql, &lines, token.span.start),
-            byte_offset(sql, &lines, token.span.end),
-        ) else {
-            return unparsed();
-        };
-        let Some(before) = sql.get(copied..start) else {
-            return unparsed();
-        };
-        out.push_str(before);
+        let start = byte_offset(sql, &lines, token.span.start)?;
+        let end = byte_offset(sql, &lines, token.span.end)?;
+        out.push_str(sql.get(copied..start)?);
         out.push_str(MASK);
         copied = end;
     }
     out.push_str(sql.get(copied..).unwrap_or_default());
-    out
+    Some(out)
 }
 
 fn is_literal(token: &Token) -> bool {
@@ -161,6 +166,22 @@ mod tests {
         let masked = mask_sql_literals("ALTER ROLE app PASSWORD 'hunter2");
         assert!(!masked.contains("hunter2"), "{masked}");
         assert!(masked.starts_with("ALTER ROLE app PASSWORD ?"), "{masked}");
+    }
+
+    #[test]
+    fn mysql_escapes_never_leak_a_literal() {
+        for sql in [
+            "SET PASSWORD = 'ab\\'cd'; SELECT 'ef\\'gh'",
+            "SELECT 1 # it's\n, 'cd' AS x, 'gh'",
+        ] {
+            let masked = mask_sql_literals(sql);
+            assert!(!masked.contains("cd") && !masked.contains("gh"), "{masked}");
+        }
+        assert_eq!(
+            mask_sql_literals("SELECT 'a\\b' AS `x`"),
+            "SELECT ? AS `x`",
+            "the same in both dialects"
+        );
     }
 
     #[test]

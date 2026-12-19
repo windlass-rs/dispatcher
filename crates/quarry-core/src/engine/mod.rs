@@ -12,10 +12,12 @@
 //! |---|---|---|---|---|---|
 //! | SQLite ([`sqlite`]) | yes | yes | yes | no | no |
 //! | Postgres ([`postgres`]) | yes | yes | yes | partial | no |
+//! | MySQL/MariaDB ([`mysql`]) | yes | yes | partial | partial | no |
 //!
 //! Each engine's module says how it gets there. One connection per call:
 //! Quarry's CLI is one-shot, so there is no pool yet.
 
+pub mod mysql;
 pub mod postgres;
 pub mod sqlite;
 
@@ -134,7 +136,8 @@ pub trait Driver: Send + Sync + 'static {
     }
 
     /// `sql` as the classifier should read it, for dialects whose comments
-    /// can hold code. Must keep byte offsets.
+    /// can hold code (MySQL: MariaDB's `/*M! ... */`). Must keep byte
+    /// offsets.
     fn normalize<'a>(&self, sql: &'a str) -> std::borrow::Cow<'a, str> {
         std::borrow::Cow::Borrowed(sql)
     }
@@ -187,8 +190,8 @@ pub trait Session: Send {
     }
 
     /// Called when the client-side deadline passed and the work was
-    /// dropped: stop what the server may still be running. The connection
-    /// may be mid-result.
+    /// dropped: stop what the server may still be running (MySQL kills
+    /// the connection). The connection may be mid-result.
     fn cancel(&mut self) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
@@ -203,6 +206,7 @@ impl Engine {
         match self {
             Self::Sqlite => &sqlite::Sqlite,
             Self::Postgres => &postgres::Postgres,
+            Self::Mysql => &mysql::MySql,
         }
     }
 
@@ -257,8 +261,9 @@ impl RunOutput {
 /// A query plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Plan {
-    /// Postgres: the `EXPLAIN (FORMAT JSON)` document. SQLite: the
-    /// `EXPLAIN QUERY PLAN` rows (`id`, `parent`, `detail`).
+    /// Postgres: the `EXPLAIN (FORMAT JSON)` document. MySQL/MariaDB: the
+    /// `EXPLAIN FORMAT=JSON` document. SQLite: the `EXPLAIN QUERY PLAN`
+    /// rows (`id`, `parent`, `detail`).
     pub plan: Value,
     /// The plan as text, indented.
     pub text: String,
@@ -534,7 +539,9 @@ pub fn elapsed_ms(start: Instant) -> u64 {
     millis(start.elapsed())
 }
 
-/// The SSL modes connection files take (`sslmode`), Postgres' names.
+/// The SSL modes connection files take (`sslmode`), Postgres' names; MySQL
+/// also takes its own (`disabled`, `preferred`, `required`, `verify_ca`,
+/// `verify_identity`).
 pub const SSL_MODES: &[&str] = &[
     "disable",
     "allow",

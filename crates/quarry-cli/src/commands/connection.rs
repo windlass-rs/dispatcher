@@ -28,6 +28,7 @@ pub enum ConnectionCommand {
     #[command(after_help = "Examples:
   quarry connection add app --engine postgres --host db.internal --database app \\
       --user agent_ro --tag prod
+  quarry connection add shop --engine mysql --host db.internal --database shop --user agent_ro
   quarry connection add scratch --engine sqlite --path scratch.db
 
 For connections agents use, a read-only database role is the strongest guard.")]
@@ -36,22 +37,22 @@ For connections agents use, a read-only database role is the strongest guard.")]
         name: String,
         #[arg(long, value_enum)]
         engine: EngineArg,
-        /// Postgres: server host.
+        /// Postgres/MySQL: server host.
         #[arg(long)]
         host: Option<String>,
-        /// Postgres: server port (default 5432).
+        /// Postgres/MySQL: server port (default 5432 / 3306).
         #[arg(long)]
         port: Option<u16>,
-        /// Postgres: database name.
+        /// Postgres/MySQL: database name.
         #[arg(long)]
         database: Option<String>,
-        /// Postgres: user (a read-only role for agents).
+        /// Postgres/MySQL: user (a read-only role for agents).
         #[arg(long)]
         user: Option<String>,
         /// SQLite: the database file, relative to the workspace.
         #[arg(long)]
         path: Option<String>,
-        /// Postgres: disable, allow, prefer, require, verify-ca, verify-full.
+        /// Postgres/MySQL: disable, allow, prefer, require, verify-ca, verify-full.
         #[arg(long)]
         sslmode: Option<String>,
         /// A tag (repeatable); `prod` makes every agent call ask.
@@ -81,6 +82,8 @@ uppercased, other characters `_`; `app-db` reads QUARRY_SECRET_APP_DB)."
 pub enum EngineArg {
     Sqlite,
     Postgres,
+    /// MySQL or MariaDB.
+    Mysql,
 }
 
 impl From<EngineArg> for Engine {
@@ -88,6 +91,7 @@ impl From<EngineArg> for Engine {
         match e {
             EngineArg::Sqlite => Engine::Sqlite,
             EngineArg::Postgres => Engine::Postgres,
+            EngineArg::Mysql => Engine::Mysql,
         }
     }
 }
