@@ -1,0 +1,2197 @@
+{
+  "actions": [
+    {
+      "description": "The allow_session grants: which caller may run what without asking, until the daemon restarts. Remove one with approval.revoke.",
+      "id": "approval.grants",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `approval.grants` (no parameters).",
+        "title": "ListGrantsInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `approval.grants`.",
+        "properties": {
+          "grants": {
+            "description": "Session grants, oldest first.",
+            "items": {
+              "description": "A remembered `allow_session` answer.",
+              "properties": {
+                "action": {
+                  "description": "The action id the grant applies to.",
+                  "type": "string"
+                },
+                "caller": {
+                  "description": "The caller the grant applies to (exactly: one agent session or one\nMCP client).",
+                  "oneOf": [
+                    {
+                      "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "ui",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The built-in agent, in a given chat session.",
+                      "properties": {
+                        "kind": {
+                          "const": "agent",
+                          "type": "string"
+                        },
+                        "session": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "session"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "An external MCP client, identified by its client name.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "mcp",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                      "properties": {
+                        "harness": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "agent_cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "harness"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "grant_id": {
+                  "description": "Pass this to `approval.revoke`.",
+                  "type": "string"
+                },
+                "granted_by": {
+                  "description": "Who answered `allow_session`.",
+                  "oneOf": [
+                    {
+                      "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "ui",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The built-in agent, in a given chat session.",
+                      "properties": {
+                        "kind": {
+                          "const": "agent",
+                          "type": "string"
+                        },
+                        "session": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "session"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "An external MCP client, identified by its client name.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "mcp",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                      "properties": {
+                        "harness": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "agent_cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "harness"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "granted_ms": {
+                  "description": "Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "scope": {
+                  "description": "Only calls with this key (e.g. one target) are covered; `None`:\nevery call of the action.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "grant_id",
+                "caller",
+                "action",
+                "granted_by",
+                "granted_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "title": "ListGrantsOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Session Grants"
+    },
+    {
+      "description": "The agent and MCP calls waiting for the user's approval, oldest first, with their caller, action, summary, target and (redacted) input. Answer one with approval.respond.",
+      "id": "approval.list",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `approval.list` (no parameters).",
+        "title": "ListApprovalsInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `approval.list`.",
+        "properties": {
+          "approvals": {
+            "description": "Pending approvals, oldest first.",
+            "items": {
+              "description": "An invocation waiting for a human. What `approval.list` returns and\n[`Event::ApprovalRequested`] carries.",
+              "properties": {
+                "action": {
+                  "description": "The action id.",
+                  "type": "string"
+                },
+                "approval_id": {
+                  "description": "Pass this to `approval.respond`.",
+                  "type": "string"
+                },
+                "caller": {
+                  "description": "Who wants to run the action.",
+                  "oneOf": [
+                    {
+                      "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "ui",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "The built-in agent, in a given chat session.",
+                      "properties": {
+                        "kind": {
+                          "const": "agent",
+                          "type": "string"
+                        },
+                        "session": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "session"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "An external MCP client, identified by its client name.",
+                      "properties": {
+                        "client": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "mcp",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "client"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                      "properties": {
+                        "harness": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "agent_cli",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "harness"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "context": {
+                  "description": "The deciding rule and the resolved target.",
+                  "properties": {
+                    "reason": {
+                      "description": "Why, in words.",
+                      "type": "string"
+                    },
+                    "rule": {
+                      "description": "The rule that asked, `<source>:<id>` (e.g. `builtin:ask`).",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "rule",
+                    "reason"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "created_ms": {
+                  "description": "Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "expires_ms": {
+                  "description": "Unix milliseconds; the approval is denied as expired after this.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "grant_scope": {
+                  "description": "What an `allow_session` grant covers besides the caller and the\naction, e.g. one target; `None`: every call of the action.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "grantable": {
+                  "description": "Whether `allow_session` is remembered; when `false` it counts as\n`allow_once` (the action asks every time).",
+                  "type": "boolean"
+                },
+                "input": {
+                  "description": "The invocation input, with credentials masked\n([`redact_action_input`](super::redact_action_input))."
+                },
+                "invocation_id": {
+                  "description": "The invocation waiting for the answer.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "summary": {
+                  "description": "The policy's prompt, a one-line description for the user.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "approval_id",
+                "caller",
+                "action",
+                "summary",
+                "input",
+                "created_ms",
+                "expires_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "approvals"
+        ],
+        "title": "ListApprovalsOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Pending Approvals"
+    },
+    {
+      "description": "Answers a pending approval: allow_once, allow_session (allow_once when the approval is not grantable) or deny, with an optional reason. Fails with not_found if it was already answered, expired or cancelled.",
+      "id": "approval.respond",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `approval.respond`.",
+        "properties": {
+          "approval_id": {
+            "description": "The `approval_id` from `approval.list` or the `approval_requested`\nevent.",
+            "type": "string"
+          },
+          "decision": {
+            "description": "`allow_once`, `allow_session` (also allow later calls of this action\nby the same caller until the daemon restarts) or `deny`.",
+            "oneOf": [
+              {
+                "const": "allow_once",
+                "description": "Run this one invocation.",
+                "type": "string"
+              },
+              {
+                "const": "allow_session",
+                "description": "Run it, and allow the same caller to run the same action without\nasking until the daemon restarts (or the grant is revoked).",
+                "type": "string"
+              },
+              {
+                "const": "deny",
+                "description": "Refuse; the invocation fails with `denied`.",
+                "type": "string"
+              }
+            ]
+          },
+          "reason": {
+            "description": "Optional reason, passed to the caller with a denial.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision"
+        ],
+        "title": "RespondApprovalInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `approval.respond`.",
+        "properties": {
+          "action": {
+            "description": "The action that was waiting.",
+            "type": "string"
+          },
+          "approval_id": {
+            "description": "The approval that was answered.",
+            "type": "string"
+          },
+          "caller": {
+            "description": "Who was waiting.",
+            "oneOf": [
+              {
+                "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                "properties": {
+                  "client": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "ui",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "client"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                "properties": {
+                  "client": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "cli",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "client"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The built-in agent, in a given chat session.",
+                "properties": {
+                  "kind": {
+                    "const": "agent",
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "session"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "An external MCP client, identified by its client name.",
+                "properties": {
+                  "client": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "mcp",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "client"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                "properties": {
+                  "harness": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "agent_cli",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "harness"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "decision": {
+            "description": "An answer to a pending approval, as given to `approval.respond`.",
+            "oneOf": [
+              {
+                "const": "allow_once",
+                "description": "Run this one invocation.",
+                "type": "string"
+              },
+              {
+                "const": "allow_session",
+                "description": "Run it, and allow the same caller to run the same action without\nasking until the daemon restarts (or the grant is revoked).",
+                "type": "string"
+              },
+              {
+                "const": "deny",
+                "description": "Refuse; the invocation fails with `denied`.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision",
+          "caller",
+          "action"
+        ],
+        "title": "RespondApprovalOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Answer Approval"
+    },
+    {
+      "description": "Removes an allow_session grant, so the caller is asked again. Fails with not_found for an unknown grant_id.",
+      "id": "approval.revoke",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `approval.revoke`.",
+        "properties": {
+          "grant_id": {
+            "description": "The `grant_id` from `approval.grants`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id"
+        ],
+        "title": "RevokeGrantInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `approval.revoke`.",
+        "properties": {
+          "grant": {
+            "description": "The grant that was removed.",
+            "properties": {
+              "action": {
+                "description": "The action id the grant applies to.",
+                "type": "string"
+              },
+              "caller": {
+                "description": "The caller the grant applies to (exactly: one agent session or one\nMCP client).",
+                "oneOf": [
+                  {
+                    "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "ui",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "cli",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "The built-in agent, in a given chat session.",
+                    "properties": {
+                      "kind": {
+                        "const": "agent",
+                        "type": "string"
+                      },
+                      "session": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "session"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "An external MCP client, identified by its client name.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "mcp",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                    "properties": {
+                      "harness": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "agent_cli",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "harness"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "grant_id": {
+                "description": "Pass this to `approval.revoke`.",
+                "type": "string"
+              },
+              "granted_by": {
+                "description": "Who answered `allow_session`.",
+                "oneOf": [
+                  {
+                    "description": "The desktop app (palette, keybinding, button); `client` identifies\nthe window or app connection.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "ui",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "The app's CLI; `client` identifies the CLI process/connection.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "cli",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "The built-in agent, in a given chat session.",
+                    "properties": {
+                      "kind": {
+                        "const": "agent",
+                        "type": "string"
+                      },
+                      "session": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "session"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "An external MCP client, identified by its client name.",
+                    "properties": {
+                      "client": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "mcp",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "client"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "description": "A coding agent running the app's CLI through its shell tool,\ndetected by the CLI from the environment its harness sets\n(`CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT`, ...). `harness` names\nit (`claude-code`, `codex`, `cursor`, ...). Gets the same policy as\nan MCP client; one harness's CLI calls share session grants.\nDetection is best effort: this is a label, not authentication.",
+                    "properties": {
+                      "harness": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "agent_cli",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "harness"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "granted_ms": {
+                "description": "Unix milliseconds.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "scope": {
+                "description": "Only calls with this key (e.g. one target) are covered; `None`:\nevery call of the action.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "grant_id",
+              "caller",
+              "action",
+              "granted_by",
+              "granted_ms"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "grant"
+        ],
+        "title": "RevokeGrantOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Revoke Session Grant"
+    },
+    {
+      "description": "Creates connections/<name>.toml. Never takes a password: the user sets it with `quarry connection password <name>`. Fails if the connection exists. Agents need the user's approval every time.",
+      "id": "connection.add",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "database": {
+            "description": "Postgres: database name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine": {
+            "description": "A database engine.",
+            "enum": [
+              "sqlite",
+              "postgres"
+            ],
+            "type": "string"
+          },
+          "host": {
+            "description": "Postgres: server host.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The connection name: `connections/<name>.toml`.",
+            "type": "string"
+          },
+          "path": {
+            "description": "SQLite: the database file, relative to the workspace, or `:memory:`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "description": "Postgres: server port (default 5432).",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sslmode": {
+            "description": "Postgres: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "default": [],
+            "description": "Labels; `prod` makes every agent call on the connection ask.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "user": {
+            "description": "Postgres: user name (a read-only role is recommended for agents).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "engine"
+        ],
+        "title": "ConnectionAddInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "needs_password": {
+            "description": "Whether the connection still needs a password (Postgres): set it\nwith `quarry connection password <name>`.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "The file, relative to the workspace root.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "needs_password"
+        ],
+        "title": "ConnectionAddOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Add Connection"
+    },
+    {
+      "description": "Lists the workspace's database connections: engine, host, database, user, tags and whether a password is stored. Never returns passwords.",
+      "id": "connection.list",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "ConnectionListInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "connections": {
+            "items": {
+              "properties": {
+                "database": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "engine": {
+                  "description": "A database engine.",
+                  "enum": [
+                    "sqlite",
+                    "postgres"
+                  ],
+                  "type": "string"
+                },
+                "host": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "password_stored": {
+                  "description": "Whether a password is stored (never the password itself).",
+                  "type": "boolean"
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "port": {
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "prod": {
+                  "description": "Tagged `prod`: every agent call on it asks.",
+                  "type": "boolean"
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "user": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "engine",
+                "tags",
+                "prod",
+                "password_stored"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace",
+          "connections"
+        ],
+        "title": "ConnectionListOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Connections"
+    },
+    {
+      "description": "Connects (read-only) and returns the server version.",
+      "id": "connection.test",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "description": "The connection name (`connections/<name>.toml`).",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "title": "ConnectionInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "engine": {
+            "description": "A database engine.",
+            "enum": [
+              "sqlite",
+              "postgres"
+            ],
+            "type": "string"
+          },
+          "server_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "engine",
+          "server_version",
+          "elapsed_ms"
+        ],
+        "title": "ConnectionTestOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "Test Connection"
+    },
+    {
+      "description": "The approval rules in the order they are checked (fixed, the user's policy.toml, built-in): the first that matches an agent's call decides.",
+      "id": "policy.rules",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `policy.rules` (no parameters).",
+        "title": "ListRulesInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `policy.rules`.",
+        "properties": {
+          "error": {
+            "description": "Why the user's file was refused, if it was (its previous rules, or\nnone, apply).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policy_file": {
+            "description": "The user's policy file, if this policy reads one (it may not exist).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rules": {
+            "description": "Every rule, in the order they are checked: fixed, the user's,\nbuilt-in.",
+            "items": {
+              "description": "One rule, as `policy.rules` lists it.",
+              "properties": {
+                "allow_session": {
+                  "description": "For `ask`: whether \"Allow for session\" is offered.",
+                  "type": "boolean"
+                },
+                "conditions": {
+                  "description": "Its conditions in words.",
+                  "type": "string"
+                },
+                "decision": {
+                  "description": "What a rule decides. Ordered from loosest to strictest, so the stricter\nof two decisions is their `max`.",
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ],
+                  "type": "string"
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rule": {
+                  "description": "`<source>:<id>`, e.g. `builtin:reads`.",
+                  "type": "string"
+                },
+                "source": {
+                  "description": "Where a rule comes from, in evaluation order.",
+                  "oneOf": [
+                    {
+                      "const": "fixed",
+                      "description": "Built in and checked first; no file can change it (`approval.*`,\n`secret.*` writes, `policy.add` / `policy.remove` are denied to agents).",
+                      "type": "string"
+                    },
+                    {
+                      "const": "workspace",
+                      "description": "The workspace's policy file; can only make a decision stricter.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "user",
+                      "description": "The user's `policy.toml`.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "builtin",
+                      "description": "The defaults, checked after the user's rules.",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "rule",
+                "source",
+                "decision",
+                "allow_session",
+                "conditions"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "title": "ListRulesOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Approval Rules"
+    },
+    {
+      "description": "Explains what the approval policy would decide if an agent called an action with an input: the decision, the deciding rule, why, the prompt, and every rule checked on the way. Runs nothing.",
+      "id": "policy.test",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Input of `policy.test`.",
+        "properties": {
+          "action": {
+            "description": "The action's id.",
+            "type": "string"
+          },
+          "caller": {
+            "description": "Who calls: `agent-cli:<harness>` (default `agent-cli:claude-code`),\n`mcp:<client>` or `agent:<session>`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input": {
+            "description": "Its input."
+          },
+          "workspace": {
+            "description": "The workspace the call would name: an absolute path, filled into\nthe input's `workspace` when it has none. The CLI fills it in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "TestPolicyInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Output of `policy.test`.",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "caller": {
+            "type": "string"
+          },
+          "decision": {
+            "description": "What a rule decides. Ordered from loosest to strictest, so the stricter\nof two decisions is their `max`.",
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "grant": {
+            "description": "For `ask`: what \"Allow for session\" would cover: `action` (every\ncall of it), a key (one target of it), or `never` (asks every time).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt": {
+            "description": "For `ask`: the prompt.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why, as the caller or the approval would be told.",
+            "type": "string"
+          },
+          "rule": {
+            "description": "The deciding rule, `<source>:<id>`.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The target the handler would get, if the call has one."
+          },
+          "trace": {
+            "description": "Every rule checked, in order.",
+            "items": {
+              "description": "One rule considered by [`PolicyService::explain`].",
+              "properties": {
+                "decision": {
+                  "description": "What a rule decides. Ordered from loosest to strictest, so the stricter\nof two decisions is their `max`.",
+                  "enum": [
+                    "allow",
+                    "ask",
+                    "deny"
+                  ],
+                  "type": "string"
+                },
+                "matched": {
+                  "type": "boolean"
+                },
+                "rule": {
+                  "description": "`<source>:<id>`.",
+                  "type": "string"
+                },
+                "why_not": {
+                  "description": "Why it didn't match; empty when it did.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "rule",
+                "decision",
+                "matched"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "caller",
+          "action",
+          "decision",
+          "rule",
+          "reason",
+          "trace"
+        ],
+        "title": "TestPolicyOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "Test Approval Rules"
+    },
+    {
+      "description": "The query plan of one statement (SELECT, INSERT, UPDATE, DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), SQLite EXPLAIN QUERY PLAN.",
+      "id": "query.explain",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "query": {
+            "description": "A saved query name. Give this or `sql`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sql": {
+            "description": "One statement. Give this or `query`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "title": "QueryExplainInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A query plan.",
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "The classification of the explained statement (it is not run).",
+            "oneOf": [
+              {
+                "const": "read",
+                "description": "Only reads data: `SELECT`, `SHOW`, `EXPLAIN` (without `ANALYZE`),\na `PRAGMA` without a value.",
+                "type": "string"
+              },
+              {
+                "const": "write",
+                "description": "Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`,\ndata-modifying CTEs, `SELECT ... FOR UPDATE`.",
+                "type": "string"
+              },
+              {
+                "const": "ddl",
+                "description": "Changes the schema: `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, ...",
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "description": "Anything else, or SQL that doesn't parse: transactions, `SET`,\n`GRANT`, `CALL`, `VACUUM`, ...",
+                "type": "string"
+              }
+            ]
+          },
+          "plan": {
+            "description": "Postgres: the `EXPLAIN (FORMAT JSON)` document. SQLite: the\n`EXPLAIN QUERY PLAN` rows (`id`, `parent`, `detail`)."
+          },
+          "text": {
+            "description": "The plan as text, indented.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "kind",
+          "plan",
+          "text"
+        ],
+        "title": "QueryExplainOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "Explain Query"
+    },
+    {
+      "description": "Lists the saved queries in queries/ (names `query.run` takes as `query`), with the leading `--` comment of each as its description.",
+      "id": "query.list",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "description": "Only queries under `queries/<folder>/`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "QueryListInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "queries": {
+            "items": {
+              "description": "A saved query, as `query.list` reports it.",
+              "properties": {
+                "description": {
+                  "description": "The leading `--` comment lines, joined; absent if there are none.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "description": "The name `query.run` takes (`reports/top`).",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "The file, relative to the workspace root.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "queries"
+        ],
+        "title": "QueryListOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Saved Queries"
+    },
+    {
+      "description": "Runs SQL (inline `sql` or a saved `query`) on a connection. Reads run read-only; writes, DDL and SQL that can't be classified need the user's approval when an agent asks, and so does anything on a connection tagged prod. Rows are capped (`limit`) and statements time out (`timeout_ms`).",
+      "id": "query.run",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "limit": {
+            "description": "Most rows to return (default from quarry.toml, 500; at most 10000).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "A saved query: `queries/<query>.sql`. Give this or `sql`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sql": {
+            "description": "The SQL to run (one or more statements). Give this or `query`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout_ms": {
+            "description": "Statement timeout in milliseconds (default from quarry.toml, 30000).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "title": "QueryRunInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "description": "The script's classification: `read`, `write`, `ddl` or `unknown`.",
+            "oneOf": [
+              {
+                "const": "read",
+                "description": "Only reads data: `SELECT`, `SHOW`, `EXPLAIN` (without `ANALYZE`),\na `PRAGMA` without a value.",
+                "type": "string"
+              },
+              {
+                "const": "write",
+                "description": "Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`,\ndata-modifying CTEs, `SELECT ... FOR UPDATE`.",
+                "type": "string"
+              },
+              {
+                "const": "ddl",
+                "description": "Changes the schema: `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, ...",
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "description": "Anything else, or SQL that doesn't parse: transactions, `SET`,\n`GRANT`, `CALL`, `VACUUM`, ...",
+                "type": "string"
+              }
+            ]
+          },
+          "read_only": {
+            "description": "Whether it ran on a read-only connection.",
+            "type": "boolean"
+          },
+          "result_sets": {
+            "items": {
+              "description": "The rows of one statement.",
+              "properties": {
+                "columns": {
+                  "items": {
+                    "description": "One result column.",
+                    "properties": {
+                      "data_type": {
+                        "description": "The engine's type name (`INT4`, `TEXT`, ...); may be empty for\nexpressions in SQLite.",
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "data_type"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "rows": {
+                  "description": "Row values in column order: numbers, strings, booleans, JSON or\nnull. BLOBs become `\"<N bytes>\"`.",
+                  "items": {
+                    "items": true,
+                    "type": "array"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "columns",
+                "rows"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "row_count": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows_affected": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "statements": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "The row limit cut the results short.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "connection",
+          "kind",
+          "statements",
+          "read_only",
+          "result_sets",
+          "rows_affected",
+          "row_count",
+          "truncated",
+          "elapsed_ms"
+        ],
+        "title": "QueryRunOutput",
+        "type": "object"
+      },
+      "side_effect": "external",
+      "title": "Run Query"
+    },
+    {
+      "description": "Saves SQL as queries/<name>.sql without running it. Fails if the query exists unless `overwrite`. Agents need the user's approval.",
+      "id": "query.save",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The query's name: `queries/<name>.sql` (letters, digits, `-`, `_`,\nand `/` for folders).",
+            "type": "string"
+          },
+          "overwrite": {
+            "default": false,
+            "description": "Replace an existing query of that name (default: fail).",
+            "type": "boolean"
+          },
+          "sql": {
+            "description": "The SQL to save. A leading `--` comment becomes its description.",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "sql"
+        ],
+        "title": "QuerySaveInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "description": "The file, relative to the workspace root.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "title": "QuerySaveOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Save Query"
+    },
+    {
+      "description": "Tables and views with their columns, indexes and foreign keys. Filter with `schema` (Postgres) and `table`. Read-only.",
+      "id": "schema.describe",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "schema": {
+            "description": "Only this schema (Postgres).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "table": {
+            "description": "Only this table or view.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "title": "SchemaDescribeInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "engine": {
+            "description": "A database engine.",
+            "enum": [
+              "sqlite",
+              "postgres"
+            ],
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "description": "A table or view.",
+              "properties": {
+                "columns": {
+                  "items": {
+                    "properties": {
+                      "data_type": {
+                        "type": "string"
+                      },
+                      "default": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "nullable": {
+                        "type": "boolean"
+                      },
+                      "primary_key": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "data_type",
+                      "nullable",
+                      "primary_key"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "foreign_keys": {
+                  "items": {
+                    "properties": {
+                      "columns": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "name": {
+                        "description": "The constraint name (Postgres; SQLite has none).",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "references_columns": {
+                        "description": "Empty when SQLite's foreign key names no columns (it then refers to\nthe primary key).",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "references_schema": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "references_table": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "references_table",
+                      "references_columns"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "indexes": {
+                  "items": {
+                    "properties": {
+                      "columns": {
+                        "description": "Column names (or expressions), in index order.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "primary": {
+                        "type": "boolean"
+                      },
+                      "unique": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "columns",
+                      "unique",
+                      "primary"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "description": "`table` or `view`.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "schema": {
+                  "description": "Postgres schema; absent for SQLite.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "kind",
+                "columns",
+                "indexes",
+                "foreign_keys"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection",
+          "engine",
+          "tables"
+        ],
+        "title": "SchemaDescribeOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "Describe Schema"
+    },
+    {
+      "description": "Removes a connection's password from the secret store. Agents are always denied.",
+      "id": "secret.delete",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "description": "The connection name (`connections/<name>.toml`).",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "title": "ConnectionInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "store": {
+            "description": "Where it went: `keychain`, `memory`, ...",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "store"
+        ],
+        "title": "SecretOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Delete Connection Password"
+    },
+    {
+      "description": "Stores a connection's password in the secret store. Agents are always denied.",
+      "id": "secret.set",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "value": {
+            "description": "The password. Stored in the secret store only, never echoed.",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connection",
+          "value"
+        ],
+        "title": "SecretSetInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "store": {
+            "description": "Where it went: `keychain`, `memory`, ...",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "store"
+        ],
+        "title": "SecretOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Set Connection Password"
+    },
+    {
+      "description": "Lets agents and MCP clients use the workspace at `path`, as long as its quarry.toml keeps its id and place. The user only.",
+      "id": "workspace.add",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "The workspace directory (absolute; holds quarry.toml).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "WorkspaceAddInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One approved workspace (the output of `workspace.add`).",
+        "properties": {
+          "id": {
+            "description": "The `id` in its `quarry.toml`.",
+            "type": "string"
+          },
+          "root": {
+            "description": "Its canonical root directory.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "root"
+        ],
+        "title": "KnownWorkspace",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Approve Workspace for Agents"
+    },
+    {
+      "description": "Creates a Quarry workspace: quarry.toml, connections/ and queries/. Created by the user, it is approved for agents; created by an agent, it waits for `quarry workspace add`.",
+      "id": "workspace.init",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "The directory to create the workspace in (created if missing).",
+            "type": "string"
+          },
+          "sqlite": {
+            "description": "Also add a SQLite connection named `local` on this file (relative\nto the workspace).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "WorkspaceInitInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "known": {
+            "description": "Whether agents may use it (created by the user's own client).",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "known",
+          "root",
+          "id",
+          "name"
+        ],
+        "title": "WorkspaceInitOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "New Workspace"
+    }
+  ],
+  "app": {
+    "display_name": "Quarry",
+    "name": "quarry",
+    "program": "quarry"
+  },
+  "format": 1
+}

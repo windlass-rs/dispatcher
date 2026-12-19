@@ -34,6 +34,7 @@ jobs:
     outputs:
       rust: ${{ github.event_name == 'merge_group' || steps.filter.outputs.rust == 'true' }}
       extension: ${{ github.event_name == 'merge_group' || steps.filter.outputs.extension == 'true' }}
+      generated: ${{ github.event_name == 'merge_group' || steps.filter.outputs.generated == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -56,6 +57,9 @@ jobs:
               # store.test.ts checks the dev key against DEV_EXTENSION_ID.
               - 'crates/dispatcher-browser/src/wire.rs'
               - '.github/workflows/ci.yml'
+            generated:
+              - 'docs/generated/**'
+              - 'scripts/generated-docs.sh'
 
   extension:
     needs: changes
@@ -97,6 +101,22 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - if: env.RUST_CHANGED == 'true'
         run: cargo fmt --all --check
+
+  # The reference docs of the apps on the Windlass kernel and of the kernel's
+  # own actions (windlass-docs), committed under docs/generated/: rebuilt
+  # from the code and compared. Not a required check; the fix is
+  # `scripts/generated-docs.sh` and a commit.
+  generated-docs:
+    name: generated docs drift check
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.generated == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/generated-docs.sh --check
 
   check:
     name: clippy + test (${{ matrix.os }})

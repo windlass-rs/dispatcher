@@ -1,0 +1,1217 @@
+{
+  "about": "Local-first Markdown notes your coding agent can use safely",
+  "after_help": null,
+  "args": [
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "Print the action's JSON output instead of text",
+      "id": "json",
+      "long": "json",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": false,
+      "value_names": []
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "Run actions in the daemon, starting it if needed. Default: the daemon if one is running, else in this process",
+      "id": "daemon",
+      "long": "daemon",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": false,
+      "value_names": []
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "Run actions in this process, even if a daemon is running",
+      "id": "no_daemon",
+      "long": "no-daemon",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": false,
+      "value_names": []
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "More logging on stderr (repeat for more)",
+      "id": "verbose",
+      "long": "verbose",
+      "long_help": null,
+      "multiple": true,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": "v",
+      "takes_value": false,
+      "value_names": []
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "The workspace (default: the nearest notes.toml above the current directory)",
+      "id": "workspace",
+      "long": "workspace",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": "w",
+      "takes_value": true,
+      "value_names": [
+        "DIR"
+      ]
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "The daemon's socket. Default: $NOTES_SOCKET, else the per-user socket",
+      "id": "socket",
+      "long": "socket",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": true,
+      "value_names": [
+        "PATH"
+      ]
+    }
+  ],
+  "long_about": null,
+  "name": "notes",
+  "path": "notes",
+  "subcommands": [
+    {
+      "about": "Make a directory a workspace (and approve it for agents)",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "path",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "PATH"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "name",
+          "long": "name",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "init",
+      "path": "notes init",
+      "subcommands": []
+    },
+    {
+      "about": "List notes",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "tag",
+          "long": "tag",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TAG"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "list",
+      "path": "notes list",
+      "subcommands": []
+    },
+    {
+      "about": "Print a note",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "id",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "ID"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "get",
+      "path": "notes get",
+      "subcommands": []
+    },
+    {
+      "about": "Create a note (body from --body, else from stdin when piped)",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "title",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TITLE"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "tags",
+          "long": "tag",
+          "long_help": null,
+          "multiple": true,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TAGS"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "body",
+          "long": "body",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "BODY"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "new",
+      "path": "notes new",
+      "subcommands": []
+    },
+    {
+      "about": "Replace a note's body with stdin",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "id",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "ID"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "title",
+          "long": "title",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TITLE"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Replace the tags (repeat for several)",
+          "id": "tags",
+          "long": "tag",
+          "long_help": null,
+          "multiple": true,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TAGS"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "edit",
+      "path": "notes edit",
+      "subcommands": []
+    },
+    {
+      "about": "Delete a note",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "id",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "ID"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "rm",
+      "path": "notes rm",
+      "subcommands": []
+    },
+    {
+      "about": "Find notes containing some text",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "query",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "QUERY"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "search",
+      "path": "notes search",
+      "subcommands": []
+    },
+    {
+      "about": "\"Publish\" a note (copies it to outbox/)",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "id",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "ID"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "publish",
+      "path": "notes publish",
+      "subcommands": []
+    },
+    {
+      "about": "List every action (`notes call` invokes one), or export their schemas",
+      "after_help": null,
+      "args": [],
+      "long_about": null,
+      "name": "actions",
+      "path": "notes actions",
+      "subcommands": [
+        {
+          "about": "Every action with its side effect; `--json` adds the schemas",
+          "after_help": null,
+          "args": [],
+          "long_about": null,
+          "name": "list",
+          "path": "notes actions list",
+          "subcommands": []
+        },
+        {
+          "about": "Write every action's id, side effect and input/output JSON Schemas, with the app's name and version, as one JSON document (format 1), for client and docs generators",
+          "after_help": "Examples:\n  notes actions export --out actions.json\n  notes actions export | jq '.actions[].id'",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The file to write (its directory is created). Default: stdout",
+              "id": "out",
+              "long": "out",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "export",
+          "path": "notes actions export",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "Invoke any action with JSON input and print its JSON output",
+      "after_help": "Examples:\n  notes actions list\n  notes call ACTION_ID --input '{\"name\": \"value\"}'\n  echo '{\"name\": \"value\"}' | notes call ACTION_ID --input -\n\nOn error, the ActionError { code, message, details } is printed as JSON on\nstderr. Exit codes: 0 ok; 2 invalid_input or not_found; 3 approval_required\nor an approval nobody answered; 1 anything else.",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The action id (see `notes actions list`)",
+          "id": "action",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "ACTION_ID"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The input as JSON, or `-` for stdin. Default: `{}`",
+          "id": "input",
+          "long": "input",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "i",
+          "takes_value": true,
+          "value_names": [
+            "JSON|-"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "call",
+      "path": "notes call",
+      "subcommands": []
+    },
+    {
+      "about": "Start, stop and inspect the background daemon, where agents' calls wait for your approval",
+      "after_help": null,
+      "args": [],
+      "long_about": null,
+      "name": "daemon",
+      "path": "notes daemon",
+      "subcommands": [
+        {
+          "about": "Run the daemon in the foreground (`-v` for more logging)",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Exit after this many seconds without clients or running work, or `never`. Default: 1800",
+              "id": "idle_timeout",
+              "long": "idle-timeout",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "SECS|never"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Also serve MCP over streamable HTTP on this loopback address (default 127.0.0.1:7379), with the bearer token in `mcp-token` next to the socket and an origin guard (`notes mcp config --http` writes a client's config). Turns the idle timeout off unless --idle-timeout is given",
+              "id": "mcp_http",
+              "long": "mcp-http",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ADDR"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "run",
+          "path": "notes daemon run",
+          "subcommands": []
+        },
+        {
+          "about": "Start the daemon in the background (does nothing if it runs)",
+          "after_help": "Examples:\n  notes daemon start\n  notes daemon start --idle-timeout never",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Exit after this many seconds without clients or running work, or `never`. Default: 1800",
+              "id": "idle_timeout",
+              "long": "idle-timeout",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "SECS|never"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "start",
+          "path": "notes daemon start",
+          "subcommands": []
+        },
+        {
+          "about": "Ask the daemon to exit and wait until it has",
+          "after_help": null,
+          "args": [],
+          "long_about": null,
+          "name": "stop",
+          "path": "notes daemon stop",
+          "subcommands": []
+        },
+        {
+          "about": "Stop the daemon (if it runs), then start it",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Exit after this many seconds without clients or running work, or `never`. Default: 1800",
+              "id": "idle_timeout",
+              "long": "idle-timeout",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "SECS|never"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "restart",
+          "path": "notes daemon restart",
+          "subcommands": []
+        },
+        {
+          "about": "Whether the daemon runs, and what it is doing. Exits 3 if it isn't running",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Print the `daemon.status` result as JSON, plus `running`, `socket`, `log` and this CLI's build (`cli`). Not running: `{ running: false, socket, log, cli }`, exit 3",
+              "id": "json",
+              "long": "json",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            }
+          ],
+          "long_about": null,
+          "name": "status",
+          "path": "notes daemon status",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "Answer the approvals agents and MCP clients wait for (needs the daemon)",
+      "after_help": null,
+      "args": [],
+      "long_about": null,
+      "name": "approvals",
+      "path": "notes approvals",
+      "subcommands": [
+        {
+          "about": "List pending approvals (the default)",
+          "after_help": null,
+          "args": [],
+          "long_about": null,
+          "name": "list",
+          "path": "notes approvals list",
+          "subcommands": []
+        },
+        {
+          "about": "Prompt for each pending and new approval until Ctrl-C",
+          "after_help": "Examples:\n  notes approvals watch\n  notes approvals watch --rex   # in a Rex split beside this pane\n  yes y | notes approvals watch   # allow everything (careful)",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Open the watcher in a Rex split to the right of this pane (inside Rex), else watch here",
+              "id": "rex",
+              "long": "rex",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            }
+          ],
+          "long_about": null,
+          "name": "watch",
+          "path": "notes approvals watch",
+          "subcommands": []
+        },
+        {
+          "about": "Allow a pending approval",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The approval id (from `list`)",
+              "id": "id",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ID"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Also allow what the approval's grant covers until the daemon restarts",
+              "id": "session",
+              "long": "session",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            }
+          ],
+          "long_about": null,
+          "name": "allow",
+          "path": "notes approvals allow",
+          "subcommands": []
+        },
+        {
+          "about": "Deny a pending approval",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The approval id (from `list`)",
+              "id": "id",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ID"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Told to the caller (the agent sees it)",
+              "id": "reason",
+              "long": "reason",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "deny",
+          "path": "notes approvals deny",
+          "subcommands": []
+        },
+        {
+          "about": "List session grants (from `allow --session`)",
+          "after_help": null,
+          "args": [],
+          "long_about": null,
+          "name": "grants",
+          "path": "notes approvals grants",
+          "subcommands": []
+        },
+        {
+          "about": "Remove a session grant, so the caller is asked again",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The grant id (from `grants`)",
+              "id": "grant_id",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "GRANT_ID"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "revoke",
+          "path": "notes approvals revoke",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "List and explain the approval rules agents are held to; add your own in policy.toml",
+      "after_help": null,
+      "args": [],
+      "long_about": null,
+      "name": "policy",
+      "path": "notes policy",
+      "subcommands": [
+        {
+          "about": "List the rules in the order they are checked: fixed, yours, built-in. The first that matches an agent's call decides",
+          "after_help": "Example:\n  notes policy rules",
+          "args": [],
+          "long_about": null,
+          "name": "rules",
+          "path": "notes policy rules",
+          "subcommands": []
+        },
+        {
+          "about": "Explain what the rules would decide if an agent made a call: the decision, the rule, the prompt, and every rule checked. Runs nothing",
+          "after_help": "Examples:\n  notes policy test ACTION_ID '{\"name\": \"value\"}'\n  notes policy test --caller mcp:cursor ACTION_ID",
+          "args": [
+            {
+              "defaults": [
+                "agent-cli:claude-code"
+              ],
+              "env": null,
+              "global": false,
+              "help": "Who calls: agent-cli:<harness>, mcp:<client> or agent:<session>",
+              "id": "caller",
+              "long": "caller",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CALLER"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The action's id",
+              "id": "action",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ACTION"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Its input as JSON",
+              "id": "input",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "JSON"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "test",
+          "path": "notes policy test",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "Connect the coding agents on this machine to Notes (MCP configs)",
+      "after_help": "Examples:\n  notes setup\n  notes setup --yes\n  notes setup --print\n  notes setup --project --yes",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Don't ask before each change",
+          "id": "yes",
+          "long": "yes",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "y",
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Only print the commands that would configure each agent",
+          "id": "print",
+          "long": "print",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Configure the project (the git root around the current directory) instead of every project for this user",
+          "id": "project",
+          "long": "project",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
+      "long_about": null,
+      "name": "setup",
+      "path": "notes setup",
+      "subcommands": []
+    },
+    {
+      "about": "Print a shell completion script",
+      "after_help": "Example:\n  notes completions zsh > ~/.zfunc/_notes",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The shell",
+          "id": "shell",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [
+            {
+              "help": null,
+              "name": "bash"
+            },
+            {
+              "help": null,
+              "name": "elvish"
+            },
+            {
+              "help": null,
+              "name": "fish"
+            },
+            {
+              "help": null,
+              "name": "powershell"
+            },
+            {
+              "help": null,
+              "name": "zsh"
+            }
+          ],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "SHELL"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "completions",
+      "path": "notes completions",
+      "subcommands": []
+    },
+    {
+      "about": "Serve Notes to an MCP client over stdio; `mcp config` prints or writes a client's config",
+      "after_help": "Examples:\n  notes mcp\n  notes mcp --tools all\n  notes mcp --no-daemon\n  notes mcp config --client claude-code --apply",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Tool groups to offer: a comma-separated list of core, extra, or all. Default: core",
+          "id": "tools",
+          "long": "tools",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "GROUPS"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "mcp",
+      "path": "notes mcp",
+      "subcommands": [
+        {
+          "about": "Print an MCP client's config for Notes, or merge it into the client's config file (`--apply`)",
+          "after_help": "Examples:\n  notes mcp config --client claude-code\n  notes mcp config --client codex --apply\n  notes mcp config --client cursor --apply --project --yes\n  notes mcp config --client claude-code --tools all --apply\n  notes mcp config --client vscode --http",
+          "args": [
+            {
+              "defaults": [
+                "generic"
+              ],
+              "env": null,
+              "global": false,
+              "help": "The MCP client",
+              "id": "client",
+              "long": "client",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": null,
+                  "name": "claude-code"
+                },
+                {
+                  "help": null,
+                  "name": "codex"
+                },
+                {
+                  "help": null,
+                  "name": "grok"
+                },
+                {
+                  "help": null,
+                  "name": "cursor"
+                },
+                {
+                  "help": null,
+                  "name": "vscode"
+                },
+                {
+                  "help": null,
+                  "name": "claude-desktop"
+                },
+                {
+                  "help": null,
+                  "name": "generic"
+                }
+              ],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CLIENT"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Write the config into the client's config file (shows a diff and asks first). For Claude Code, runs `claude mcp add` when the `claude` CLI is installed",
+              "id": "apply",
+              "long": "apply",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "With --apply: configure the project (the git root around the current directory) instead of every project for this user",
+              "id": "project",
+              "long": "project",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "With --apply: don't ask. Without a terminal, --apply only prints unless --yes is given",
+              "id": "yes",
+              "long": "yes",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": "y",
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Use the daemon's streamable HTTP endpoint (start it with `notes daemon run --mcp-http`) instead of stdio",
+              "id": "http",
+              "long": "http",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The daemon's MCP HTTP address, with --http. Default: 127.0.0.1:7379",
+              "id": "addr",
+              "long": "addr",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ADDR"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Tool groups the client gets (written as `mcp --tools ...`, or `?tools=...` on the URL with --http)",
+              "id": "tools",
+              "long": "tools",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "GROUPS"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "config",
+          "path": "notes mcp config",
+          "subcommands": []
+        }
+      ]
+    }
+  ]
+}

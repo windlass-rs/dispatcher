@@ -1,5 +1,5 @@
 //! The standard subcommands as clap types and handlers (feature `clap`):
-//! `daemon`, `approvals`, `mcp` (and `mcp config`), `actions list`, `call`,
+//! `daemon`, `approvals`, `mcp` (and `mcp config`), `actions list|export`, `call`,
 //! `completions` and `setup`. An app flattens [`GlobalArgs`] and
 //! [`StandardCommand`] into its own parser, adds its domain subcommands,
 //! and implements [`AppRuntime`]:
@@ -60,6 +60,7 @@ use crate::approvals::{ApprovalsCommand as Approvals, RexEnv};
 use crate::backend::{BackendMode, BusyDaemon, DynBackend, OpenedBackend, open_backend_at};
 use crate::daemon::{IdleTimeout, RunOptions, log_level};
 use crate::edit::{Confirm, execute};
+use crate::export::{ActionsExport, ExportOptions};
 use crate::harness::{Harness, HarnessEnv, detect, found_line};
 use crate::mcp::StdioBackend;
 use crate::mcp_config::{self, McpClient, Transport};
@@ -158,7 +159,8 @@ impl GlobalArgs {
 /// The standard subcommands. Flatten it into the app's subcommand enum.
 #[derive(Debug, Clone, Subcommand)]
 pub enum StandardCommand {
-    /// List every action (`{program} call` invokes one).
+    /// List every action (`{program} call` invokes one), or export their
+    /// schemas.
     Actions(ActionsArgs),
     /// Invoke any action with JSON input and print its JSON output.
     Call(CallArgs),
@@ -188,11 +190,22 @@ pub struct ActionsArgs {
     pub command: ActionsCommand,
 }
 
-/// `actions list`.
+/// `actions list|export`.
 #[derive(Debug, Clone, Subcommand)]
 pub enum ActionsCommand {
     /// Every action with its side effect; `--json` adds the schemas.
     List,
+    /// Write every action's id, side effect and input/output JSON Schemas,
+    /// with the app's name and version, as one JSON document (format 1),
+    /// for client and docs generators.
+    #[command(after_help = "Examples:
+  {program} actions export --out actions.json
+  {program} actions export | jq '.actions[].id'")]
+    Export {
+        /// The file to write (its directory is created). Default: stdout.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
 }
 
 /// `call ACTION_ID [--input JSON|-]`.
@@ -613,6 +626,9 @@ pub fn run<A: AppRuntime, C: CommandFactory>(
             Ok(Code::OK)
         }
         StandardCommand::Approvals(args) => runtime()?.block_on(approvals(app, global, args)),
+        StandardCommand::Actions(ActionsArgs {
+            command: ActionsCommand::Export { out },
+        }) => actions_export(app, out.as_deref()),
         StandardCommand::Actions(_) => runtime()?.block_on(async {
             let backend = open(app, global, root.as_deref()).await?.backend;
             actions_list(app.cli(), global.json, &*backend).await
@@ -930,6 +946,36 @@ pub async fn actions_list<E: WireEvent>(
         output::table(&["ACTION", "EFFECT", "TITLE"].map(String::from), &rows)
     );
     Ok(Code::OK)
+}
+
+/// `actions export [--out FILE]`: the app's schema export
+/// ([`crate::export`]), from its embedded registry (never a daemon's: the
+/// export describes this build, whatever runs), with the version.
+fn actions_export<A: AppRuntime>(app: &A, out: Option<&Path>) -> anyhow::Result<Code> {
+    let export = export_specs(app, ExportOptions::default())?;
+    match out {
+        Some(path) => crate::export::write_json(path, &export)?,
+        None => print!("{}", crate::export::json_text(&export)?),
+    }
+    Ok(Code::OK)
+}
+
+/// The app's schema export ([`crate::export`]) from its embedded registry
+/// (no workspace). Builds a tokio runtime for the registry's services.
+pub fn export_specs<A: AppRuntime>(
+    app: &A,
+    options: ExportOptions,
+) -> anyhow::Result<ActionsExport> {
+    let registry = {
+        let runtime = runtime()?;
+        let _guard = runtime.enter();
+        app.embedded_registry(None)?
+    };
+    Ok(crate::export::actions_export(
+        app.cli(),
+        registry.specs(),
+        options,
+    ))
 }
 
 /// `policy rules|test`: the `policy.*` actions' output as text (JSON with

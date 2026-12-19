@@ -18,6 +18,8 @@
 //!   and the terminal approval prompt;
 //! - [`harness`] and [`mcp_config`]: the coding harnesses on this machine
 //!   and their MCP client configs (print a snippet, or merge it with a diff);
+//! - [`export`]: the action schema export (`actions export`), one
+//!   versioned JSON document client and docs generators read;
 //! - [`refuse_for_agent`] and [`user_only`]: commands only the user may run
 //!   (storing secrets, answering approvals) are refused for agents.
 
@@ -32,6 +34,7 @@ pub mod console;
 pub mod daemon;
 pub mod edit;
 pub mod exit;
+pub mod export;
 pub mod harness;
 #[cfg(feature = "mcp")]
 pub mod mcp;

@@ -42,6 +42,8 @@ dispatcher-host = { path = "../dispatcher-host" }
 dispatcher-mcp = { path = "../dispatcher-mcp" }
 dispatcher-protocol = { path = "../dispatcher-protocol" }
 windlass-cli = { path = "../windlass-cli" }
+# `docs export`: the CLI tree and the file schemas (site/generated/).
+windlass-docs = { path = "../windlass-docs", features = ["cli-tree"] }
 windlass-mcp = { path = "../windlass-mcp" }
 windlass-protocol = { path = "../windlass-protocol" }
 futures.workspace = true
