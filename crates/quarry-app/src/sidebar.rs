@@ -42,7 +42,8 @@ pub enum SidebarEvent {
         connection: ActiveConnection,
         table: String,
     },
-    /// A workspace's connections arrived; `first` is its first one.
+    /// A workspace's connections arrived; `first` is its first one not
+    /// tagged prod (else its first).
     ConnectionsLoaded { first: Option<ActiveConnection> },
 }
 
@@ -181,7 +182,8 @@ impl Sidebar {
                     .iter()
                     .find(|w| w.root == root)
                     .and_then(|w| w.connections.loaded())
-                    .and_then(|list| list.first())
+                    // Prefer a connection not tagged prod.
+                    .and_then(|list| list.iter().find(|c| !c.summary.prod).or(list.first()))
                     .map(|c| ActiveConnection {
                         root: root.clone(),
                         name: c.summary.name.clone(),
