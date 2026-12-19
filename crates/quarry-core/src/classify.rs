@@ -16,7 +16,9 @@
 //! against [`DANGEROUS_FUNCTIONS`], a short list of built-in functions known
 //! to act on the server, its files or other sessions; a statement that calls
 //! one is [`StatementKind::Unknown`], so agents are asked every time, and
-//! the names are reported in [`Classification::functions`].
+//! the names are reported in [`Classification::functions`]. Each engine has
+//! its list ([`crate::engine::Driver::dangerous_functions`]): Postgres and
+//! SQLite share [`DANGEROUS_FUNCTIONS`].
 //!
 //! The list can't cover functions defined in the user's own schemas (any
 //! of which may write), nor extensions it doesn't name. For those, the
@@ -29,7 +31,6 @@ use serde::{Deserialize, Serialize};
 use std::ops::ControlFlow;
 
 use sqlparser::ast::{Expr, ObjectName, SetExpr, Statement, TableFactor, Visit, Visitor};
-use sqlparser::dialect::{Dialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Location, Token, Tokenizer};
 
@@ -169,18 +170,28 @@ pub const DANGEROUS_FUNCTIONS: &[&str] = &[
 
 /// Whether `name` (unqualified, any case) is in [`DANGEROUS_FUNCTIONS`].
 pub fn is_dangerous_function(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    DANGEROUS_FUNCTIONS
-        .iter()
-        .any(|entry| match entry.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix),
-            None => name == *entry,
-        })
+    is_listed(DANGEROUS_FUNCTIONS, name)
 }
 
-/// The dangerous functions `statement` calls, in order, without repeats.
+/// Whether `name` (unqualified, any case) is in `list`; entries ending in
+/// `*` are prefixes.
+pub fn is_listed(list: &[&str], name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    list.iter().any(|entry| match entry.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => name == *entry,
+    })
+}
+
+/// The functions of [`DANGEROUS_FUNCTIONS`] `statement` calls, in order,
+/// without repeats.
 pub fn dangerous_functions(statement: &Statement) -> Vec<String> {
-    struct Calls(Vec<String>);
+    listed_functions(DANGEROUS_FUNCTIONS, statement)
+}
+
+/// The functions of `list` `statement` calls, in order, without repeats.
+pub fn listed_functions(list: &'static [&'static str], statement: &Statement) -> Vec<String> {
+    struct Calls(&'static [&'static str], Vec<String>);
     impl Calls {
         fn check(&mut self, name: &ObjectName) {
             // The last part: `pg_catalog.pg_read_file` is `pg_read_file`.
@@ -188,9 +199,9 @@ pub fn dangerous_functions(statement: &Statement) -> Vec<String> {
                 return;
             };
             let last = last.to_string();
-            let last = last.trim_matches('"').to_ascii_lowercase();
-            if is_dangerous_function(&last) && !self.0.contains(&last) {
-                self.0.push(last);
+            let last = last.trim_matches(['"', '`']).to_ascii_lowercase();
+            if is_listed(self.0, &last) && !self.1.contains(&last) {
+                self.1.push(last);
             }
         }
     }
@@ -216,21 +227,21 @@ pub fn dangerous_functions(statement: &Statement) -> Vec<String> {
             ControlFlow::Continue(())
         }
     }
-    let mut calls = Calls(Vec::new());
+    let mut calls = Calls(list, Vec::new());
     let _ = statement.visit(&mut calls);
-    calls.0
-}
-
-fn dialect(engine: Engine) -> Box<dyn Dialect> {
-    match engine {
-        Engine::Sqlite => Box::new(SQLiteDialect {}),
-        Engine::Postgres => Box::new(PostgreSqlDialect {}),
-    }
+    calls.1
 }
 
 /// Parses `sql` in `engine`'s dialect.
 pub fn parse(engine: Engine, sql: &str) -> Result<Vec<Statement>, String> {
-    Parser::parse_sql(dialect(engine).as_ref(), sql).map_err(|e| e.to_string())
+    let driver = engine.driver();
+    Parser::parse_sql(driver.dialect().as_ref(), &driver.normalize(sql)).map_err(|e| e.to_string())
+}
+
+/// The kind of one parsed statement in `engine`
+/// ([`crate::engine::Driver::statement_kind`]).
+pub fn statement_kind_in(engine: Engine, statement: &Statement) -> StatementKind {
+    engine.driver().statement_kind(statement)
 }
 
 /// Classifies `sql` for `engine`.
@@ -244,12 +255,13 @@ pub fn classify(engine: Engine, sql: &str) -> Classification {
             functions: Vec::new(),
         },
         Ok(statements) => {
+            let driver = engine.driver();
             let mut functions: Vec<String> = Vec::new();
             let kinds: Vec<StatementKind> = statements
                 .iter()
                 .map(|statement| {
-                    let called = dangerous_functions(statement);
-                    let kind = statement_kind(statement);
+                    let called = listed_functions(driver.dangerous_functions(), statement);
+                    let kind = driver.statement_kind(statement);
                     if called.is_empty() {
                         return kind;
                     }
@@ -291,7 +303,7 @@ pub fn classify(engine: Engine, sql: &str) -> Classification {
 /// The engine uses it to run each statement of a read on its own, through
 /// a cursor; it checks the count against [`parse`] first.
 pub fn split_statements(engine: Engine, sql: &str) -> Option<Vec<&str>> {
-    let dialect = dialect(engine);
+    let dialect = engine.driver().dialect();
     let tokens = Tokenizer::new(dialect.as_ref(), sql)
         .tokenize_with_location()
         .ok()?;

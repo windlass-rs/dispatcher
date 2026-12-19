@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
-use crate::engine::{Db, EngineError};
+use crate::engine::EngineError;
 
 /// A table or view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -75,15 +75,8 @@ fn err(e: sqlx::Error) -> EngineError {
     EngineError::Database(e.to_string())
 }
 
-/// Describes the connection's schema.
-pub async fn describe(db: &mut Db, filter: &Filter) -> Result<Vec<TableInfo>, EngineError> {
-    match db {
-        Db::Sqlite(conn) => sqlite(conn, filter).await,
-        Db::Postgres(conn) => postgres(conn, filter).await,
-    }
-}
-
-async fn sqlite(
+/// SQLite's schema, from `sqlite_schema` and the table pragmas.
+pub(crate) async fn sqlite(
     conn: &mut sqlx::SqliteConnection,
     filter: &Filter,
 ) -> Result<Vec<TableInfo>, EngineError> {
@@ -186,7 +179,8 @@ async fn sqlite(
 const PG_SYSTEM: &str = "n.nspname NOT IN ('pg_catalog', 'information_schema') \
                          AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'";
 
-async fn postgres(
+/// Postgres' schema, from the catalog: every schema but the system ones.
+pub(crate) async fn postgres(
     conn: &mut sqlx::PgConnection,
     filter: &Filter,
 ) -> Result<Vec<TableInfo>, EngineError> {
