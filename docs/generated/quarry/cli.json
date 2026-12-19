@@ -1,6 +1,6 @@
 {
   "about": "Quarry: a database client your coding agent can use safely",
-  "after_help": "Examples:\n  quarry init my-db --sqlite app.db\n  quarry connection list\n  quarry connection add app --engine postgres --host db --database app --user ro --tag prod\n  quarry schema describe local\n  quarry query run local 'SELECT * FROM users LIMIT 10'\n  quarry query run local --file queries/report.sql --json\n  quarry query explain local 'SELECT * FROM users WHERE email = $1'\n  quarry query save reports/top 'SELECT * FROM users ORDER BY score DESC'\n  quarry query list\n  quarry call query.run --input '{\"connection\": \"local\", \"sql\": \"SELECT 1\"}'\n  quarry daemon start && quarry approvals watch\n  quarry policy test query.run '{\"connection\": \"local\", \"sql\": \"DELETE FROM t\"}'\n  quarry mcp config --client claude-code --apply\n  quarry setup\n\nAgents may read; writes, DDL and SQL Quarry can't classify need the user's\napproval, and so does anything on a connection tagged prod (`quarry policy\nrules`; add your own rules in policy.toml). Agents may only\nuse workspaces you created (`quarry init`) or approved (`quarry workspace\nadd`), at the place you approved them. With the daemon\nrunning (`quarry daemon start`), an agent's call waits for the answer in\n`quarry approvals watch`; without it, it exits 3. Passwords come from the OS\nkeychain (`quarry connection password NAME`) or, in CI, from\nQUARRY_SECRET_<CONNECTION>. Exit codes: 0 ok, 1 failed, 2 usage/workspace/not\nfound, 3 approval needed but nobody can answer, or the daemon is not running.",
+  "after_help": "Examples:\n  quarry init my-db --sqlite app.db\n  quarry connection list\n  quarry connection add app --engine postgres --host db --database app --user ro --tag prod\n  quarry schema describe local\n  quarry query run local 'SELECT * FROM users LIMIT 10'\n  quarry query run local --file queries/report.sql --json\n  quarry query explain local 'SELECT * FROM users WHERE email = $1'\n  quarry query save reports/top 'SELECT * FROM users ORDER BY score DESC'\n  quarry query list\n  quarry branch create neon agent/try-migration && quarry branch use scratch agent/try-migration\n  quarry call query.run --input '{\"connection\": \"local\", \"sql\": \"SELECT 1\"}'\n  quarry daemon start && quarry approvals watch\n  quarry policy test query.run '{\"connection\": \"local\", \"sql\": \"DELETE FROM t\"}'\n  quarry mcp config --client claude-code --apply\n  quarry setup\n\nAgents may read; writes, DDL and SQL Quarry can't classify need the user's\napproval, and so does anything on a connection tagged prod (`quarry policy\nrules`; add your own rules in policy.toml). Agents may only\nuse workspaces you created (`quarry init`) or approved (`quarry workspace\nadd`), at the place you approved them. With the daemon\nrunning (`quarry daemon start`), an agent's call waits for the answer in\n`quarry approvals watch`; without it, it exits 3. Passwords come from the OS\nkeychain (`quarry connection password NAME`) or, in CI, from\nQUARRY_SECRET_<CONNECTION>. Agents may create, delete and reset Neon\nbranches named agent/* (`quarry branch`), never the default branch. Exit\ncodes: 0 ok, 1 failed, 2 usage/workspace/not found, 3 approval needed but\nnobody can answer, or the daemon is not running.",
   "args": [
     {
       "defaults": [],
@@ -228,7 +228,7 @@
         },
         {
           "about": "Create connections/NAME.toml. Never takes a password: set it with `quarry connection password NAME` afterwards",
-          "after_help": "Examples:\n  quarry connection add app --engine postgres --host db.internal --database app \\\n      --user agent_ro --tag prod\n  quarry connection add shop --engine mysql --host db.internal --database shop --user agent_ro\n  quarry connection add scratch --engine sqlite --path scratch.db\n\nFor connections agents use, a read-only database role is the strongest guard.",
+          "after_help": "Examples:\n  quarry connection add app --engine postgres --host db.internal --database app \\\n      --user agent_ro --tag prod\n  quarry connection add shop --engine mysql --host db.internal --database shop --user agent_ro\n  quarry connection add scratch --engine sqlite --path scratch.db\n  quarry connection add events --engine duckdb --path events.duckdb\n  quarry connection add neon --engine postgres --host ep-x.eu-central-1.aws.neon.tech --database app --user app --sslmode require --neon-project autumn-disk-484331 --tag prod\n\nFor connections agents use, a read-only database role is the strongest guard.",
           "args": [
             {
               "defaults": [],
@@ -270,6 +270,10 @@
                 {
                   "help": "MySQL or MariaDB",
                   "name": "mysql"
+                },
+                {
+                  "help": null,
+                  "name": "duckdb"
                 }
               ],
               "required": true,
@@ -355,7 +359,7 @@
               "defaults": [],
               "env": null,
               "global": false,
-              "help": "SQLite: the database file, relative to the workspace",
+              "help": "SQLite/DuckDB: the database file, relative to the workspace",
               "id": "path",
               "long": "path",
               "long_help": null,
@@ -404,6 +408,42 @@
               "value_names": [
                 "TAG"
               ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Postgres on Neon: the project id, for `quarry branch` (then set the API key with `quarry connection password NAME --neon-api-key`)",
+              "id": "neon_project",
+              "long": "neon-project",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "PROJECT_ID"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Postgres on Neon: the branch the connection points at (id or name; default: the project's default branch)",
+              "id": "neon_branch",
+              "long": "neon-branch",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "BRANCH"
+              ]
             }
           ],
           "long_about": null,
@@ -440,8 +480,8 @@
           "subcommands": []
         },
         {
-          "about": "Store a connection's password in the OS keychain (you only, never an agent). Reads it from a prompt, or from stdin when piped",
-          "after_help": "In CI, set QUARRY_SECRET_<CONNECTION> instead (the connection name uppercased, other characters `_`; `app-db` reads QUARRY_SECRET_APP_DB).",
+          "about": "Store a connection's password (or Neon API key) in the OS keychain (you only, never an agent). Reads it from a prompt, or from stdin when piped",
+          "after_help": "In CI, set QUARRY_SECRET_<CONNECTION> instead (the connection name uppercased, other characters `_`; `app-db` reads QUARRY_SECRET_APP_DB), and QUARRY_SECRET_<CONNECTION>_NEON_API_KEY for a Neon API key.",
           "args": [
             {
               "defaults": [],
@@ -468,6 +508,22 @@
               "help": "Remove the stored password instead",
               "id": "delete",
               "long": "delete",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The connection's Neon API key (for `quarry branch`), not its password",
+              "id": "neon_api_key",
+              "long": "neon-api-key",
               "long_help": null,
               "multiple": false,
               "positional": false,
@@ -837,6 +893,264 @@
           "long_about": null,
           "name": "list",
           "path": "quarry query list",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "Neon branches: list, create, delete, reset, use",
+      "after_help": null,
+      "args": [],
+      "long_about": null,
+      "name": "branch",
+      "path": "quarry branch",
+      "subcommands": [
+        {
+          "about": "List the project's branches (`*`: the one the connection uses)",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "A connection with a `[neon]` block",
+              "id": "connection",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CONNECTION"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "list",
+          "path": "quarry branch list",
+          "subcommands": []
+        },
+        {
+          "about": "Create a branch from the connection's branch (or `--parent`), now or as of `--at`",
+          "after_help": "Examples:\n  quarry branch create neon agent/add-index\n  quarry branch create neon agent/yesterday --at 2026-12-18T09:00:00Z\n  quarry branch create neon agent/at-lsn --parent main --at 0/1F2A3B8\n\nAgents may create branches named agent/* without asking, except from a\nconnection tagged prod.",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": null,
+              "id": "connection",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CONNECTION"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The new branch's name",
+              "id": "name",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "NAME"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The branch to branch from (id or name; default: the connection's)",
+              "id": "parent",
+              "long": "parent",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "PARENT"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "A point in the parent's history: an RFC 3339 timestamp or an LSN",
+              "id": "at",
+              "long": "at",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "AT"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "create",
+          "path": "quarry branch create",
+          "subcommands": []
+        },
+        {
+          "about": "Delete a branch (never the default branch, for agents)",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": null,
+              "id": "connection",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CONNECTION"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The branch's id (`br-...`) or name",
+              "id": "branch",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "BRANCH"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "delete",
+          "path": "quarry branch delete",
+          "subcommands": []
+        },
+        {
+          "about": "Reset a branch to its parent's latest state; its changes are lost",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": null,
+              "id": "connection",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CONNECTION"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The branch's id (`br-...`) or name",
+              "id": "branch",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "BRANCH"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "reset",
+          "path": "quarry branch reset",
+          "subcommands": []
+        },
+        {
+          "about": "Point the connection at a branch: rewrites `host` and `[neon] branch` in connections/<CONNECTION>.toml",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": null,
+              "id": "connection",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CONNECTION"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The branch's id (`br-...`) or name",
+              "id": "branch",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "BRANCH"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "use",
+          "path": "quarry branch use",
           "subcommands": []
         }
       ]

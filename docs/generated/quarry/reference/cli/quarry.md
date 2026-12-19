@@ -24,6 +24,7 @@ quarry <COMMAND> [OPTIONS]
 | [`quarry connection`](/reference/cli/connection/) | List, add and test connections; set their passwords. |
 | [`quarry schema`](/reference/cli/schema/) | Describe tables, columns, indexes and foreign keys. |
 | [`quarry query`](/reference/cli/query/) | Run, explain, save and list SQL. |
+| [`quarry branch`](/reference/cli/branch/) | Neon branches: list, create, delete, reset, use. |
 | [`quarry actions`](/reference/cli/actions/) | List every action (`quarry call` invokes one), or export their schemas. |
 | [`quarry call`](/reference/cli/call/) | Invoke any action with JSON input and print its JSON output. |
 | [`quarry daemon`](/reference/cli/daemon/) | Start, stop and inspect the background daemon, where agents' calls wait for your approval. |

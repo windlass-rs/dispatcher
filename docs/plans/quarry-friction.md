@@ -882,3 +882,39 @@ Kernel events reach an app inside its product enum
 `ApprovalStack::on_event`; Dispatcher's flat `Event` can't use `on_event`
 at all and copies `ApprovalRequested`'s fields. `windlass_protocol::kernel_event`
 (a JSON round trip) works for both but costs a serialization per event.
+
+## Neon branches and DuckDB (`quarry/neon-duckdb`)
+
+The two v0.2 engines needed no kernel change. What rubbed:
+
+### N1. A rule's `action` is one pattern (open, small)
+
+`branch.delete` and `branch.reset` share every rule, so `builtin.toml`
+matches `branch.*` and puts a rule for `branch.create` from a prod
+connection first. `action = ["branch.delete", "branch.reset"]` (the
+`OneOrMany` products already use for their own conditions) would say it
+directly.
+
+### N2. Resolvers can't do I/O (open, by design)
+
+Whether a Neon branch is the project's default needs the Neon API, and a
+resolver is synchronous and never reads a secret. Quarry keeps what the
+process has seen (`NeonState`: the default branch once listed, the
+branches each caller created) as a service the resolver reads, and the
+actions check with the API before deleting or resetting. Fine for Quarry;
+a product whose policy needs remote facts has to split the check the same
+way.
+
+### N3. Per-caller session state is the product's (open, small)
+
+"Branches this agent created in this session" is state per `Caller` for
+the registry's life, like session grants, but the kernel's grant store
+only answers "was this granted". Quarry keeps its own map keyed by
+`Caller`. A kernel `SessionState<T>` keyed by caller (cleared with the
+grants) would serve this and similar "the agent's own objects" rules.
+
+### N4. The hand-off target is the approval's target (note)
+
+An approval shows the target the policy hands to the action. Branch
+actions hand off a `BranchTarget` (`neon_branch`), so the app's approval
+details, which read the `database` target, show only the prompt for them.

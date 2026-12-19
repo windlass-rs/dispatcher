@@ -2,7 +2,8 @@
 
 This crate is a spike of **Quarry** from the Windlass plan
 ([`docs/plans/windlass.md`](../../docs/plans/windlass.md)): a database client
-(SQLite, Postgres and MySQL/MariaDB through `sqlx`) whose every capability is an action on
+(SQLite, Postgres and MySQL/MariaDB through `sqlx`, DuckDB in-process, Neon
+branches through the Neon API) whose every capability is an action on
 the kernel's registry, so people, the `quarry` CLI and coding agents use the
 same path, with the same approval policy and audit log.
 
@@ -18,14 +19,17 @@ Dispatcher-shaped is listed in
 Not released: `publish = false`, and release-plz skips it.
 
 - Workspace: `quarry.toml`, `connections/<name>.toml`, `queries/**/*.sql`.
-  Passwords only in the secret store (`secret.set`, `quarry connection
-  password <name>`: the OS keychain), or for CI in the read-only
-  `QUARRY_SECRET_<CONNECTION>` environment variable (the connection name
-  uppercased, other characters `_`).
+  Passwords (and Neon API keys) only in the secret store (`secret.set`,
+  `quarry connection password <name> [--neon-api-key]`: the OS keychain),
+  or for CI in the read-only `QUARRY_SECRET_<CONNECTION>` and
+  `QUARRY_SECRET_<CONNECTION>_NEON_API_KEY` environment variables (the
+  connection name uppercased, other characters `_`).
 - Actions: `connection.list`, `connection.add`, `connection.test`,
   `schema.describe`, `query.run`, `query.explain`, `query.list`,
   `query.save`, `secret.set`, `secret.delete`, `workspace.init`,
-  `workspace.add`, `policy.rules`, `policy.test`, and the approval actions.
+  `workspace.add`, `policy.rules`, `policy.test`, the approval actions,
+  and for Neon `branch.list`, `branch.create`, `branch.delete`,
+  `branch.reset` and `connection.use_branch`.
   Agents may run `query.list`; `query.save` asks (a session grant covers
   later saves); `connection.add` asks every time and never takes a
   password.
@@ -45,7 +49,9 @@ functions, how it connects and what it can enforce on the server, its
 |---|---|---|---|---|---|
 | SQLite (`engine = "sqlite"`, `path`) | yes | yes | yes | no | no |
 | Postgres (`engine = "postgres"`) | yes | yes | yes | partial | no |
+| Neon (`engine = "postgres"` with `[neon]`) | yes | yes | yes | partial | yes |
 | MySQL, MariaDB (`engine = "mysql"`) | yes | yes | partial | partial | no |
+| DuckDB (`engine = "duckdb"`, `path`) | yes | yes | yes | no | no |
 
 - **SQLite.** The file is opened read-only with `PRAGMA query_only` for
   reads. Statements step on a worker thread that stops when Quarry stops
@@ -83,6 +89,128 @@ functions, how it connects and what it can enforce on the server, its
     writes are explained in a read-write one, rolled back; `EXPLAIN` never
     runs them.
 
+- **Neon** is Postgres: its connections use the Postgres driver, and a
+  `[neon]` block adds branches (below).
+- **DuckDB** (`path`: a file relative to the workspace, or `:memory:`),
+  through the `duckdb` crate with DuckDB bundled (cargo feature `duckdb`,
+  on by default).
+  - Reads open the file with access mode `READ_ONLY` and
+    `enable_external_access = false` (no files, URLs, other databases or
+    extensions besides the database itself), extension autoloading off and
+    `lock_configuration = true`, so no statement turns them back on.
+    `:memory:` can't be opened read-only (it starts empty) and gets the
+    rest.
+  - Classification uses sqlparser's DuckDB dialect. What reaches outside
+    the database is unknown, so agents are asked every time: the functions
+    in `classify::DUCKDB_DANGEROUS_FUNCTIONS` (`read_csv*`, `read_parquet`,
+    `parquet_*`, `read_json*`, `read_text`, `read_blob`, `glob`,
+    `sniff_csv`, the Excel, Iceberg, Delta and spatial readers, which also
+    take `http(s)://` and `s3://` URLs through `httpfs`; `sqlite_scan`,
+    `postgres_*`, `mysql_*`; `getenv`; `duckdb_secrets`, `which_secret`,
+    `load_aws_credentials`; `query`, `query_table`; checkpoints), tables
+    named by a path or URL (`FROM 'data.csv'`, `FROM "s3://b/x.parquet"`,
+    DuckDB's replacement scans), every `COPY` (`TO` writes a file, `FROM`
+    reads one), `ATTACH`/`DETACH`, `INSTALL`/`LOAD`, `EXPORT`/`IMPORT
+    DATABASE`, secrets, `SET`, and `PRAGMA`s other than the introspection
+    ones (`table_info`, `show_tables`, `database_size`, ...).
+  - Row limits: each query of a read runs as a stream; Quarry reads the
+    limit plus one row and drops the result, which stops the query.
+  - Timeouts: at the deadline Quarry calls DuckDB's `interrupt()` on the
+    connection.
+  - `schema.describe` reads `duckdb_tables()`, `duckdb_views()`,
+    `duckdb_columns()`, `duckdb_constraints()` and `duckdb_indexes()` (the
+    database itself, not attached ones; `schema` filters on the schema);
+    `query.explain` returns `EXPLAIN (FORMAT JSON)` and the text plan.
+  - Build cost: DuckDB is C++ compiled from source. A release build of the
+    crate alone takes about 3 minutes on 10 cores (~1,300 CPU-seconds) and
+    a stripped binary that opens a DuckDB database is about 45 MB, most of
+    it DuckDB. Build without it with `--no-default-features` on
+    `quarry-core`; `engine = "duckdb"` connections then fail to connect
+    with a message saying so.
+
+## Neon branches
+
+A Neon connection is a Postgres connection with a `[neon]` block naming
+the project (and, optionally, the branch it points at). The API key is
+never in the file: `quarry connection password <name> --neon-api-key`
+stores it in the keychain (`QUARRY_SECRET_<NAME>_NEON_API_KEY` in CI). The
+`branches` capability is then `yes`.
+
+```toml
+# connections/neon.toml: the main branch, for people
+engine = "postgres"
+host = "ep-cool-tree-a5x1.eu-central-1.aws.neon.tech"
+database = "app"
+user = "app"
+sslmode = "require"
+tags = ["prod"]
+
+[neon]
+project_id = "autumn-disk-484331"
+# branch = "br-..."   # default: the project's default branch
+```
+
+Actions, through the Neon API (`reqwest`, rustls; no SDK;
+`$QUARRY_NEON_API_URL` overrides the base URL, never a workspace file):
+
+- `branch.list`: id, name, parent, default, protected, and which one the
+  connection points at.
+- `branch.create`: from the connection's branch (or `parent`), now or as
+  of `at` (an RFC 3339 timestamp or an LSN), with a read-write endpoint.
+  Names can't start with `br-` (Quarry reads those as ids).
+- `branch.delete`, `branch.reset` (to the parent's latest state; its
+  changes are lost). Branches are named by id (`br-...`) or name.
+- `connection.use_branch`: points a connection at a branch (rewrites
+  `host` and `[neon] branch` in its file, comments kept; nothing changes in
+  Neon). Branches keep their parent's roles and passwords, so the stored
+  password still works.
+
+What agents may do (rules in `policy/builtin.toml` and `fixed.toml`):
+
+| call | decision |
+|---|---|
+| `branch.list` | allow |
+| `branch.create` from a connection tagged `prod` | ask, every time (a branch copies prod's data) |
+| `branch.create`, `branch.delete`, `branch.reset` of a branch named `agent/*` | allow |
+| `branch.delete`, `branch.reset` of a branch the same caller created in this session | allow |
+| `branch.create` of another name | ask; a session grant covers that connection |
+| `branch.delete`, `branch.reset` of any other branch | ask, every time |
+| `branch.delete`, `branch.reset` of the default branch | deny (`fixed:default-branch`) |
+| `connection.use_branch` to an `agent/*` branch or one the caller created in this session | allow (on a connection tagged `prod`: ask) |
+| other `connection.use_branch` | ask, every time |
+
+A session is the life of the process that runs the actions: the daemon,
+or one in-process `quarry` command (so outside the daemon only `agent/*`
+names let an agent delete without asking). Which branch is the default is
+known to the policy once the process has listed the project's branches;
+whatever the policy said, the actions ask the Neon API before deleting or
+resetting and refuse agents the default and protected branches.
+
+The workflow: an agent tests a migration on a throwaway branch, then you
+apply it to main.
+
+```sh
+# Once: a connection for agents' branches, without the prod tag.
+quarry connection add scratch --engine postgres --host ep-cool-tree-a5x1.eu-central-1.aws.neon.tech \
+    --database app --user app --sslmode require --neon-project autumn-disk-484331
+quarry connection password scratch && quarry connection password scratch --neon-api-key
+
+# The agent:
+quarry branch create neon agent/add-orders-index     # asks once: neon is tagged prod
+quarry branch use scratch agent/add-orders-index     # agent/*, untagged: no question
+quarry query run scratch --file migrations/0042_orders_index.sql   # DDL: asks once per session
+quarry query run scratch 'EXPLAIN SELECT * FROM orders WHERE customer_id = 7'
+quarry branch delete neon agent/add-orders-index
+
+# You, once it looks right:
+quarry query run neon --file migrations/0042_orders_index.sql
+```
+
+To let agents run DDL on `scratch` without asking, add a rule to your
+`policy.toml` (`connection = "scratch"`, `kind = ["write", "ddl"]`,
+`decision = "allow"`): it only ever points at throwaway branches, since
+pointing it at any other branch asks.
+
 ## Safety, in layers
 
 1. **Classification** (`classify.rs`). Each statement is read, write, DDL
@@ -98,14 +226,16 @@ functions, how it connects and what it can enforce on the server, its
    DATA`, `SET GLOBAL`, `KILL`, `DO`, `LOCK TABLES` and the like are
    unknown too.
 2. **Read-only execution** (`engine/`). Reads run in a read-only
-   transaction on a read-only session (Postgres, MySQL) or on a file
-   opened read-only with `PRAGMA query_only` (SQLite), so a misjudged write
+   transaction on a read-only session (Postgres, MySQL), on a file
+   opened read-only with `PRAGMA query_only` (SQLite) or opened
+   `READ_ONLY` without external access (DuckDB), so a misjudged write
    fails.
 3. **The approval policy** (`policy/`). Rules on the kernel's engine:
    agents may read; writes and DDL ask (a session grant covers that
    connection and kind); unknown statements ask every time; anything on a
-   connection tagged `prod` asks every time; `secret.*`, `approval.*`,
-   `policy.*` and `workspace.add` are the user's. The fixed and built-in
+   connection tagged `prod` asks every time; Neon branches as in "Neon
+   branches" above; `secret.*`, `approval.*`, `policy.*` and
+   `workspace.add` are the user's. The fixed and built-in
    rules are data (`policy/fixed.toml`, `policy/builtin.toml`); `quarry
    policy rules` lists them and `quarry policy test` explains a decision.
    Agents may only use **known workspaces** (`known.rs`): ones the user
@@ -119,10 +249,11 @@ functions, how it connects and what it can enforce on the server, its
    cursor that fetches at most the limit plus one row (`truncated: true`
    when it was hit); SQLite stops stepping when the limit is reached;
    MySQL uses `sql_select_limit` and kills the connection where that
-   doesn't apply ("Engines" above). Statements time out
-   (`statement_timeout` on Postgres, `max_execution_time` or
-   `max_statement_time` plus a kill at the deadline on MySQL, a progress
-   handler that interrupts SQLite in `query.run`, `query.explain` and
+   doesn't apply ("Engines" above); DuckDB streams and stops reading.
+   Statements time out (`statement_timeout` on Postgres,
+   `max_execution_time` or `max_statement_time` plus a kill at the
+   deadline on MySQL, a progress handler that interrupts SQLite and
+   `interrupt()` on DuckDB, in `query.run`, `query.explain` and
    `schema.describe`).
 
 What these layers can't see: functions defined in your own schemas or in
@@ -160,8 +291,9 @@ checked after the fixed rules and before the built-in ones; the first that
 matches an agent's call decides. Besides `id`, `note`, `caller`, `action`,
 `effect`, `decision` and `allow_session`, a rule can match `connection`
 (names, `*` wildcards), `kind` (`read`, `write`, `ddl`, `unknown`), `tags`
-(any of them, case-insensitive), `workspace` (`approved`, `unapproved`) and
-`resolved`. The file is re-read when it changes.
+(any of them, case-insensitive), `workspace` (`approved`, `unapproved`),
+`resolved`, and for Neon `branch` (branch names, `*` wildcards),
+`session_branch` and `default_branch` (`true`/`false`). The file is re-read when it changes.
 
 ```toml
 [[rule]]
@@ -186,7 +318,7 @@ quarry policy test --caller mcp:cursor query.run '{"connection": "scratch", "sql
 
 Every call is appended to `<state dir>/quarry/audit.jsonl` (or
 `$QUARRY_AUDIT_LOG`) by the kernel's `FileAudit`, inputs masked
-(`secret.*` entirely). The string and number literals of SQL are replaced
+(`secret.*` entirely, so passwords and Neon API keys never reach it). The string and number literals of SQL are replaced
 by `?`, so `ALTER ROLE app PASSWORD 'x'` is logged as `ALTER ROLE app
 PASSWORD ?` (approvals still show the SQL as written). Before a line would
 take the file past 10 MB it rotates to `audit.jsonl.1`, `.1` to `.2` and so
@@ -223,7 +355,8 @@ it is denied after a few seconds and `quarry` exits 3, as it does
 in-process. `approval.*`, `secret.*`, `policy.*` and `workspace.add` are
 never offered to agents or MCP clients. MCP tools: `core` (`connection.list`, `schema.describe`,
 `query.run`, `query.explain`, `query.list`, the default) and `extra`
-(`--tools all`).
+(`--tools all`; the `branch.*` actions and `connection.use_branch` are
+there).
 
 MCP over HTTP (`quarry daemon run --mcp-http [ADDR]`, loopback only,
 default `127.0.0.1:7378`; Dispatcher's daemon has 7377) needs the bearer

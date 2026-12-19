@@ -23,6 +23,11 @@
           "const": "mysql",
           "description": "MySQL and MariaDB.",
           "type": "string"
+        },
+        {
+          "const": "duckdb",
+          "description": "DuckDB, a file (or `:memory:`) opened in-process.",
+          "type": "string"
         }
       ]
     },
@@ -33,8 +38,32 @@
         "null"
       ]
     },
+    "neon": {
+      "additionalProperties": false,
+      "description": "Postgres on Neon: the project, for branches (`branch.*`).",
+      "properties": {
+        "branch": {
+          "description": "The branch the connection points at: its id (`br-...`) or name.\nDefault: the project's default branch. `connection.use_branch`\nchanges it, with `host`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_id": {
+          "description": "The Neon project id (`autumn-disk-484331`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "path": {
-      "description": "SQLite: the database file, relative to the workspace root (or\nabsolute); `:memory:` for a throwaway database.",
+      "description": "SQLite/DuckDB: the database file, relative to the workspace root\n(or absolute); `:memory:` for a throwaway database.",
       "type": [
         "string",
         "null"

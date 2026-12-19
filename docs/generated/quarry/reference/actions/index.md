@@ -17,9 +17,14 @@ Every action, as agents and MCP clients see it. Run one with `quarry call ACTION
 | [`approval.list`](/reference/actions/approval/list/) | `read` | List Pending Approvals |
 | [`approval.respond`](/reference/actions/approval/respond/) | `write` | Answer Approval |
 | [`approval.revoke`](/reference/actions/approval/revoke/) | `write` | Revoke Session Grant |
+| [`branch.create`](/reference/actions/branch/create/) | `write` | Create Neon Branch |
+| [`branch.delete`](/reference/actions/branch/delete/) | `write` | Delete Neon Branch |
+| [`branch.list`](/reference/actions/branch/list/) | `read` | List Neon Branches |
+| [`branch.reset`](/reference/actions/branch/reset/) | `write` | Reset Neon Branch |
 | [`connection.add`](/reference/actions/connection/add/) | `write` | Add Connection |
 | [`connection.list`](/reference/actions/connection/list/) | `read` | List Connections |
 | [`connection.test`](/reference/actions/connection/test/) | `read` | Test Connection |
+| [`connection.use_branch`](/reference/actions/connection/use_branch/) | `write` | Point Connection at Neon Branch |
 | [`policy.rules`](/reference/actions/policy/rules/) | `read` | List Approval Rules |
 | [`policy.test`](/reference/actions/policy/test/) | `read` | Test Approval Rules |
 | [`query.explain`](/reference/actions/query/explain/) | `read` | Explain Query |

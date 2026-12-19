@@ -16,7 +16,7 @@ List, add and test connections; set their passwords.
 | [`quarry connection list`](#quarry-connection-list) | List connections (never passwords). |
 | [`quarry connection add`](#quarry-connection-add) | Create connections/NAME.toml. Never takes a password: set it with `quarry connection password NAME` afterwards. |
 | [`quarry connection test`](#quarry-connection-test) | Connect read-only and print the server version. |
-| [`quarry connection password`](#quarry-connection-password) | Store a connection's password in the OS keychain (you only, never an agent). Reads it from a prompt, or from stdin when piped. |
+| [`quarry connection password`](#quarry-connection-password) | Store a connection's password (or Neon API key) in the OS keychain (you only, never an agent). Reads it from a prompt, or from stdin when piped. |
 
 ```sh
 quarry connection <COMMAND>
@@ -41,14 +41,16 @@ quarry connection add [OPTIONS] <NAME>
 | Argument | Description |
 | --- | --- |
 | `<NAME>` | The connection name. |
-| `--engine <sqlite\|postgres\|mysql>` | One of: `sqlite`, `postgres`, `mysql` (MySQL or MariaDB). Required. |
+| `--engine <sqlite\|postgres\|mysql\|duckdb>` | One of: `sqlite`, `postgres`, `mysql` (MySQL or MariaDB), `duckdb`. Required. |
 | `--host <HOST>` | Postgres/MySQL: server host. |
 | `--port <PORT>` | Postgres/MySQL: server port (default 5432 / 3306). |
 | `--database <DATABASE>` | Postgres/MySQL: database name. |
 | `--user <USER>` | Postgres/MySQL: user (a read-only role for agents). |
-| `--path <PATH>` | SQLite: the database file, relative to the workspace. |
+| `--path <PATH>` | SQLite/DuckDB: the database file, relative to the workspace. |
 | `--sslmode <SSLMODE>` | Postgres/MySQL: disable, allow, prefer, require, verify-ca, verify-full. |
 | `--tag <TAG>` | A tag (repeatable); `prod` makes every agent call ask. |
+| `--neon-project <PROJECT_ID>` | Postgres on Neon: the project id, for `quarry branch` (then set the API key with `quarry connection password NAME --neon-api-key`). |
+| `--neon-branch <BRANCH>` | Postgres on Neon: the branch the connection points at (id or name; default: the project's default branch). |
 
 ```text
 Examples:
@@ -56,6 +58,8 @@ Examples:
       --user agent_ro --tag prod
   quarry connection add shop --engine mysql --host db.internal --database shop --user agent_ro
   quarry connection add scratch --engine sqlite --path scratch.db
+  quarry connection add events --engine duckdb --path events.duckdb
+  quarry connection add neon --engine postgres --host ep-x.eu-central-1.aws.neon.tech --database app --user app --sslmode require --neon-project autumn-disk-484331 --tag prod
 
 For connections agents use, a read-only database role is the strongest guard.
 ```
@@ -74,7 +78,7 @@ quarry connection test <NAME>
 
 ## `quarry connection password`
 
-Store a connection's password in the OS keychain (you only, never an agent). Reads it from a prompt, or from stdin when piped.
+Store a connection's password (or Neon API key) in the OS keychain (you only, never an agent). Reads it from a prompt, or from stdin when piped.
 
 ```sh
 quarry connection password [OPTIONS] <NAME>
@@ -84,9 +88,10 @@ quarry connection password [OPTIONS] <NAME>
 | --- | --- |
 | `<NAME>` |  |
 | `--delete` | Remove the stored password instead. |
+| `--neon-api-key` | The connection's Neon API key (for `quarry branch`), not its password. |
 
 ```text
-In CI, set QUARRY_SECRET_<CONNECTION> instead (the connection name uppercased, other characters `_`; `app-db` reads QUARRY_SECRET_APP_DB).
+In CI, set QUARRY_SECRET_<CONNECTION> instead (the connection name uppercased, other characters `_`; `app-db` reads QUARRY_SECRET_APP_DB), and QUARRY_SECRET_<CONNECTION>_NEON_API_KEY for a Neon API key.
 ```
 
 The [global options](/reference/cli/quarry/#global-options) work with every command.
