@@ -71,6 +71,7 @@ impl AppRuntime for QuarryApp {
             workspace: root.map_or_else(WorkspaceHandle::none, WorkspaceHandle::new),
             secrets: secrets::secret_store(),
             known: quarry_daemon::known_workspaces(),
+            trust: quarry_daemon::connection_trust(),
             policy_file: QUARRY.policy_path(),
             audit: audit_sink(),
             approvals: None,
@@ -84,6 +85,7 @@ impl AppRuntime for QuarryApp {
         Ok(quarry_daemon::daemon_registry(&DaemonOptions {
             secrets: secrets::secret_store(),
             known: quarry_daemon::known_workspaces(),
+            trust: quarry_daemon::connection_trust(),
             policy_file: QUARRY.policy_path(),
             audit: audit_sink(),
         })?)

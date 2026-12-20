@@ -1,0 +1,61 @@
+# Capstan's built-in rules: checked after the user's policy.toml, first
+# match wins.
+
+# The context isn't in the kubeconfig: there is nothing to decide on, and
+# the action fails saying so (and refuses to run if it appears meanwhile).
+[[rule]]
+id = "unknown-context"
+known = false
+decision = "allow"
+note = "the context isn't in the kubeconfig: the action reports why"
+
+# `resource.apply` with `dry_run`: a server-side dry run changes nothing.
+[[rule]]
+id = "dry-run"
+dry_run = true
+decision = "allow"
+note = "a dry run changes nothing"
+
+# Logs can hold customer data and secrets. "Allow for session" covers the
+# same context and namespace.
+[[rule]]
+id = "prod-logs"
+action = "log.read"
+prod = true
+decision = "ask"
+note = "logs on a prod context can hold secrets: reading them asks"
+
+[[rule]]
+id = "reads"
+effect = "read"
+decision = "allow"
+note = "reads are free (Secret values are always masked)"
+
+[[rule]]
+id = "prod-changes"
+effect = "write"
+prod = true
+decision = "ask"
+allow_session = false
+note = "a change on a prod context asks every time"
+
+# A label selector that matches more than one object.
+[[rule]]
+id = "bulk-delete"
+action = "resource.delete"
+bulk = true
+decision = "ask"
+allow_session = false
+note = "deleting several objects at once asks every time"
+
+# "Allow for session" covers the same context and verb.
+[[rule]]
+id = "changes"
+effect = "write"
+decision = "ask"
+note = "changes ask"
+
+[[rule]]
+id = "ask"
+decision = "ask"
+note = "other actions ask"

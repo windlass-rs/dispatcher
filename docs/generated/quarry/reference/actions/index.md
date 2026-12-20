@@ -24,6 +24,7 @@ Every action, as agents and MCP clients see it. Run one with `quarry call ACTION
 | [`connection.add`](/reference/actions/connection/add/) | `write` | Add Connection |
 | [`connection.list`](/reference/actions/connection/list/) | `read` | List Connections |
 | [`connection.test`](/reference/actions/connection/test/) | `read` | Test Connection |
+| [`connection.trust`](/reference/actions/connection/trust/) | `write` | Trust Connection |
 | [`connection.use_branch`](/reference/actions/connection/use_branch/) | `write` | Point Connection at Neon Branch |
 | [`policy.rules`](/reference/actions/policy/rules/) | `read` | List Approval Rules |
 | [`policy.test`](/reference/actions/policy/test/) | `read` | Test Approval Rules |

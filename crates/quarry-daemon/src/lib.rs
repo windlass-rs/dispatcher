@@ -26,7 +26,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use quarry_core::{
-    ApprovalBroker, KnownWorkspaces, Options, QuarryEvent, Registry, WorkspaceHandle,
+    ApprovalBroker, ConnectionTrust, KnownWorkspaces, Options, QuarryEvent, Registry,
+    WorkspaceHandle,
 };
 use windlass_core::action::{AuditSink, RegistryError};
 use windlass_core::secrets::SecretStore;
@@ -51,6 +52,24 @@ pub fn known_workspaces() -> Arc<KnownWorkspaces> {
     Arc::new(match known_workspaces_path() {
         Some(path) => KnownWorkspaces::file(path),
         None => KnownWorkspaces::memory(),
+    })
+}
+
+/// Where the trusted connections live (what each connection's password is
+/// sent to, and its pinned `prod` tags; `quarry_core::trust`):
+/// `$QUARRY_TRUSTED_CONNECTIONS_FILE`, else `<user config
+/// dir>/quarry/trusted-connections.json`, next to the known workspaces and
+/// outside every workspace.
+pub fn trusted_connections_path() -> Option<std::path::PathBuf> {
+    QUARRY.config_file("TRUSTED_CONNECTIONS_FILE", "trusted-connections.json")
+}
+
+/// The trusted connections this process uses ([`trusted_connections_path`]);
+/// in memory without a config dir.
+pub fn connection_trust() -> Arc<ConnectionTrust> {
+    Arc::new(match trusted_connections_path() {
+        Some(path) => ConnectionTrust::file(path),
+        None => ConnectionTrust::memory(),
     })
 }
 
@@ -87,6 +106,8 @@ pub struct DaemonOptions {
     pub secrets: Arc<dyn SecretStore>,
     /// The workspaces the user approved for agents.
     pub known: Arc<KnownWorkspaces>,
+    /// The connections the user trusts.
+    pub trust: Arc<ConnectionTrust>,
     /// The user's policy file (`QUARRY.policy_path()`).
     pub policy_file: Option<std::path::PathBuf>,
     pub audit: Option<Arc<dyn AuditSink>>,
@@ -97,6 +118,7 @@ impl fmt::Debug for DaemonOptions {
         f.debug_struct("DaemonOptions")
             .field("secrets", &self.secrets)
             .field("known", &self.known.path())
+            .field("trust", &self.trust.path())
             .field("policy_file", &self.policy_file)
             .field("audit", &self.audit.is_some())
             .finish()
@@ -111,6 +133,7 @@ pub fn daemon_registry(options: &DaemonOptions) -> Result<Arc<Registry>, Registr
         workspace: WorkspaceHandle::named_only(),
         secrets: Arc::clone(&options.secrets),
         known: Arc::clone(&options.known),
+        trust: Arc::clone(&options.trust),
         policy_file: options.policy_file.clone(),
         audit: options.audit.clone(),
         approvals: Some(ApprovalBroker::interactive()),
@@ -161,6 +184,7 @@ mod tests {
         let registry = daemon_registry(&DaemonOptions {
             secrets: Arc::new(windlass_core::secrets::MemorySecretStore::new()),
             known: Arc::new(KnownWorkspaces::memory()),
+            trust: Arc::new(ConnectionTrust::memory()),
             policy_file: None,
             audit: None,
         })

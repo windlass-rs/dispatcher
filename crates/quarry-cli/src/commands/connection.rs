@@ -1,4 +1,4 @@
-//! `quarry connection list | add NAME | test NAME | password NAME`.
+//! `quarry connection list | add NAME | test NAME | password NAME | trust NAME`.
 
 use std::io::{IsTerminal, Read};
 
@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 use quarry_core::Engine;
 use quarry_core::actions::{
     ConnectionAddOutput, ConnectionListOutput, ConnectionTestOutput, SecretOutput,
+    TrustConnectionOutput,
 };
 use serde_json::json;
 
@@ -92,6 +93,22 @@ QUARRY_SECRET_<CONNECTION>_NEON_API_KEY for a Neon API key."
         /// password.
         #[arg(long)]
         neon_api_key: bool,
+    },
+    /// Confirm a connection as connections/NAME.toml says now (you only,
+    /// never an agent): its stored password and Neon API key go to this
+    /// server, and its `prod` tags are pinned.
+    #[command(
+        after_help = "A connection's password is only sent to the server (engine, user, \
+host, port, database, Neon project) it was confirmed for, and a `prod` tag you set keeps \
+counting even if the file loses it. After you change the server or drop the tag yourself, run \
+this; if you didn't, someone else edited the file.
+
+Examples:
+  quarry connection trust app"
+    )]
+    Trust {
+        /// The connection name (connections/<NAME>.toml).
+        name: String,
     },
 }
 
@@ -229,6 +246,28 @@ pub async fn run(ctx: &Ctx, args: &ConnectionArgs) -> anyhow::Result<Code> {
                         out.elapsed_ms,
                         out.server_version
                     )
+                },
+            )
+            .await
+        }
+        ConnectionCommand::Trust { name } => {
+            ctx.user_only("quarry connection trust")?;
+            invoke_and_print(
+                ctx,
+                "connection.trust",
+                json!({ "connection": name }),
+                |out: &TrustConnectionOutput| {
+                    let mut text = match &out.replaced {
+                        Some(before) => format!(
+                            "Trusted {:?}: {} (was {before}).",
+                            out.connection, out.fingerprint
+                        ),
+                        None => format!("Trusted {:?}: {}.", out.connection, out.fingerprint),
+                    };
+                    if !out.pinned_tags.is_empty() {
+                        text.push_str(&format!("\nPinned tags: {}.", out.pinned_tags.join(", ")));
+                    }
+                    text
                 },
             )
             .await

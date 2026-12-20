@@ -96,6 +96,7 @@ mod tests {
             statements: 1,
             functions: vec!["setval".into()],
             sql: Some("SELECT setval('s',\n 1)".into()),
+            sql_sha256: None,
         };
         let lines: Vec<(String, String, bool)> = details(&target)
             .into_iter()

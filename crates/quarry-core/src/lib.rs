@@ -22,6 +22,7 @@ pub mod product;
 pub mod schema;
 pub mod secrets;
 pub mod state;
+pub mod trust;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -35,6 +36,7 @@ pub use known::KnownWorkspaces;
 pub use policy::{CallTarget, DbTarget, QuarryPolicy, QuarryRule};
 pub use product::{ApprovalBroker, DomainEvent, Quarry, QuarryEvent, Registry, RegistryBuilder};
 pub use state::{WORKSPACE_ACTIONS, WORKSPACE_FIELD, WorkspaceHandle};
+pub use trust::ConnectionTrust;
 pub use workspace::{Connection, ConnectionFile, Engine, Workspace, WorkspaceError};
 
 /// Registers every Quarry action and the services they use. The policy is
@@ -50,10 +52,14 @@ pub fn register(
     builder.insert_service::<Arc<dyn SecretStore>>(secrets);
     // A test or the app may have installed its own (another API URL).
     if builder.get_service::<neon::NeonApi>().is_none() {
-        builder.insert_service(neon::NeonApi::from_env());
+        builder.insert_service(neon::NeonApi::configured());
     }
     if builder.get_service::<neon::NeonState>().is_none() {
         builder.insert_service(neon::NeonState::new());
+    }
+    // `build` installs the caller's; a bare registry trusts nothing yet.
+    if builder.get_service::<ConnectionTrust>().is_none() {
+        builder.insert_service(ConnectionTrust::memory());
     }
     use actions::*;
     builder
@@ -74,7 +80,8 @@ pub fn register(
         .register(BranchCreate)?
         .register(BranchDelete)?
         .register(BranchReset)?
-        .register(ConnectionUseBranch)?;
+        .register(ConnectionUseBranch)?
+        .register(TrustConnection)?;
     known::register_workspace_list(builder)?;
     approvals::register(builder)?;
     policy::actions::register(builder)?;
@@ -87,6 +94,9 @@ pub struct Options {
     pub secrets: Arc<dyn SecretStore>,
     /// The workspaces the user approved for agents ([`known`]).
     pub known: Arc<KnownWorkspaces>,
+    /// The connections the user trusts: what their secrets are bound to,
+    /// and their pinned `prod` tags ([`trust`]).
+    pub trust: Arc<ConnectionTrust>,
     /// The user's policy file (`policy.toml`), whose rules apply before the
     /// built-in ones; `None`: the built-in rules only.
     pub policy_file: Option<PathBuf>,
@@ -107,6 +117,7 @@ pub fn build(options: Options) -> Result<Arc<Registry>, RegistryError> {
     if let Some(broker) = options.approvals {
         builder = builder.approvals(broker);
     }
+    builder.insert_service_arc(options.trust);
     register(
         &mut builder,
         options.workspace,
@@ -122,6 +133,7 @@ impl std::fmt::Debug for Options {
             .field("workspace", &self.workspace)
             .field("secrets", &self.secrets)
             .field("known", &self.known.path())
+            .field("trust", &self.trust.path())
             .field("policy_file", &self.policy_file)
             .field("audit", &self.audit.is_some())
             .field("approvals", &self.approvals.is_some())

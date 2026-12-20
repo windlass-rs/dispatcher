@@ -1,0 +1,36 @@
+[package]
+name = "capstan-cli"
+description = "`capstan`: the command line of Capstan, a Kubernetes console on the Windlass kernel (CLI, daemon, MCP, approvals). See docs/plans/capstan.md"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "capstan"
+path = "src/main.rs"
+
+[dependencies]
+# Only the kernel and external crates: never `dispatcher-*` or `quarry-*`.
+# The daemon is the kernel's (`windlass-cli`'s standard `daemon` commands
+# and `windlass-daemon`'s `RegistryApp`): Capstan needs no daemon crate.
+capstan-core = { path = "../capstan-core" }
+windlass-cli = { path = "../windlass-cli", features = ["clap"] }
+windlass-core = { path = "../windlass-core" }
+# Opt-in: `capstan docs export` (reference pages under docs/generated/capstan).
+windlass-docs = { path = "../windlass-docs", features = ["command"] }
+windlass-mcp = { path = "../windlass-mcp" }
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+capstan-core = { path = "../capstan-core", features = ["fake-api"] }
+tempfile.workspace = true
+windlass-daemon = { path = "../windlass-daemon" }
+
+[lints]
+workspace = true

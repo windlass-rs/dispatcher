@@ -80,27 +80,15 @@ decision = "ask"
 allow_session = false
 note = "deleting or resetting a branch agents didn't create asks every time"
 
-# Pointing a connection at a branch decides what its SQL touches.
-[[rule]]
-id = "use-agent-branch"
-action = "connection.use_branch"
-branch = "agent/*"
-decision = "allow"
-note = "pointing a connection at an agent/* branch"
-
-[[rule]]
-id = "use-session-branch"
-action = "connection.use_branch"
-session_branch = true
-decision = "allow"
-note = "pointing a connection at a branch the caller created in this session"
-
+# Pointing a connection at a branch rewrites the user's connection file:
+# every later call on it, the user's included, hits that branch, even one
+# the agent may then reset or delete. So it asks, whatever the branch.
 [[rule]]
 id = "use-branch"
 action = "connection.use_branch"
 decision = "ask"
 allow_session = false
-note = "pointing a connection at another branch asks every time"
+note = "pointing a connection at a branch changes what every later call on it touches: asks every time"
 
 [[rule]]
 id = "reads"

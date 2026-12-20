@@ -78,6 +78,7 @@ pub fn embedded_backend() -> Result<Arc<QuarryBackend>, String> {
         workspace: WorkspaceHandle::none(),
         secrets: quarry_daemon::secret_store(),
         known: quarry_daemon::known_workspaces(),
+        trust: quarry_daemon::connection_trust(),
         policy_file: QUARRY.policy_path(),
         audit,
         approvals: Some(ApprovalBroker::interactive()),

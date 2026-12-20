@@ -1,0 +1,45 @@
+[package]
+name = "capstan-core"
+description = "Capstan: a Kubernetes console on the Windlass kernel that a coding agent can't hurt prod with. See docs/plans/capstan.md"
+# Its own version: Capstan never moves with Dispatcher's releases.
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = []
+# A small in-memory Kubernetes API server (axum) for tests: enough of the
+# API for Capstan's actions, never a real cluster.
+fake-api = ["dep:axum", "tokio/net", "tokio/rt-multi-thread"]
+
+[dependencies]
+# Only the kernel and external crates: never `dispatcher-*` or `quarry-*`.
+windlass-core = { path = "../windlass-core" }
+windlass-protocol = { path = "../windlass-protocol" }
+axum = { workspace = true, optional = true }
+base64.workspace = true
+futures.workspace = true
+k8s-openapi.workspace = true
+kube.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "sync"] }
+toml.workspace = true
+toml_edit.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The fake API in this crate's own tests.
+capstan-core = { path = ".", features = ["fake-api"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

@@ -17,6 +17,11 @@
 //!   `lock_configuration = true`, so no statement can turn those back on.
 //!   `:memory:` can't be opened read-only (it is empty anyway) and gets the
 //!   rest.
+//! - **Agents' writes** (a session grant, a user rule) open the file
+//!   read-write with the same sandbox: no external access, no extension
+//!   autoloading, configuration locked. The classifier's lists of what
+//!   reaches outside are then not the only guard. The user's own writes
+//!   keep DuckDB's defaults (`COPY ... TO` a file, say).
 //! - **Row limit, on the engine:** each query of a read is executed as a
 //!   stream (`duckdb_execute_prepared_streaming`); Quarry reads at most the
 //!   limit plus one row, then drops the result, which stops the query. A
@@ -147,7 +152,7 @@ impl Driver for DuckDb {
                 .workspace
                 .file_path(args.connection)
                 .ok_or_else(|| args.config("a DuckDB connection needs `path`"))?;
-            imp::connect(path, args.read_only, &args.connection.name).await
+            imp::connect(path, args.read_only, args.sandboxed, &args.connection.name).await
         }
         .boxed()
     }
@@ -199,6 +204,7 @@ mod imp {
     pub(super) async fn connect(
         _path: std::path::PathBuf,
         _read_only: bool,
+        _sandboxed: bool,
         connection: &str,
     ) -> Result<Box<dyn Session>, EngineError> {
         Err(EngineError::Config {
@@ -235,10 +241,11 @@ mod imp {
     pub(super) async fn connect(
         path: PathBuf,
         read_only: bool,
+        sandboxed: bool,
         connection: &str,
     ) -> Result<Box<dyn Session>, EngineError> {
         let connection = connection.to_owned();
-        let conn = tokio::task::spawn_blocking(move || open(&path, read_only))
+        let conn = tokio::task::spawn_blocking(move || open(&path, read_only, sandboxed))
             .await
             .map_err(|e| EngineError::Database(format!("the DuckDB worker failed: {e}")))?
             .map_err(|e| EngineError::Connect {
@@ -252,20 +259,28 @@ mod imp {
         }) as Box<dyn Session>)
     }
 
-    fn open(path: &std::path::Path, read_only: bool) -> duckdb::Result<Connection> {
+    fn open(
+        path: &std::path::Path,
+        read_only: bool,
+        sandboxed: bool,
+    ) -> duckdb::Result<Connection> {
         let memory = path.as_os_str() == ":memory:";
         let mut config = Config::default();
-        if read_only {
-            if !memory {
-                config = config.access_mode(AccessMode::ReadOnly)?;
-            }
+        if !memory {
+            config = config.access_mode(if read_only {
+                AccessMode::ReadOnly
+            } else {
+                AccessMode::ReadWrite
+            })?;
+        }
+        // Reads, and agents' writes: nothing outside the database, and no
+        // statement can turn it back on.
+        if read_only || sandboxed {
             config = config
                 .enable_external_access(false)?
                 .enable_autoload_extension(false)?
                 .with("autoinstall_known_extensions", "false")?
                 .with("lock_configuration", "true")?;
-        } else if !memory {
-            config = config.access_mode(AccessMode::ReadWrite)?;
         }
         if memory {
             Connection::open_in_memory_with_flags(config)

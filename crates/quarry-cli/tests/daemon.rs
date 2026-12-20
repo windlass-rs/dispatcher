@@ -81,6 +81,10 @@ impl Sandbox {
                 "QUARRY_WORKSPACES_FILE",
                 self.dir.path().join("workspaces.json"),
             )
+            .env(
+                "QUARRY_TRUSTED_CONNECTIONS_FILE",
+                self.dir.path().join("trusted-connections.json"),
+            )
             .env("QUARRY_AUDIT_LOG", self.dir.path().join("audit.jsonl"))
             .env("QUARRY_POLICY_FILE", self.dir.path().join("policy.toml"))
             // "Nobody is watching" is decided in 200 ms, not 5 s (debug

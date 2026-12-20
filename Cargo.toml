@@ -120,9 +120,19 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 # classification. sqlx without default features (no macros, no `any`).
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite-bundled", "postgres", "mysql", "json"] }
 sqlparser = "0.64"
+# Quarry: the digest of the SQL an approval covers.
+sha2 = "0.11"
 # Quarry's DuckDB engine. `bundled` compiles DuckDB (C++) from source: about
 # 3 minutes of release build on 10 cores, and ~45 MB in a stripped binary.
 duckdb = { version = "1.20001.0", features = ["bundled"] }
+
+# Capstan (docs/plans/capstan.md): the Kubernetes client, over rustls with
+# aws-lc-rs (the provider sqlx and rcgen already bring), kubeconfig exec and
+# OIDC auth included; the API types at the oldest supported Kubernetes
+# (`earliest`); YAML through the parser kube itself uses.
+kube = { version = "5.3", default-features = false, features = ["client", "rustls-tls", "aws-lc-rs"] }
+k8s-openapi = { version = "0.29", default-features = false, features = ["std", "earliest"] }
+serde-saphyr = { version = "2.2", default-features = false, features = ["serialize", "deserialize"] }
 
 # GPUI is pre-1.0 and breaks between minors, so it is pinned exactly
 # (ARCHITECTURE.md §7).

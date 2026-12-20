@@ -501,7 +501,40 @@ anywhere", "Cursor never writes", without repeating them in each app's
 - Dispatcher and Quarry depend on the published crates.
 - Choose product 3. Candidates: an HTTP debugging proxy (Charles/Proxyman),
   a local trace/log viewer (OpenTelemetry), a notes app (Obsidian), a
-  launcher (Raycast).
+  launcher (Raycast). **Decided (December 2026): Capstan**, a Kubernetes
+  console (below and `docs/plans/capstan.md`).
+
+## Capstan: the third app
+
+**Capstan** (crates `capstan-*`, binary `capstan`, later
+`capstan.windlass.rs`): the Kubernetes console your coding agent can't
+hurt prod with. Every call names its cluster context, reads are free,
+changes show a diff and ask, prod asks every time, and Secret values never
+reach the model. It scored highest of the product-3 candidates because the
+safety model matters most there: clusters have a real prod, the dangerous
+verbs are well known, and today's Kubernetes MCP servers only have
+process-wide read-only switches. Brief, scoring and sources:
+`docs/plans/capstan.md`.
+
+- **Wave 1 (done, `capstan/wave-1`):** `capstan-core` and `capstan-cli`
+  on the kernel as it stood: kubeconfig contexts, `capstan.toml` (prod tags
+  bound to a context's fingerprint, protected namespaces), the reads
+  (`context.list`, `resource.list|get|diff`, `log.read`, `event.list`), the
+  mutations gated by policy (`resource.apply|delete`, `workload.scale|
+  restart`, `rollout.undo`), user-only `resource.reveal` and `context.tag`,
+  policy as data with a pinned table, the daemon on the mesh with MCP HTTP
+  on 7380, a 6-tool MCP core group, generated docs, a fake Kubernetes API
+  for the default tests and a kind job (`capstan (kind)`). One kernel
+  addition (the approvals console shows a target's `detail`, a diff);
+  friction in `docs/plans/capstan-friction.md`.
+- **Wave 2:** `pod.exec` (non-interactive) and `port.forward` as daemon
+  jobs (`DaemonApp::busy`), `port.forward` in the MCP core group, `capstan
+  setup` polish and a README for agents.
+- **Wave 3:** the GPUI app on `windlass-ui` (contexts, tables with a live
+  watch, YAML, logs, diff and apply, approvals with the diff), mesh
+  integrations (a Dispatcher environment from a port-forward; a Quarry
+  connection through a forward that inherits `prod`), and its own repo and
+  release.
 
 ## Rules for every workstream
 
