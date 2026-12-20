@@ -1,6 +1,12 @@
 //! Approval prompts: a non-modal stack of cards, one per pending approval,
-//! from any caller (agent sessions, MCP clients). The app places the stack
-//! (in a corner of the window, say).
+//! from any caller (agent sessions, MCP clients). The app docks the stack in
+//! a bottom corner ([`dock`]), clear of the content the cards are about;
+//! with several pending, the oldest shows and the rest fold into "N more".
+//!
+//! A card reads: who asks and when it expires, one plain sentence (the
+//! approval's summary, its identifiers in mono and "prod" in the danger
+//! color, [`summary_spans`]), the app's details and diff, then Details
+//! (the input and a deny reason), Deny and Allow once with their keys.
 //!
 //! Cards come from the kernel's `ApprovalRequested` events (the app passes
 //! them to [`ApprovalStack::requested`]) and from `approval.list` (startup
@@ -19,9 +25,10 @@ use std::{
 };
 
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    Window, actions, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledText, Task, TextRun, Window, actions, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -33,17 +40,17 @@ use windlass_core::{
 
 use crate::{
     ActionClient,
-    ui::{
-        self, ActiveTheme as _, Button, ButtonVariants as _, Disableable as _, Input, InputState,
-        Sizable as _, StyledExt as _,
-    },
+    kbd::{kbd, kbd_on_accent},
+    theme::{self, TextScale as _},
+    ui::{self, Button, ButtonVariants as _, Disableable as _, Input, InputState, Sizable as _},
 };
 
-/// A card's width; with a diff, it is wider.
-const CARD_WIDTH: f32 = 380.;
-const CARD_WIDE: f32 = 520.;
+/// A card's width.
+const CARD_WIDTH: f32 = 440.;
 /// The tallest a card's diff gets before it scrolls.
 const DIFF_HEIGHT: f32 = 220.;
+/// The tallest the stack gets before it scrolls (unless the app says).
+const STACK_MAX_HEIGHT: f32 = 640.;
 
 /// The key context of a focused approval card.
 pub const APPROVAL_CONTEXT: &str = "ApprovalCard";
@@ -213,6 +220,107 @@ fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
+/// How a piece of a card's sentence is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpanKind {
+    Plain,
+    /// An identifier (`configmap/web`, `api.example.com`, a backquoted
+    /// word): the mono face.
+    Mono,
+    /// `prod` / `production`: the danger color.
+    Danger,
+}
+
+/// The words that mark production.
+fn is_prod_word(word: &str) -> bool {
+    word.eq_ignore_ascii_case("prod") || word.eq_ignore_ascii_case("production")
+}
+
+/// A word that names something: it has a `/`, `.`, `_`, `:` or `=` between
+/// two of its characters (`shop/web`, `request.send`, `a_b`).
+fn is_identifier(word: &str) -> bool {
+    let chars: Vec<char> = word.chars().collect();
+    chars.len() > 2
+        && chars[1..chars.len() - 1]
+            .iter()
+            .any(|c| matches!(c, '/' | '.' | '_' | ':' | '='))
+        && chars.iter().any(|c| c.is_alphanumeric())
+}
+
+/// A summary cut into spans: backquoted words and identifiers in mono
+/// (backquotes dropped), production words in danger, the rest plain.
+/// Neighbouring spans of a kind are merged.
+pub fn summary_spans(text: &str) -> Vec<(String, SpanKind)> {
+    let mut out: Vec<(String, SpanKind)> = Vec::new();
+    let mut push = |piece: &str, kind: SpanKind| {
+        if piece.is_empty() {
+            return;
+        }
+        match out.last_mut() {
+            Some((last, k)) if *k == kind => last.push_str(piece),
+            _ => out.push((piece.to_owned(), kind)),
+        }
+    };
+    for (ix, part) in text.split('`').enumerate() {
+        // Odd parts were between backquotes.
+        if ix % 2 == 1 {
+            push(part, SpanKind::Mono);
+            continue;
+        }
+        let mut rest = part;
+        while !rest.is_empty() {
+            let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let (word, tail) = rest.split_at(word_end);
+            let space_end = tail
+                .find(|c: char| !c.is_whitespace())
+                .unwrap_or(tail.len());
+            let (space, next) = tail.split_at(space_end);
+            // Trailing punctuation stays plain: "on prod." / "(shop/web)".
+            let core = word
+                .trim_start_matches(['(', '"', '\''])
+                .trim_end_matches([',', ';', ':', '!', '?', '.', ')', '"', '\'']);
+            let lead = word.len() - word.trim_start_matches(['(', '"', '\'']).len();
+            let (before, after) = (&word[..lead], &word[lead + core.len()..]);
+            let kind = if is_prod_word(core) {
+                SpanKind::Danger
+            } else if is_identifier(core) {
+                SpanKind::Mono
+            } else {
+                SpanKind::Plain
+            };
+            push(before, SpanKind::Plain);
+            push(core, kind);
+            push(after, SpanKind::Plain);
+            push(space, SpanKind::Plain);
+            rest = next;
+        }
+    }
+    out
+}
+
+/// Where the docked stack sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DockCorner {
+    #[default]
+    BottomLeft,
+    BottomRight,
+}
+
+/// The stack, docked in a bottom corner of its (relatively positioned)
+/// parent, above a status bar: put it last in the window's root. It takes
+/// no room when nothing is pending.
+pub fn dock(stack: Entity<ApprovalStack>, corner: DockCorner) -> Div {
+    let el = div()
+        .absolute()
+        .bottom(theme::STATUS_BAR_H + theme::SPACE_16)
+        .max_h(relative(0.85))
+        .child(stack);
+    match corner {
+        DockCorner::BottomLeft => el.left(theme::SPACE_24),
+        DockCorner::BottomRight => el.right(theme::SPACE_24),
+    }
+}
+
 /// The pending approvals, oldest first. Pure; the view wraps it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pending {
@@ -292,6 +400,9 @@ pub struct ApprovalStack {
     session_titles: HashMap<String, String>,
     /// Re-renders every second while cards show a countdown.
     ticker: Option<Task<()>>,
+    /// Every card shows, not only the oldest.
+    expanded: bool,
+    max_height: Pixels,
     tasks: Vec<Task<()>>,
     /// Decisions sent, for tests: (approval id, decision, reason).
     #[doc(hidden)]
@@ -318,9 +429,28 @@ impl ApprovalStack {
             titles: HashMap::new(),
             session_titles: HashMap::new(),
             ticker: None,
+            expanded: false,
+            max_height: px(STACK_MAX_HEIGHT),
             tasks: Vec::new(),
             sent: Vec::new(),
         }
+    }
+
+    /// The tallest the stack gets before it scrolls (640 px by default).
+    pub fn set_max_height(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        self.max_height = height;
+        cx.notify();
+    }
+
+    /// Whether every card shows (else the oldest and "N more").
+    pub fn expanded(&self) -> bool {
+        self.expanded
+    }
+
+    /// Shows every card, or folds them back under the oldest.
+    pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        self.expanded = expanded;
+        cx.notify();
     }
 
     pub fn count(&self) -> usize {
@@ -351,7 +481,8 @@ impl ApprovalStack {
             .map(|card| card.focus.clone())
     }
 
-    /// The focus handle of `approval_id`'s card.
+    /// The focus handle of `approval_id`'s card. A folded card only shows
+    /// once the stack is expanded ([`ApprovalStack::set_expanded`]).
     pub fn focus_of(&self, approval_id: &str) -> Option<FocusHandle> {
         self.cards.get(approval_id).map(|card| card.focus.clone())
     }
@@ -376,6 +507,9 @@ impl ApprovalStack {
     pub fn resolved(&mut self, approval_id: &str, cx: &mut Context<Self>) {
         if self.pending.remove(approval_id).is_some() {
             self.cards.remove(approval_id);
+            if self.pending.items.len() <= 1 {
+                self.expanded = false;
+            }
             cx.emit(ApprovalEvent::Removed(approval_id.to_owned()));
             cx.notify();
         }
@@ -554,21 +688,20 @@ impl ApprovalStack {
         approval: &PendingApproval,
         card: &Card,
         now: u64,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let theme = cx.theme();
         let id = approval.approval_id.clone();
         let confirmation = self.presenter.confirmation(approval);
         let confirm = confirmation.is_some();
+        let action_title = self
+            .titles
+            .get(&approval.action)
+            .cloned()
+            .unwrap_or_else(|| approval.action.clone());
         let (title, note) = match confirmation {
             Some(Confirmation { title, note }) => (title, Some(note)),
-            None => (
-                self.titles
-                    .get(&approval.action)
-                    .cloned()
-                    .unwrap_or_else(|| approval.action.clone()),
-                None,
-            ),
+            None => (action_title, None),
         };
         let caller = self
             .presenter
@@ -591,11 +724,10 @@ impl ApprovalStack {
                     cx,
                 )
             });
-        let width = if diff.is_some() {
-            CARD_WIDE
-        } else {
-            CARD_WIDTH
-        };
+        let allow_keys = ui::binding_label(&AllowOnce, Some(APPROVAL_CONTEXT), window);
+        let deny_keys = ui::binding_label(&DenyApproval, Some(APPROVAL_CONTEXT), window);
+        let sentence = sentence(&approval.summary, window);
+        let pad = |el: Div| el.px(px(14.));
         ui::v_flex()
             .id(SharedString::from(format!("approval-{id}")))
             .key_context(APPROVAL_CONTEXT)
@@ -606,74 +738,93 @@ impl ApprovalStack {
             .on_action(cx.listener(move |this, _: &DenyApproval, window, cx| {
                 this.respond(&deny_key, ApprovalDecision::Deny, window, cx);
             }))
-            .w(px(width))
-            .p_3()
-            .gap_2()
-            .rounded(theme.radius_lg)
+            .w(px(CARD_WIDTH))
+            .flex_none()
+            .rounded(theme::RADIUS_LG)
             .border_1()
-            .border_color(theme.warning)
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
+            .border_color(theme::ACCENT_SOFT_BORDER)
+            .focus(|s| s.border_color(theme::ACCENT))
+            .bg(theme::SURFACE)
+            .text_color(theme::TEXT)
+            .text_body()
             .shadow_lg()
+            .overflow_hidden()
+            // Who asks, and how long the question stays open.
             .child(
-                ui::h_flex()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(div().flex_1().truncate().child(caller))
+                pad(ui::h_flex())
+                    .pt(theme::SPACE_12)
+                    .gap(theme::SPACE_8)
+                    .text_size(theme::TEXT_MONO)
+                    .text_color(theme::TEXT_2)
                     .child(
                         div()
-                            .text_color(if urgent {
-                                theme.danger
+                            .flex_none()
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(theme::ACCENT),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(caller))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_caption()
+                            .text_color(if urgent { theme::DANGER } else { theme::TEXT_3 })
+                            .child(if left == "expired" {
+                                left
                             } else {
-                                theme.muted_foreground
-                            })
-                            .child(left),
+                                format!("expires {left}")
+                            }),
                     ),
             )
+            // One plain sentence, then what is asked by name.
             .child(
-                ui::h_flex()
-                    .gap_2()
-                    .child(div().text_sm().font_semibold().child(title))
+                pad(ui::v_flex())
+                    .pt(theme::SPACE_8)
+                    .pb(theme::SPACE_10)
+                    .gap(theme::SPACE_4)
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(approval.action.clone()),
+                            .text_size(theme::TEXT_EMPHASIS)
+                            .line_height(relative(1.45))
+                            .child(sentence),
+                    )
+                    .child(
+                        ui::h_flex()
+                            .gap(theme::SPACE_6)
+                            .text_caption()
+                            .when(title != approval.action, |el| {
+                                el.child(div().text_color(theme::TEXT_2).child(title))
+                                    .child("·")
+                            })
+                            .child(div().truncate().child(approval.action.clone())),
                     ),
             )
-            .child(div().text_sm().child(approval.summary.clone()))
             .when(!details.is_empty(), |el| {
                 el.child(
-                    ui::v_flex()
-                        .gap_0p5()
+                    pad(ui::v_flex())
+                        .pb(theme::SPACE_10)
+                        .gap(theme::SPACE_4)
                         .children(details.into_iter().map(|d| {
                             ui::h_flex()
-                                .gap_2()
-                                .text_xs()
-                                .child(
-                                    div()
-                                        .w(px(76.))
-                                        .flex_none()
-                                        .text_color(theme.muted_foreground)
-                                        .child(d.label),
-                                )
+                                .gap(theme::SPACE_8)
+                                .child(div().w(px(84.)).flex_none().text_caption().child(d.label))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .when(d.emphasis, |v| v.text_color(theme.warning))
+                                        .text_mono()
+                                        .when(d.emphasis, |v| v.text_color(theme::DANGER))
                                         .child(d.value),
                                 )
                         })),
                 )
             })
-            .children(diff)
+            .children(diff.map(|d| pad(div()).child(d)))
             .when_some(note, |el, note| {
                 el.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
+                    pad(div())
+                        .pt(theme::SPACE_8)
+                        .text_color(theme::TEXT_2)
                         .child(note),
                 )
             })
@@ -684,57 +835,62 @@ impl ApprovalStack {
                     .filter(|s| s.contains(' ') && approval.grantable),
                 |el, scope| {
                     el.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
+                        pad(div())
+                            .pt(theme::SPACE_8)
+                            .text_caption()
                             .child(format!("Allow for session covers {scope}")),
                     )
                 },
             )
-            .child(
-                Button::new(SharedString::from(format!("toggle-{id}")))
-                    .ghost()
-                    .xsmall()
-                    .label(if card.show_input {
-                        "Hide input"
-                    } else {
-                        "Show input"
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_input(&toggle_id, cx))),
-            )
             .when(card.show_input, |el| {
                 el.child(
-                    div()
-                        .id(SharedString::from(format!("input-{id}")))
-                        .max_h(px(180.))
-                        .overflow_y_scroll()
-                        .p_2()
-                        .rounded(theme.radius)
-                        .bg(theme.muted)
-                        .font_family(theme.mono_font_family.clone())
-                        .text_xs()
-                        .child(card.pretty.clone()),
+                    pad(ui::v_flex())
+                        .pt(theme::SPACE_10)
+                        .gap(theme::SPACE_8)
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("input-{id}")))
+                                .max_h(px(180.))
+                                .overflow_y_scroll()
+                                .px(theme::SPACE_10)
+                                .py(theme::SPACE_6)
+                                .rounded(theme::RADIUS)
+                                .border_1()
+                                .border_color(theme::BORDER)
+                                .bg(theme::BG)
+                                .text_mono()
+                                .text_color(theme::TEXT_2)
+                                .child(card.pretty.clone()),
+                        )
+                        .child(Input::new(&card.reason).small()),
                 )
             })
-            .child(Input::new(&card.reason).xsmall())
             .child(
-                ui::h_flex()
-                    .gap_2()
-                    .justify_end()
+                pad(ui::h_flex())
+                    .py(theme::SPACE_12)
+                    .gap(theme::SPACE_8)
                     .child(
-                        Button::new(SharedString::from(format!("deny-{id}")))
-                            .small()
-                            .danger()
-                            .label(if confirm { "Decline" } else { "Deny" })
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.respond(&deny_id, ApprovalDecision::Deny, window, cx);
-                            })),
+                        div()
+                            .id(SharedString::from(format!("toggle-{id}")))
+                            .text_color(theme::TEXT_2)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme::TEXT))
+                            .child(if card.show_input {
+                                "Hide details"
+                            } else {
+                                "Details"
+                            })
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.toggle_input(&toggle_id, cx)
+                                }),
+                            ),
                     )
+                    .child(div().flex_1())
                     .when(approval.grantable, |el| {
                         el.child(
                             Button::new(SharedString::from(format!("session-{id}")))
-                                .small()
+                                .ghost()
                                 .label(session_label(approval.grant_scope.as_deref()))
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -748,10 +904,20 @@ impl ApprovalStack {
                         )
                     })
                     .child(
+                        Button::new(SharedString::from(format!("deny-{id}")))
+                            .outline()
+                            .label(if confirm { "Decline" } else { "Deny" })
+                            .when_some(deny_keys, |b, keys| b.child(kbd(keys)))
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.respond(&deny_id, ApprovalDecision::Deny, window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new(SharedString::from(format!("once-{id}")))
-                            .small()
                             .primary()
                             .label(if confirm { "Confirm" } else { "Allow once" })
+                            .when_some(allow_keys, |b, keys| b.child(kbd_on_accent(keys)))
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.respond(&allow_id, ApprovalDecision::AllowOnce, window, cx);
@@ -761,19 +927,99 @@ impl ApprovalStack {
     }
 }
 
+/// The card's sentence: [`summary_spans`] as text runs.
+fn sentence(summary: &str, window: &Window) -> StyledText {
+    let base = gpui::Font {
+        family: theme::FONT_FAMILY.into(),
+        ..window.text_style().font()
+    };
+    let mono = gpui::Font {
+        family: theme::MONO_FONT_FAMILY.into(),
+        ..base.clone()
+    };
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    for (piece, kind) in summary_spans(summary) {
+        text.push_str(&piece);
+        let (font, color) = match kind {
+            SpanKind::Plain => (base.clone(), theme::TEXT.hsla()),
+            SpanKind::Mono => (mono.clone(), theme::TEXT.hsla()),
+            SpanKind::Danger => (
+                gpui::Font {
+                    weight: theme::WEIGHT_MEDIUM,
+                    ..base.clone()
+                },
+                theme::DANGER.hsla(),
+            ),
+        };
+        runs.push(TextRun {
+            len: piece.len(),
+            font,
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    StyledText::new(text).with_runs(runs)
+}
+
 impl Render for ApprovalStack {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
-        let cards: Vec<_> = self
+        let total = self.pending.items.len();
+        let shown = if self.expanded { total } else { total.min(1) };
+        let cards: Vec<AnyElement> = self
             .pending
             .items
             .iter()
+            .take(shown)
             .filter_map(|a| {
                 let card = self.cards.get(&a.approval_id)?;
-                Some(self.render_card(a, card, now, cx).into_any_element())
+                Some(
+                    self.render_card(a, card, now, window, cx)
+                        .into_any_element(),
+                )
             })
             .collect();
-        ui::v_flex().gap_2().items_end().children(cards)
+        let more = total.saturating_sub(shown);
+        let fold = (total > 1).then(|| {
+            let label = if more > 0 {
+                format!(
+                    "+ {more} more {}",
+                    if more == 1 { "approval" } else { "approvals" }
+                )
+            } else {
+                "Show only the oldest".to_owned()
+            };
+            ui::h_flex()
+                .id("approvals-fold")
+                .flex_none()
+                .h(theme::CONTROL_H_SM)
+                .px(theme::SPACE_10)
+                .gap(theme::SPACE_6)
+                .rounded(theme::RADIUS)
+                .border_1()
+                .border_color(theme::ACCENT_SOFT_BORDER)
+                .bg(theme::ACCENT_SOFT_BG)
+                .text_color(theme::ACCENT)
+                .text_body()
+                .shadow_md()
+                .cursor_pointer()
+                .hover(|s| s.border_color(theme::ACCENT))
+                .child(label)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let expanded = !this.expanded;
+                    this.set_expanded(expanded, cx);
+                }))
+        });
+        ui::v_flex()
+            .id("approval-stack")
+            .max_h(self.max_height)
+            .overflow_y_scroll()
+            .gap(theme::SPACE_8)
+            .children(cards)
+            .children(fold)
     }
 }
 
@@ -819,6 +1065,41 @@ mod tests {
             session_label(Some("write requests to api.example.com in prod")),
             "Allow for session"
         );
+    }
+
+    #[test]
+    fn summary_marks_identifiers_and_prod() {
+        use SpanKind::{Danger, Mono, Plain};
+        let spans = summary_spans("Apply configmap/feature-flags in shop on prod.");
+        assert_eq!(
+            spans,
+            [
+                ("Apply ".to_owned(), Plain),
+                ("configmap/feature-flags".to_owned(), Mono),
+                (" in shop on ".to_owned(), Plain),
+                ("prod".to_owned(), Danger),
+                (".".to_owned(), Plain),
+            ]
+        );
+        let spans = summary_spans("Run `select 1` (on api.example.com), PRODUCTION");
+        assert_eq!(
+            spans,
+            [
+                ("Run ".to_owned(), Plain),
+                ("select 1".to_owned(), Mono),
+                (" (on ".to_owned(), Plain),
+                ("api.example.com".to_owned(), Mono),
+                ("), ".to_owned(), Plain),
+                ("PRODUCTION".to_owned(), Danger),
+            ]
+        );
+        // Plain words, a sentence's full stop and "e.g" stay plain enough.
+        assert_eq!(
+            summary_spans("Send GET /users"),
+            [("Send GET /users".to_owned(), Plain)]
+        );
+        let joined: String = summary_spans("a b  c").into_iter().map(|s| s.0).collect();
+        assert_eq!(joined, "a b  c");
     }
 
     #[test]
