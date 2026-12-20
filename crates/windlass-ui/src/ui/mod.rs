@@ -15,8 +15,8 @@ mod theme;
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, FocusHandle, ParentElement as _, SharedString,
-    Styled as _, Window, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement as _,
+    ParentElement as _, Pixels, SharedString, Styled as _, Window, WindowOptions, point, px,
 };
 
 pub use gpui_component::{
@@ -30,13 +30,14 @@ pub use gpui_component::{
     WindowExt,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
-    command::{Command, CommandItem, CommandState},
+    command::{Command, CommandGroup, CommandItem, CommandState},
     input::{
         Editor, EditorState, Escape, Input, InputEvent, InputState, Search, Textarea, TextareaState,
     },
     list::ListItem,
     notification::Notification,
     select::{Select, SelectEvent, SelectState},
+    switch::Switch,
     tab::{Tab, TabBar},
     tree::{TreeEvent, TreeItem, TreeState, tree},
 };
@@ -87,8 +88,20 @@ pub fn notify(
 }
 
 /// Opens `view` in a borderless dialog (the command palette, say) and focuses
-/// `focus` once it is mounted.
+/// `focus` once it is mounted. Escape closes it.
 pub fn open_view_dialog(view: AnyView, focus: FocusHandle, window: &mut Window, cx: &mut App) {
+    open_view_dialog_sized(view, focus, px(560.), window, cx);
+}
+
+/// [`open_view_dialog`] at `width` (the settings frame is wider than the
+/// palette).
+pub fn open_view_dialog_sized(
+    view: AnyView,
+    focus: FocusHandle,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let focus_on_mount = Rc::new(Cell::new(true));
     window.open_dialog(cx, move |dialog, _, _| {
         let view = view.clone();
@@ -97,7 +110,10 @@ pub fn open_view_dialog(view: AnyView, focus: FocusHandle, window: &mut Window, 
         dialog
             .close_button(false)
             .p_0()
-            .w(px(560.))
+            .w(width)
+            .rounded(crate::theme::RADIUS_LG)
+            .border_color(crate::theme::HAIRLINE)
+            .bg(crate::theme::SURFACE)
             .content(move |content, window, cx| {
                 if focus_on_mount.replace(false) {
                     let focus = focus.clone();
@@ -527,4 +543,65 @@ pub fn label_select<V: 'static>(
             cx,
         )
     })
+}
+
+/// Window options for an integrated title bar: no system title strip, the
+/// traffic lights inside the app's top bar (centered in
+/// [`TOP_BAR_H`](crate::theme::TOP_BAR_H)), and the app moving the window
+/// from [`drag_region`]. Set the bounds and sizes on the result.
+pub fn integrated_window_options(title: impl Into<SharedString>) -> WindowOptions {
+    WindowOptions {
+        titlebar: Some(gpui::TitlebarOptions {
+            title: Some(title.into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(18.), px(18.))),
+        }),
+        app_owns_titlebar_drag: true,
+        ..Default::default()
+    }
+}
+
+/// The space macOS keeps for its traffic lights at the start of an
+/// integrated title bar.
+pub const TRAFFIC_LIGHTS_W: Pixels = px(88.);
+
+/// `content` (a full-width row) in a bar that moves the window when dragged
+/// and zooms it on a double click, `height` tall, with room for the traffic
+/// lights on macOS. For windows opened with [`integrated_window_options`].
+pub fn drag_region(content: AnyElement, height: Pixels, pad_end: Pixels) -> AnyElement {
+    gpui_component::TitleBar::new()
+        .h(height)
+        .pl(TRAFFIC_LIGHTS_W)
+        .pr(pad_end)
+        .bg(crate::theme::BG)
+        .border_color(crate::theme::HAIRLINE)
+        .child(content)
+        .into_any_element()
+}
+
+/// The keys bound to `action` where the window is focused, or in the key
+/// `context` when given (a card's `ApprovalCard`), as the platform writes
+/// them (`⌘⇧K`; a chord's strokes joined by a space). `None` when nothing
+/// binds it.
+pub fn binding_label(
+    action: &dyn gpui::Action,
+    context: Option<&str>,
+    window: &Window,
+) -> Option<String> {
+    let binding = match context.and_then(|c| gpui::KeyContext::parse(c).ok()) {
+        Some(context) => window.highest_precedence_binding_for_action_in_context(action, context),
+        None => window.highest_precedence_binding_for_action(action),
+    }?;
+    let strokes: Vec<String> = binding
+        .keystrokes()
+        .iter()
+        .map(|k| {
+            gpui_component::kbd::Kbd::format(&gpui::Keystroke {
+                modifiers: *k.modifiers(),
+                key: k.key().into(),
+                key_char: None,
+            })
+        })
+        .collect();
+    (!strokes.is_empty()).then(|| strokes.join(" "))
 }

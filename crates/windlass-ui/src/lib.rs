@@ -31,11 +31,13 @@ pub mod approvals;
 pub mod connection;
 pub mod diff;
 pub mod grid;
+mod kbd;
 pub mod palette;
 pub mod runtime;
 pub mod settings;
 pub mod status;
 pub mod theme;
+pub mod top_bar;
 pub mod ui;
 
 pub use connection::AppConnection;
