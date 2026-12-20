@@ -1388,6 +1388,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "capstan-app"
+version = "0.0.1"
+dependencies = [
+ "capstan-core",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windlass-core",
+ "windlass-protocol",
+ "windlass-ui",
+]
+
+[[package]]
 name = "capstan-cli"
 version = "0.0.1"
 dependencies = [

@@ -175,6 +175,11 @@ name = "capstan-cli"
 release = false
 git_only = false
 
+[[package]]
+name = "capstan-app"
+release = false
+git_only = false
+
 # The app mesh's `windlass` tool: its own version, not released with
 # Dispatcher (yet).
 [[package]]

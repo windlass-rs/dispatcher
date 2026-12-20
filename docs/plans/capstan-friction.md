@@ -1,4 +1,4 @@
-# Capstan: kernel friction (waves 1 and 2)
+# Capstan: kernel friction (waves 1 to 3)
 
 Capstan is the third app on the Windlass kernel (`docs/plans/capstan.md`),
 built only on `windlass-*` crates. This file lists each place the kernel
@@ -9,7 +9,9 @@ Capstan, recorded here.
 
 The short version: the kernel was enough. Wave 1 needed one small kernel
 addition (C1) and worked around the rest in a few dozen lines. Wave 2
-(exec and port forwards) added one hook (C9) and closed C6.
+(exec and port forwards) added one hook (C9) and closed C6. Wave 3's
+desktop app (`capstan-app`) added a diff view to `windlass-ui` (C12, the
+"next" of C1) and built the rest from the shell as it was (C13–C17).
 
 ## Changed in the kernel
 
@@ -70,6 +72,24 @@ masks as `P`'s approvals do (test: `a_products_log_masks_as_its_approvals_do`).
 Capstan uses it. The kernel's default (`FileAudit::open`) is unchanged,
 so Dispatcher's and Quarry's logs are byte-identical; they could switch
 when they next touch their audit setup.
+
+### C12 (wave 3): approval cards had nowhere to show a diff
+
+C1 put the diff under the console's prompt; the app shell's cards showed
+only the presenter's labelled lines. An agent's apply on prod is exactly
+the card a user must read before answering.
+
+**Kernel change** (`windlass-ui`): `windlass_ui::diff` classifies a
+unified diff's lines (hunk counts tell a removed `--- x` line from the
+next file's header) and draws them (`diff_view`: additions green,
+removals red, in the mono font, scrolling, at most 2000 lines);
+`ApprovalPresenter::diff` (default `None`) puts one on the card, which
+widens to 520 px; `ui::open_diff_confirm_dialog` is the confirm dialog
+with a diff under its message, used for the app's own apply. Dispatcher's
+and Quarry's presenters don't implement `diff`: their cards and their app
+tests (Dispatcher's 107, Quarry's) are unchanged. Quarry could show a
+statement's before/after or a migration's diff with it; Dispatcher a
+request's edit.
 
 ## Worked around in Capstan
 
@@ -193,6 +213,77 @@ Capstan, `setup` points at `capstan help agents` in its last line
 **Kernel option:** `AppRuntime::agents_guide()` used by the standard
 setup to offer the same skill / AGENTS.md section Dispatcher writes.
 
+### C13 (wave 3): the grid says nothing when a row is picked
+
+`ui::grid` is a model plus a widget; the selection is read on demand
+(`selection`), and gpui-component's `TableEvent::SelectRow` isn't
+re-exported. The resource table must open a row's detail when it's
+clicked.
+
+**Workaround:** the app observes the grid's state entity (`cx.observe`)
+and reads `selection` on every notify, ignoring a row it already shows
+(about 15 lines). After a refresh, `set_data` clears the selection; the
+app selects the shown object's row again.
+
+**Kernel option:** `ui::grid::GridEvent::{RowPicked, CellPicked}`, and a
+`set_data` that keeps the selection when its row's key (a column the app
+names) is still there.
+
+### C14 (wave 3): settings sections are text only
+
+`SettingsSection` is label/value rows and a note. Capstan's settings
+need an "Untag" button per context (user-only `context.tag`).
+
+**Workaround:** `CapstanSettings` is a view that draws the kernel's frame
+(an entity, whose `Reconnect` event the window still subscribes to) and
+then its own "Context tags" list with the buttons.
+
+**Kernel option:** a row action on `SettingsSection` (`row_button(label,
+value, button, id)` emitting `SettingsEvent::Action(id)`).
+
+### C15 (wave 3): no typed-name confirmation
+
+Deleting on a prod context asks for the object's name. The shell has
+`open_confirm_dialog` (one button) and `open_text_dialog` (closes on OK
+whatever was typed).
+
+**Workaround:** the text dialog; a name that doesn't match closes it with
+a warning and deletes nothing.
+
+**Kernel option:** `ui::open_typed_confirm_dialog(title, message,
+expected, confirm, on_confirm)` with the button disabled until the input
+equals `expected`. Quarry's `DROP` on prod would use it too.
+
+### C16 (wave 3): no read-only code or log view
+
+YAML, events, logs and exec output are read-only text. The shell's
+editors (`json_editor`, `plain_editor`) are editable, and YAML
+highlighting needs gpui-component's `tree-sitter-yaml` grammar.
+
+**Workaround:** monospace text in a scrolling `div`, logs cut to their
+newest 3000 lines on screen (the copy has them all); no highlighting.
+
+**Kernel option:** `ui::code_view(id, text, language)`: a virtualized,
+selectable, read-only view (gpui-component's editor with input off), with
+the grammar features an app opts into.
+
+### C17 (wave 3): the confirm dialog's button is always red
+
+`open_confirm_dialog` styles its button `danger`, right for a delete,
+loud for a restart or a scale.
+
+**Workaround:** none; Capstan's confirmations are all for cluster
+changes, so red reads as "careful".
+
+**Kernel option:** a `ConfirmStyle` (primary or danger) argument.
+
+Not kernel friction, Capstan's own: the detail reads the object twice
+(`resource.get` as YAML with events, and as JSON for containers, replicas
+and the revision); `format: both` on `resource.get` would make it one
+call. And the table polls `resource.list` (auto-refresh, every 5 s while
+the window is drawn); kube's `watcher` behind an event stream is the
+brief's "live watch", for later.
+
 ## Not friction
 
 - `policy_rule!` took ten conditions without strain; `Condition::check`
@@ -206,3 +297,8 @@ setup to offer the same skill / AGENTS.md section Dispatcher writes.
 - Wave 2: `EnginePolicy` took the new verbs, rules and grant keys
   (forwards per target) as data and three `match` arms; the policy table
   test needed two new rows and no change to its harness.
+- Wave 3: the app is the shell plus its domain. `AppConnection`,
+  `RuntimeBackend`, the approvals stack, palette, settings frame, status
+  bar, grid, tabs, selects and dialogs were used as they are; the presenter
+  is 100 lines, the connection 90. GPUI tests on the embedded registry
+  over the fake API needed no kernel test support.

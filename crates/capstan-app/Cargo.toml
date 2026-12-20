@@ -1,0 +1,36 @@
+[package]
+name = "capstan-app"
+description = "Capstan's desktop app: a native Kubernetes console on the Windlass app shell (GPUI)"
+# Its own version: Capstan never moves with Dispatcher's releases.
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "capstan-app"
+path = "src/main.rs"
+
+[dependencies]
+# Only the kernel, Capstan's core and external crates: never `dispatcher-*`
+# or `quarry-*`.
+capstan-core = { path = "../capstan-core" }
+futures.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windlass-core = { path = "../windlass-core" }
+windlass-protocol = { path = "../windlass-protocol" }
+windlass-ui = { path = "../windlass-ui" }
+
+[dev-dependencies]
+# The fake Kubernetes API, for the app's tests.
+capstan-core = { path = "../capstan-core", features = ["fake-api"] }
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
