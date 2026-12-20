@@ -191,6 +191,106 @@ pub fn print(action: &str, out: &Value) {
             s(&out["name"]),
             s(&out["summary"])
         ),
+        "pod.exec" => {
+            print!("{}", s(&out["stdout"]));
+            eprint!("{}", s(&out["stderr"]));
+            if out["truncated"] == true {
+                eprintln!("(output cut at 64 KiB)");
+            }
+            if out["timed_out"] == true {
+                eprintln!(
+                    "timed out: the command may still run in pod {}",
+                    s(&out["pod"])
+                );
+            }
+            if out["masked"].as_u64().is_some_and(|n| n > 0) {
+                eprintln!(
+                    "({} Secret value(s) masked; `capstan reveal` shows a Secret)",
+                    s(&out["masked"])
+                );
+            }
+        }
+        "port.forward" => {
+            println!("{}", s(&out["url"]));
+            let again = if out["reused"] == true {
+                " (already running)"
+            } else {
+                ""
+            };
+            eprintln!(
+                "forwarding {} → {} port {} (pod {} port {}){again}",
+                s(&out["address"]),
+                s(&out["target"]),
+                s(&out["port"]),
+                s(&out["pod"]),
+                s(&out["pod_port"])
+            );
+            eprintln!(
+                "id {}: `capstan forwards stop {}` stops it",
+                s(&out["id"]),
+                s(&out["id"])
+            );
+        }
+        "port.list" => {
+            let row = |f: &Value| {
+                vec![
+                    s(&f["id"]),
+                    s(&f["context"]),
+                    s(&f["namespace"]),
+                    format!("{}:{}", s(&f["target"]), s(&f["port"])),
+                    s(&f["url"]),
+                    s(&f["connections"]),
+                    s(&f["started_by"]),
+                    f.get("stopped")
+                        .map(s)
+                        .unwrap_or_else(|| f.get("last_error").map(s).unwrap_or_default()),
+                ]
+            };
+            let columns: Vec<String> = [
+                "ID",
+                "CONTEXT",
+                "NAMESPACE",
+                "TARGET",
+                "LOCAL",
+                "CONNS",
+                "BY",
+                "NOTE",
+            ]
+            .map(str::to_owned)
+            .to_vec();
+            let running: Vec<Vec<String>> = out["forwards"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(row)
+                .collect();
+            if running.is_empty() {
+                eprintln!("no port forwards running");
+            } else {
+                print!("{}", table(&columns, &running));
+            }
+            let stopped: Vec<Vec<String>> = out
+                .get("stopped")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(row)
+                .collect();
+            if !stopped.is_empty() {
+                println!("\nStopped:");
+                print!("{}", table(&columns, &stopped));
+            }
+        }
+        "port.stop" => {
+            for f in out["stopped"].as_array().into_iter().flatten() {
+                println!(
+                    "stopped {} ({}:{})",
+                    s(&f["id"]),
+                    s(&f["target"]),
+                    s(&f["port"])
+                );
+            }
+        }
         _ => println!("{}", serde_json::to_string_pretty(out).unwrap_or_default()),
     }
 }

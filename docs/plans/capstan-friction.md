@@ -1,4 +1,4 @@
-# Capstan: kernel friction (wave 1)
+# Capstan: kernel friction (waves 1 and 2)
 
 Capstan is the third app on the Windlass kernel (`docs/plans/capstan.md`),
 built only on `windlass-*` crates. This file lists each place the kernel
@@ -7,8 +7,9 @@ The rule for this wave: a kernel change only when it is generic and
 Dispatcher and Quarry stay byte-identical; otherwise a workaround in
 Capstan, recorded here.
 
-The short version: the kernel was enough. Capstan needed one small kernel
-addition (C1) and worked around the rest in a few dozen lines.
+The short version: the kernel was enough. Wave 1 needed one small kernel
+addition (C1) and worked around the rest in a few dozen lines. Wave 2
+(exec and port forwards) added one hook (C9) and closed C6.
 
 ## Changed in the kernel
 
@@ -33,6 +34,43 @@ byte-identical (their test suites pass unchanged).
 `ApprovalPresenter`) could show the same field as a scrollable diff, for
 Capstan's wave 3 app.
 
+### C9 (wave 2): work that isn't a job had no way to keep the daemon busy
+
+A port forward must return its local URL at once and then keep running
+until it is stopped. A kernel job is an invocation that ends with a
+result (`JobState::Succeeded(value)`), and MCP and the CLI wait for an
+action's output, so a forward can't be a job. The daemon counts jobs,
+approvals and `DaemonApp::busy`, but Capstan's daemon is the kernel's
+`RegistryApp`, which had no `busy` of its own: a running forward wouldn't
+have kept an idle daemon from exiting (or a newer build from replacing
+it), taking the forward with it.
+
+**Kernel change:** `windlass_core::action::BackgroundWork`, a registry
+service wrapping a cheap probe (`Fn() -> Vec<String>`, one phrase per
+piece of work), and `RegistryApp`'s `DaemonApp::busy` (both with and
+without `mcp-http`) reports it. Capstan installs one over its
+`Forwards`. An app that doesn't install it is as busy as before:
+Dispatcher has its own `DaemonApp`, Quarry and Notes install none (tests:
+`background_work_is_busy`, and Capstan's e2e test of a 1-second idle
+daemon that stays up while a forward runs and exits once it stops).
+
+**Next:** `daemon status` could list the busy reasons (it shows clients
+and jobs today); a forward is only visible through `port.list`.
+
+### C6 (wave 2): the audit log needs the product's redaction by hand
+
+Fixed. Wave 1 noted that `FileAudit::open(path)` masks with the kernel's
+`redact_action_input`, so an app overriding `Product::redact_input` had
+to remember `.redact(P::redact_input)`. Wave 2 made that matter more:
+`pod.exec`'s stdin and command are masked only by Capstan's
+`redact_input`.
+
+**Kernel change:** `FileAudit::for_product::<P>(path)`, a builder that
+masks as `P`'s approvals do (test: `a_products_log_masks_as_its_approvals_do`).
+Capstan uses it. The kernel's default (`FileAudit::open`) is unchanged,
+so Dispatcher's and Quarry's logs are byte-identical; they could switch
+when they next touch their audit setup.
+
 ## Worked around in Capstan
 
 ### C2: resolvers that need to await
@@ -47,6 +85,12 @@ selector delete, the revisions for `rollout.undo`), so it implements
 **Kernel option:** `ResolveAsync(F)` for `F: Fn(&ResolveContext, &Value)
 -> BoxFuture<Result<TargetCheck, ActionError>>`, or an `async fn` helper.
 Small; worth it once a second app needs it.
+
+**Wave 2:** left as is. `pod.exec` and `port.forward` reuse the same
+hand-written resolver, so it is still 15 lines in one place, and a
+closure returning a future that borrows its arguments needs a
+higher-ranked bound that makes the helper's signature harder to read than
+the impl it replaces.
 
 ### C3: the daemon's environment is the one that started it
 
@@ -96,19 +140,12 @@ and the handlers check `caller().acts_for_user()` themselves.
 before the policy (like `approval.*` is today) and hidden from MCP by
 default.
 
-### C6: the audit log needs the product's redaction by hand
-
-`FileAudit::open(path)` masks with the kernel's `redact_action_input`,
-not with `Product::redact_input`; an app that overrides `redact_input`
-must remember `FileAudit::builder(path).redact(P::redact_input)`.
-Forgetting it would put a Secret manifest's values in Capstan's audit log
-(the approval prompts do use the product's).
-
-**Workaround:** Capstan builds its audit log with `.redact(Capstan::
-redact_input)`; a test checks the audit line of a Secret diff has no value.
-
-**Kernel option:** `FileAudit::for_product::<P>(path)`, or make the
-standard commands' audit helper take the product.
+**Wave 2:** left as is. It is generic, but not small: `ActionSpec` is
+built by hand in several kernel crates (the MCP client's runtime actions,
+the schema export), its JSON is in every app's generated reference, and
+the MCP catalog would need a new default. Wave 2 added no user-only
+action (`exec -it` is a CLI refusal), so the workaround still covers two
+actions.
 
 ### C7: the e2e sandbox is copied
 
@@ -134,6 +171,28 @@ and the field shows up, unused, in its generated reference.
 **Kernel option:** document the field as "for apps with workspaces", or
 let an app's `register_policy_actions` call say it has none.
 
+### C10 (wave 2): `help <topic>` is each app's own
+
+Dispatcher has `dispatch help agents`; Capstan wanted `capstan help
+agents`. clap's built-in `help` subcommand takes only command names, so
+Capstan turns it off (`disable_help_subcommand`) and adds a `Help { topic
+}` command that prints its guide or walks `commands::command` for a
+command's help (about 25 lines), as Dispatcher did in its own CLI.
+
+**Kernel option:** a standard `help [TOPIC|COMMAND...]` in `windlass-cli`'s
+`StandardCommand`, with topics an `AppRuntime` method returns (`agents` →
+the guide text), so every app's agent guide is found the same way.
+
+### C11 (wave 2): the setup command can't install a guide
+
+`capstan setup` (the kernel's) writes MCP configs only. Dispatcher's
+setup also installs a skill and an AGENTS.md section from its guide. For
+Capstan, `setup` points at `capstan help agents` in its last line
+(`AppRuntime::setup_next_steps`).
+
+**Kernel option:** `AppRuntime::agents_guide()` used by the standard
+setup to offer the same skill / AGENTS.md section Dispatcher writes.
+
 ## Not friction
 
 - `policy_rule!` took ten conditions without strain; `Condition::check`
@@ -144,3 +203,6 @@ let an app's `register_policy_actions` call say it has none.
 - `approved_target` made "the context was repointed while waiting" a
   three-line check.
 - The mesh, MCP over HTTP and `docs export` were one line each.
+- Wave 2: `EnginePolicy` took the new verbs, rules and grant keys
+  (forwards per target) as data and three `match` arms; the policy table
+  test needed two new rows and no change to its harness.

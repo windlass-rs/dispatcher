@@ -13,24 +13,35 @@ publish = false
 default = []
 # A small in-memory Kubernetes API server (axum) for tests: enough of the
 # API for Capstan's actions, never a real cluster.
-fake-api = ["dep:axum", "tokio/net", "tokio/rt-multi-thread"]
+fake-api = [
+    "dep:axum",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:tokio-tungstenite",
+    "tokio/net",
+    "tokio/rt-multi-thread",
+]
 
 [dependencies]
 # Only the kernel and external crates: never `dispatcher-*` or `quarry-*`.
 windlass-core = { path = "../windlass-core" }
 windlass-protocol = { path = "../windlass-protocol" }
 axum = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true, features = ["tokio"] }
+tokio-tungstenite = { workspace = true, optional = true }
 base64.workspace = true
 futures.workspace = true
 k8s-openapi.workspace = true
-kube.workspace = true
+# `ws`: exec and port-forward streams.
+kube = { workspace = true, features = ["ws"] }
 schemars.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
 similar.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "sync"] }
+tokio = { workspace = true, features = ["rt", "time", "sync", "net", "io-util", "macros"] }
 toml.workspace = true
 toml_edit.workspace = true
 tracing.workspace = true

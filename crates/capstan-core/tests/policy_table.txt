@@ -12,6 +12,8 @@ kind-dev        default      delete       allow           ask             ask
 kind-dev        default      delete-many  allow           ask-always      ask-always
 kind-dev        default      reveal       allow           deny            deny
 kind-dev        default      tag          allow           deny            deny
+kind-dev        default      exec         allow           ask-always      ask-always
+kind-dev        default      forward      allow           ask             ask
 kind-dev        kube-system  list         allow           allow           allow
 kind-dev        kube-system  get          fail:not_found  fail:not_found  fail:not_found
 kind-dev        kube-system  events       allow           allow           allow
@@ -26,6 +28,8 @@ kind-dev        kube-system  delete       fail:not_found  deny            deny
 kind-dev        kube-system  delete-many  allow           deny            deny
 kind-dev        kube-system  reveal       fail:not_found  deny            deny
 kind-dev        kube-system  tag          allow           deny            deny
+kind-dev        kube-system  exec         fail:not_found  deny            deny
+kind-dev        kube-system  forward      fail:not_found  deny            deny
 shop            default      list         allow           allow           allow
 shop            default      get          allow           allow           allow
 shop            default      events       allow           allow           allow
@@ -40,6 +44,8 @@ shop            default      delete       allow           deny            deny
 shop            default      delete-many  allow           deny            deny
 shop            default      reveal       allow           deny            deny
 shop            default      tag          allow           deny            deny
+shop            default      exec         allow           deny            deny
+shop            default      forward      allow           ask-always      ask-always
 shop            kube-system  list         allow           allow           allow
 shop            kube-system  get          fail:not_found  fail:not_found  fail:not_found
 shop            kube-system  events       allow           allow           allow
@@ -54,6 +60,8 @@ shop            kube-system  delete       fail:not_found  deny            deny
 shop            kube-system  delete-many  allow           deny            deny
 shop            kube-system  reveal       fail:not_found  deny            deny
 shop            kube-system  tag          allow           deny            deny
+shop            kube-system  exec         fail:not_found  deny            deny
+shop            kube-system  forward      fail:not_found  deny            deny
 eks-production  default      list         allow           allow           allow
 eks-production  default      get          allow           allow           allow
 eks-production  default      events       allow           allow           allow
@@ -68,6 +76,8 @@ eks-production  default      delete       allow           deny            deny
 eks-production  default      delete-many  allow           deny            deny
 eks-production  default      reveal       allow           deny            deny
 eks-production  default      tag          allow           deny            deny
+eks-production  default      exec         allow           deny            deny
+eks-production  default      forward      allow           ask-always      ask-always
 eks-production  kube-system  list         allow           allow           allow
 eks-production  kube-system  get          fail:not_found  fail:not_found  fail:not_found
 eks-production  kube-system  events       allow           allow           allow
@@ -82,3 +92,5 @@ eks-production  kube-system  delete       fail:not_found  deny            deny
 eks-production  kube-system  delete-many  allow           deny            deny
 eks-production  kube-system  reveal       fail:not_found  deny            deny
 eks-production  kube-system  tag          allow           deny            deny
+eks-production  kube-system  exec         fail:not_found  deny            deny
+eks-production  kube-system  forward      fail:not_found  deny            deny

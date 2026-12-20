@@ -37,7 +37,7 @@ pub fn register(
         .register(WorkloadScale)?
         .register(WorkloadRestart)?
         .register(RolloutUndo)?;
-    Ok(())
+    crate::pod_actions::register(builder)
 }
 
 macro_rules! run {
@@ -48,7 +48,7 @@ macro_rules! run {
 
 /// The context of a call, checked against what an agent's call was
 /// decided on.
-async fn open(cx: &ActionContext, context: &str) -> Result<Conn, ActionError> {
+pub(crate) async fn open(cx: &ActionContext, context: &str) -> Result<Conn, ActionError> {
     let clusters = cx.service::<Clusters>()?;
     let conn = Conn::open(&clusters, context).await?;
     check_approved(cx, &conn.info)?;
@@ -76,7 +76,7 @@ pub struct On {
 }
 
 impl On {
-    fn namespace<'a>(&'a self, conn: &'a Conn) -> &'a str {
+    pub(crate) fn namespace<'a>(&'a self, conn: &'a Conn) -> &'a str {
         self.namespace
             .as_deref()
             .unwrap_or_else(|| conn.info.default_namespace())
@@ -139,7 +139,7 @@ pub struct ContextListOutput {
     pub config_error: Option<String>,
 }
 
-fn context_row(
+pub(crate) fn context_row(
     info: &crate::clusters::ContextInfo,
     file: &Result<crate::config::ConfigFile, String>,
 ) -> ContextRow {

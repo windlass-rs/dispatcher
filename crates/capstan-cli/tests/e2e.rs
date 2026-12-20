@@ -80,6 +80,14 @@ impl Sandbox {
             "metadata": { "name": "cfg", "namespace": "default" },
             "data": { "mode": "fast" },
         }));
+        self.fake.put(json!({
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": { "name": "api-1", "namespace": "default", "labels": { "app": "api" } },
+            "spec": { "containers": [{ "name": "api", "image": "api:1.1",
+                "ports": [{ "containerPort": 8080 }],
+                "env": [{ "name": "DB_PASSWORD", "valueFrom": { "secretKeyRef": { "name": "db", "key": "password" } } }] }] },
+            "status": { "phase": "Running" },
+        }));
     }
 
     /// `capstan --socket <socket>` as the user.
@@ -496,10 +504,10 @@ impl Drop for Mcp {
     }
 }
 
-/// An MCP client, through the daemon `capstan mcp` starts: the 6 core
+/// An MCP client, through the daemon `capstan mcp` starts: the 7 core
 /// tools, masked Secrets, no reveal, and a prod delete denied.
 #[test]
-fn mcp_offers_six_core_tools_and_masks_secrets() {
+fn mcp_offers_seven_core_tools_and_masks_secrets() {
     let s = Sandbox::new();
     let mut cmd = s.capstan();
     cmd.arg("mcp");
@@ -525,8 +533,9 @@ fn mcp_offers_six_core_tools_and_masks_secrets() {
         [
             "context.list",
             "log.read",
+            "port.forward",
+            "port.stop",
             "resource.apply",
-            "resource.diff",
             "resource.get",
             "resource.list"
         ]
@@ -570,6 +579,14 @@ fn mcp_offers_six_core_tools_and_masks_secrets() {
     let (err, out) = mcp.tool(6, "resource.apply", json!({ "context": "kind-dev", "namespace": "kube-system", "manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n" }));
     assert!(err);
     assert!(out.to_string().contains("protected"), "{out}");
+    // A forward asks the user: nobody watches here, so it is refused.
+    let (err, out) = mcp.tool(
+        7,
+        "port.forward",
+        json!({ "context": "kind-dev", "name": "api-1" }),
+    );
+    assert!(err, "{out}");
+    assert!(out.to_string().contains("approval"), "{out}");
 
     // The calls ran in the daemon, as the MCP client.
     assert_eq!(s.json(&["daemon", "status"])["running"], true);
@@ -580,5 +597,205 @@ fn mcp_offers_six_core_tools_and_masks_secrets() {
     assert!(
         !audit.contains("hunter2") && !audit.contains("token-"),
         "{audit}"
+    );
+}
+
+/// An HTTP GET through a local address: the response's text.
+fn http_get(address: &str) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut stream = std::net::TcpStream::connect(address)?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")?;
+    let mut text = String::new();
+    stream.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// `capstan exec`: the command's output, its exit code, Secret values
+/// masked; for an agent it asks every time, and never on prod.
+#[test]
+fn exec_runs_commands_and_asks_agents_every_time() {
+    let s = Sandbox::new();
+    let out = s.ok(s
+        .capstan()
+        .args(["--no-daemon", "exec", "api-1", "--", "echo", "hi", "there"]));
+    assert_eq!(text(&out).0, "hi there\n");
+    let out = s
+        .capstan()
+        .args([
+            "--no-daemon",
+            "exec",
+            "deployment/api",
+            "--",
+            "fail",
+            "nope",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{:?}", text(&out));
+    assert!(text(&out).1.ends_with("\nnope\n"), "{:?}", text(&out));
+    let out = s
+        .capstan()
+        .args(["--no-daemon", "exec", "api-1", "--", "exit", "7"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(7), "{:?}", text(&out));
+    let out = s.ok(s
+        .capstan()
+        .args(["--no-daemon", "exec", "api-1", "--", "env"]));
+    let (stdout, stderr) = text(&out);
+    assert!(
+        stdout.contains("DB_PASSWORD=••••") && !stdout.contains("hunter2"),
+        "{stdout}"
+    );
+    assert!(stderr.contains("masked"), "{stderr}");
+    let out = s
+        .capstan()
+        .args(["--no-daemon", "exec", "-it", "api-1", "--", "sh"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        text(&out).1.contains("kubectl exec -it"),
+        "{:?}",
+        text(&out)
+    );
+
+    // An agent: never on prod; elsewhere it waits for the user, each time.
+    let out = s
+        .agent()
+        .args(["--context", "shop", "exec", "api-1", "--", "ls"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{:?}", text(&out));
+    assert!(text(&out).1.contains("capstan exec"), "{:?}", text(&out));
+    let mut watcher = s.daemon_and_watcher();
+    let agent = s
+        .agent()
+        .args([
+            "--context",
+            "kind-dev",
+            "exec",
+            "api-1",
+            "--",
+            "sh",
+            "-c",
+            "mysql --password=hunter2",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pending = s.pending();
+    assert_eq!(pending["action"], "pod.exec");
+    assert_eq!(pending["context"]["rule"], "builtin:exec");
+    assert_eq!(pending["grantable"], false);
+    let summary = pending["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("run a command in pod/api-1") && summary.contains("--password=••••"),
+        "{summary}"
+    );
+    assert!(!pending.to_string().contains("hunter2"), "{pending}");
+    let id = pending["approval_id"].as_str().unwrap();
+    s.ok(s.capstan().args(["approvals", "allow", id]));
+    let out = agent.wait_with_output().unwrap();
+    // The fake has no `sh`: the command ran, and failed, in the pod.
+    assert_eq!(out.status.code(), Some(1), "{:?}", text(&out));
+    assert!(
+        text(&out).1.contains("executable file not found"),
+        "{:?}",
+        text(&out)
+    );
+    let audit = wait_for("the audit line", || {
+        Some(s.audit()).filter(|a| a.contains("pod.exec"))
+    });
+    assert!(!audit.contains("hunter2"), "{audit}");
+    let _ = watcher.kill();
+    let _ = watcher.wait();
+}
+
+/// `capstan forward` starts the daemon and leaves the forward there: it
+/// outlives the command, keeps the daemon from exiting idle, and stops
+/// with `capstan forwards stop`.
+#[test]
+fn a_forward_outlives_the_command_and_keeps_the_daemon() {
+    let s = Sandbox::new();
+    s.ok(s.capstan().args(["daemon", "start", "--idle-timeout", "1"]));
+    let out = s.ok(s.capstan().args(["forward", "deployment/api"]));
+    let (stdout, stderr) = text(&out);
+    let url = stdout.trim().to_owned();
+    assert!(url.starts_with("http://127.0.0.1:"), "{stdout}");
+    assert!(
+        stderr.contains("→ deployment/api port 8080 (pod api-1 port 8080)"),
+        "{stderr}"
+    );
+    let address = url.trim_start_matches("http://").to_owned();
+    let page = http_get(&address).unwrap();
+    assert!(page.contains("hello from api-1:8080"), "{page}");
+
+    // The command is gone, the forward isn't, and the idle daemon stays.
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        windlass_daemon::lock_holder(&s.socket).is_some(),
+        "the daemon exited"
+    );
+    assert!(http_get(&address).unwrap().contains("hello from api-1"));
+    let list = s.json(&["forwards"]);
+    let forward = &list["forwards"][0];
+    assert_eq!(
+        (forward["target"].as_str(), forward["connections"].as_u64()),
+        (Some("deployment/api"), Some(2)),
+        "{list}"
+    );
+    let out = s.ok(s.capstan().args(["forwards"]));
+    assert!(
+        text(&out).0.contains("deployment/api:8080"),
+        "{:?}",
+        text(&out)
+    );
+
+    // Asked again: the same one.
+    let again = s.json(&["forward", "deployment/api", "8080"]);
+    assert_eq!(
+        (again["id"].clone(), again["reused"].clone()),
+        (forward["id"].clone(), json!(true))
+    );
+
+    let id = forward["id"].as_str().unwrap();
+    let out = s.ok(s.capstan().args(["forwards", "stop", id]));
+    assert_eq!(
+        text(&out).0,
+        format!("stopped {id} (deployment/api:8080)\n")
+    );
+    assert!(http_get(&address).is_err());
+    // Nothing keeps it now: the daemon exits idle.
+    wait_for("the idle daemon to exit", || {
+        windlass_daemon::lock_holder(&s.socket)
+            .is_none()
+            .then_some(())
+    });
+}
+
+/// `capstan help agents`: the guide; `help COMMAND`: its help.
+#[test]
+fn help_agents_prints_the_guide() {
+    let s = Sandbox::new();
+    let out = s.ok(s.capstan().args(["help", "agents"]));
+    let guide = text(&out).0;
+    assert!(
+        guide.starts_with("# capstan: Kubernetes for coding agents"),
+        "{guide}"
+    );
+    assert!(
+        guide.contains("--dry-run") && guide.contains("PROD"),
+        "{guide}"
+    );
+    let out = s.ok(s.capstan().args(["help", "forward"]));
+    assert!(text(&out).0.contains("[LOCAL:]PORT"), "{:?}", text(&out));
+    let out = s.ok(s.capstan().arg("--help"));
+    assert!(
+        text(&out).0.contains("capstan help agents"),
+        "{:?}",
+        text(&out)
     );
 }

@@ -1,0 +1,48 @@
+# capstan: Kubernetes for coding agents
+
+Use `capstan` to look at and change the user's Kubernetes clusters. It never prompts you;
+the user answers approvals in their own terminal. Always name the context: agents get no
+default (`--context CONTEXT`, or `context` in MCP).
+
+Look first (free, no approval):
+  capstan contexts                                      # contexts, which are PROD, protected namespaces
+  capstan --context kind-dev get pods [-A] [-l app=api]
+  capstan --context kind-dev get deploy api [-o json]   # YAML; Secret values are always ••••
+  capstan --context kind-dev describe deploy api        # the object and its events
+  capstan --context kind-dev logs deployment/api --since 10m --grep error
+  capstan --context kind-dev events --for deployment/api
+  capstan --context kind-dev forwards                   # running port forwards
+On a PROD context, `logs` asks the user first (logs can hold secrets).
+
+Dry-run first, then change (asks the user, with the diff):
+  capstan --context kind-dev apply -f deploy.yaml --dry-run    # the diff; changes nothing; free
+  capstan --context kind-dev apply -f deploy.yaml              # asks, showing that diff
+  capstan --context kind-dev scale deployment api --replicas 2 # asks: replicas 3 → 2
+  capstan --context kind-dev restart deployment api | undo api | delete cm old-config
+Show the user the dry-run's diff before you apply. "Allow for session" covers the same verb
+on the same context; on PROD every change asks every time.
+
+Commands in pods and port forwards:
+  capstan --context kind-dev exec deployment/api -- ls -la /app     # asks every time
+  capstan --context kind-dev exec api-7d9f -c app -- sh -c 'ps aux | grep node'
+  capstan --context kind-dev forward svc/api 8080:80                # asks; prints the local URL
+  capstan forwards stop ID                                          # free
+exec is non-interactive: no TTY, 30 s by default (--timeout, at most 10m), each stream cut at
+64 KiB, Secret values masked in the output; your stdin is never written to the audit log.
+A forward binds 127.0.0.1 only and runs in the daemon until stopped, its pod goes away, or
+30 min without a connection (--idle-timeout). Reuse a running forward: asking again returns it.
+
+Never, for agents (denied, whatever you try):
+  - deleting anything or running `exec` on a PROD context (the user can, in their terminal);
+  - any change, exec or forward in a protected namespace (kube-system, kube-public,
+    kube-node-lease and the user's list in capstan.toml); a dry run there is fine;
+  - Secret values (`capstan reveal` is the user's), tagging contexts (`capstan tag`), the
+    approval rules, answering approvals.
+A denial is final: don't route around it (no kubectl, no other context). Exit 3 means nobody
+could answer: ask the user to run `capstan approvals watch` (with `capstan daemon start`), then
+retry. Kubernetes RBAC still applies: a 403 is the cluster's answer, not Capstan's.
+
+Output: text by default; --json prints the action's JSON. Exit 0 ok · 1 failed (exec: the
+command's own exit code) · 2 usage · 3 needs the user.
+MCP: `capstan mcp config --client claude-code|codex|grok|cursor|vscode` (7 core tools; `--tools
+core,ops` adds exec, delete, scale, restart, undo, diff, events, port.list).

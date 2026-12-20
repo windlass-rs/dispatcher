@@ -5,10 +5,11 @@
 //! It serves the built-in kinds ([`crate::kinds::BUILTIN`]): list (label
 //! selectors `a=b` and `a!=b`), get, server-side apply and merge patches
 //! (a recursive merge; `dryRun=All` stores nothing), replace, delete, the
-//! `scale` subresource, pod logs (`tailLines`, `previous`) and `/version`.
-//! Every request is recorded ([`FakeApi::requests`]). It is not a
-//! conformance-grade server: apply merges rather than tracking field
-//! owners.
+//! `scale` subresource, pod logs (`tailLines`, `previous`) and `/version`,
+//! and over WebSockets (the channel protocols kube speaks) `exec` and
+//! `portforward` ([`stream`]). Every request is recorded
+//! ([`FakeApi::requests`]). It is not a conformance-grade server: apply
+//! merges rather than tracking field owners.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
@@ -22,6 +23,8 @@ use axum::response::Response;
 use serde_json::{Map, Value, json};
 
 use crate::kinds::{BUILTIN, KindDef};
+
+mod stream;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
@@ -433,7 +436,10 @@ fn merge(base: &mut Value, patch: &Value, nulls_delete: bool) {
     }
 }
 
-async fn handle(State(state): State<Shared>, req: Request) -> Response {
+async fn handle(State(state): State<Shared>, mut req: Request) -> Response {
+    if req.headers().contains_key(header::SEC_WEBSOCKET_KEY) {
+        return stream::upgrade(&state, &mut req);
+    }
     let method = req.method().clone();
     let uri = req.uri().clone();
     let content_type = req
