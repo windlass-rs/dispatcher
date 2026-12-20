@@ -46,7 +46,10 @@ The policy is checked in a fixed order, and the first rule that matches decides:
    this.
 2. **Your rules**, from `policy.toml`, top to bottom. They match on caller, action and,
    for sends, the resolved host, environment and method: for example "allow reads to
-   `api.example.com` in `prod`" or "deny `DELETE` anywhere in `prod`".
+   `api.example.com` in `prod`" or "deny `DELETE` anywhere in `prod`". If the file
+   can't be read or parsed, a typo in a `deny` rule doesn't quietly drop your rules:
+   every agent and MCP call asks, saying the file is invalid and why, until you fix it.
+   Your own calls from the app and the CLI keep working.
 3. **Built-in rules.** Sends to loopback and private addresses, `*.local` and `*.test`
    hosts, and sends in the `local`, `dev` and `test` environments are allowed, as are
    read-only actions. Everything else asks.

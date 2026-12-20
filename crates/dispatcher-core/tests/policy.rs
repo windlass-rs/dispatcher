@@ -380,14 +380,48 @@ fn user_file_changes_apply_without_a_restart() {
     )
     .unwrap();
     assert_eq!(check(&reg, &policy, send.clone()), Decision::Allow);
-    // A broken edit keeps the last good rules and reports why.
+    // A broken edit doesn't keep the old rules (the user meant to change
+    // them) nor drop to none (a typoed deny would fail open): every agent
+    // call asks, saying why.
     fs::write(
         &path,
         "[[rule]]\nhost = \"api.example.com:443\"\ndecision = \"deny\"\n",
     )
     .unwrap();
-    assert_eq!(check(&reg, &policy, send.clone()), Decision::Allow);
+    let asked = check(&reg, &policy, send.clone());
+    let ask = asked.clone().into_ask().expect("an invalid file asks");
+    let context = ask.context.unwrap();
+    assert_eq!(context.rule, "user:invalid-file");
+    assert!(
+        context.reason.starts_with("your policy file is invalid"),
+        "{}",
+        context.reason
+    );
+    assert!(
+        ask.prompt.contains("your policy file is invalid"),
+        "{}",
+        ask.prompt
+    );
     assert!(svc.load_error().unwrap().contains("ports"));
+    // Even a local send, which the built-in rules allow, asks.
+    assert_eq!(
+        decision_of(&check(&reg, &policy, inline("http://localhost:3000/"))),
+        '?'
+    );
+    // The user's own clients are unaffected.
+    let spec = reg.spec("request.send").unwrap();
+    let ui = Caller::Ui {
+        client: "window".into(),
+    };
+    assert_eq!(policy.check(&ui, &spec, &send), Decision::Allow);
+    // Fixed, the rules apply again.
+    fs::write(
+        &path,
+        "[[rule]]\nhost = \"api.example.com\"\ndecision = \"deny\"\n",
+    )
+    .unwrap();
+    assert_eq!(decision_of(&check(&reg, &policy, send.clone())), 'd');
+    assert!(svc.load_error().is_none());
     fs::remove_file(&path).unwrap();
     assert_eq!(decision_of(&check(&reg, &policy, send)), '?');
 }

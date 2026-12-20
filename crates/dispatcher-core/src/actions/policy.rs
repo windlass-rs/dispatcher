@@ -86,7 +86,9 @@ pub struct ListRulesOutput {
     /// The user's policy file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Why the user's file is refused (its last good rules still apply).
+    /// Why the user's file can't be used: while it is invalid, `rules`
+    /// lists in its place `user:invalid-file`, which asks agents and MCP
+    /// clients for everything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// The workspace policy file whose rules are listed.

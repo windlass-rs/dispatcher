@@ -232,7 +232,10 @@ async fn list(backend: &dyn Backend, args: &ListArgs) -> anyhow::Result<Code> {
     );
     if let Some(e) = &out.error {
         let r = style(AnsiColor::Red);
-        println!("{r}the policy file is refused (its previous rules apply): {e}{r:#}");
+        println!(
+            "{r}the policy file is invalid, so agents and MCP clients are asked for everything \
+             until you fix it: {e}{r:#}"
+        );
     }
     if let Some(path) = &out.workspace_path {
         println!("{d}workspace rules: {path} (can only make decisions stricter){d:#}");

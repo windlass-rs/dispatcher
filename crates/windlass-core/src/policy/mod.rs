@@ -12,6 +12,11 @@
 //! 3. [`RuleSource::Builtin`]: the product's defaults, ending with a rule
 //!    that matches everything.
 //!
+//! A user's policy file that can't be read or parsed fails closed: it
+//! stands for one rule, [`INVALID_FILE_RULE`], asking for everything (see
+//! [`PolicyEngine::with_file`]). The fixed rules still come first, so
+//! their denials stay denials, and the user's own clients are unaffected.
+//!
 //! A workspace's committed policy file is evaluated on its own (first
 //! match wins there too) and can only make the result stricter: the final
 //! decision is the stricter of the two (`deny` > `ask` > `allow`).
@@ -134,6 +139,51 @@ impl<R: Rule> Default for Loaded<R> {
     }
 }
 
+/// The id of the rule an invalid policy file stands for: one rule asking
+/// for everything, `user:invalid-file` for the user's file and
+/// `workspace:invalid-file` for a workspace's.
+pub const INVALID_FILE_RULE: &str = "invalid-file";
+
+/// What an invalid policy file stands for: one rule, with `source`, asking
+/// for everything with `note` as its reason, and default settings.
+fn invalid_file<R: Rule>(source: RuleSource, note: String) -> PolicyFile<R> {
+    let rule = file::catch_all::<R>(INVALID_FILE_RULE, note, RuleDecision::Ask);
+    // A rule with only an id, a note and a decision always compiles; if a
+    // product's rule type refused it anyway, no user rules would apply and
+    // its built-in rules would decide, as for a missing file.
+    let rules = CompiledRule::compile(rule, source, 1)
+        .map(|r| vec![r])
+        .unwrap_or_default();
+    PolicyFile {
+        settings: PolicySettings::default(),
+        rules,
+    }
+}
+
+/// The reason an invalid user policy file gives on every call it asks for,
+/// on one line.
+fn invalid_user_file_reason(error: &str) -> String {
+    format!(
+        "your policy file is invalid, so agents are asked for everything until you fix it: {}",
+        one_line(error)
+    )
+}
+
+/// `error` on one line: a TOML error's source excerpt (`  |`, `2 | when =
+/// 1`, `  | ^^^^`) dropped, its other lines joined with `: `.
+fn one_line(error: &str) -> String {
+    let excerpt = |line: &str| {
+        let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        rest.trim_start().starts_with('|')
+    };
+    error
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !excerpt(line))
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
 fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
@@ -234,9 +284,16 @@ impl<R: Rule> PolicyEngine<R> {
     }
 
     /// The user's policy file at `path`, read now and again whenever it
-    /// changes. A missing file means no user rules. A file that doesn't
-    /// parse keeps the last good rules (none at first) and reports the
-    /// error in [`load_error`](Self::load_error).
+    /// changes. A missing file means no user rules.
+    ///
+    /// A file that can't be read or parsed fails closed: in place of its
+    /// rules there is one, `user:`[`INVALID_FILE_RULE`], asking for
+    /// everything with the error as its reason, and its `[approvals]` are
+    /// the defaults. The fixed rules still come first (their denials stay
+    /// denials) and the user's own clients still run anything. A file that
+    /// was valid and then broke does the same rather than keep its old
+    /// rules: the user meant to change them. The error is in
+    /// [`load_error`](Self::load_error) and logged once per change.
     pub fn with_file(self, path: impl Into<PathBuf>) -> Self {
         let this = self.with_user(Loaded::default(), Some(path.into()));
         this.refresh_user();
@@ -274,28 +331,41 @@ impl<R: Rule> PolicyEngine<R> {
         user.checked = true;
         match PolicyFile::load(path, RuleSource::User) {
             Ok(file) => {
+                if user.error.is_some() {
+                    tracing::info!(path = %path.display(), "the approval policy file is valid again");
+                }
                 user.file = file;
                 user.error = None;
             }
-            Err(e) => user.error = Some(e.to_string()),
+            Err(e) => {
+                let error = e.to_string();
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %error,
+                    "the approval policy file is invalid: agents are asked for everything until it is fixed"
+                );
+                user.file = invalid_file(RuleSource::User, invalid_user_file_reason(&error));
+                user.error = Some(error);
+            }
         }
         user.stamp = now;
     }
 
-    /// Why the user's file was last refused, if it was (its previous rules
-    /// still apply).
+    /// Why the user's file can't be used, if it can't (one rule asking for
+    /// everything stands for it; see [`with_file`](Self::with_file)).
     pub fn load_error(&self) -> Option<String> {
         self.refresh_user();
         lock(&self.user).error.clone()
     }
 
-    /// `[approvals]` of the user's file.
+    /// `[approvals]` of the user's file (the defaults while it is invalid).
     pub fn settings(&self) -> PolicySettings {
         self.refresh_user();
         lock(&self.user).file.settings
     }
 
-    /// The user's rules, in order.
+    /// The user's rules, in order: while the file is invalid, the one rule
+    /// asking for everything that stands for it.
     pub fn user_rules(&self) -> Vec<CompiledRule<R>> {
         self.refresh_user();
         lock(&self.user).file.rules.clone()
@@ -326,25 +396,15 @@ impl<R: Rule> PolicyEngine<R> {
                     file,
                     error: None,
                 },
-                Err(e) => {
-                    let rule = file::catch_all::<R>(
-                        "invalid-file",
+                Err(e) => Loaded {
+                    checked: true,
+                    stamp: now,
+                    file: invalid_file(
+                        RuleSource::Workspace,
                         format!("the workspace policy file is invalid ({e})"),
-                        RuleDecision::Ask,
-                    );
-                    let rules = CompiledRule::compile(rule, RuleSource::Workspace, 1)
-                        .map(|r| vec![r])
-                        .unwrap_or_default();
-                    Loaded {
-                        checked: true,
-                        stamp: now,
-                        file: PolicyFile {
-                            settings: PolicySettings::default(),
-                            rules,
-                        },
-                        error: Some(e.to_string()),
-                    }
-                }
+                    ),
+                    error: Some(e.to_string()),
+                },
             };
         }
         entry.file.rules.clone()
@@ -442,7 +502,9 @@ impl<R: Rule> PolicyEngine<R> {
     }
 
     /// Whether the rules let `caller` run `action` (with `effect`) on
-    /// `target` without being denied: an `ask` counts as allowed.
+    /// `target` without being denied: an `ask` counts as allowed, except
+    /// the one an invalid user policy file stands for (its deny rules may
+    /// have meant to hide `target`, so nothing is shown until it's fixed).
     pub fn allows(
         &self,
         caller: &Caller,
@@ -456,7 +518,16 @@ impl<R: Rule> PolicyEngine<R> {
             effect,
             target,
         };
-        self.evaluate(&subject, None).decision != RuleDecision::Deny
+        let evaluation = self.evaluate(&subject, None);
+        evaluation.decision != RuleDecision::Deny && !self.decided_by_invalid_user_file(&evaluation)
+    }
+
+    /// Whether `evaluation` was decided by the rule an invalid user policy
+    /// file stands for.
+    fn decided_by_invalid_user_file(&self, evaluation: &Evaluation) -> bool {
+        evaluation.source == RuleSource::User
+            && evaluation.rule == format!("{}:{INVALID_FILE_RULE}", RuleSource::User.as_str())
+            && lock(&self.user).error.is_some()
     }
 
     /// The `items` `caller` may see: those the rules wouldn't deny it

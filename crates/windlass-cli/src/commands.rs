@@ -1064,7 +1064,10 @@ pub async fn policy<E: WireEvent>(
 fn rules_text(out: &ListRulesOutput) -> String {
     let mut lines = Vec::new();
     match (&out.policy_file, &out.error) {
-        (Some(path), Some(error)) => lines.push(format!("Your rules: {path} (refused: {error})")),
+        (Some(path), Some(error)) => lines.push(format!(
+            "Your rules: {path} is INVALID, so agents are asked for everything until you fix \
+             it: {error}"
+        )),
         (Some(path), None) => lines.push(format!("Your rules: {path}")),
         (None, _) => lines.push("Your rules: none (no policy file)".to_owned()),
     }

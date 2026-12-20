@@ -396,7 +396,8 @@ fn unique_id<R: Rule>(base: &str, rules: &[CompiledRule<R>]) -> String {
 }
 
 /// A rule matching everything with `decision`, with an id and a note: the
-/// stand-in for a workspace file that doesn't parse.
+/// stand-in for a policy file (the user's or a workspace's) that can't be
+/// read or parsed.
 pub(super) fn catch_all<R: Rule>(id: &str, note: String, decision: RuleDecision) -> R {
     let mut rule = R::new(decision);
     rule.set_id(Some(id.to_owned()));

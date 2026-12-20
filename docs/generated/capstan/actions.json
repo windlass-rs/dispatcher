@@ -1482,7 +1482,7 @@
         "description": "Output of `policy.rules`.",
         "properties": {
           "error": {
-            "description": "Why the user's file was refused, if it was (its previous rules, or\nnone, apply).",
+            "description": "Why the user's file can't be used, if it can't: while it is invalid,\n`rules` lists in its place `user:invalid-file`, which asks for\neverything.",
             "type": [
               "string",
               "null"

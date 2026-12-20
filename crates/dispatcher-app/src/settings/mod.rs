@@ -2004,7 +2004,8 @@ impl Settings {
                         .text_sm()
                         .text_color(cx.theme().danger)
                         .child(format!(
-                            "policy.toml is refused (its previous rules apply): {e}"
+                            "policy.toml is invalid, so agents are asked for everything \
+                             until you fix it: {e}"
                         ))
                         .into_any_element(),
                 );

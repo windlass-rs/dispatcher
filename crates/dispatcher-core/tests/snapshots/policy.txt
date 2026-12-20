@@ -13805,7 +13805,7 @@ details: null
 === invalid user file "[[rule]]\ndecision = \"allow\"\nhost = \"a b\"\n"
 {
   "error": "rule 1: invalid host: \"a b\": not a host name, IP address, CIDR range, `loopback`, `private` or `*`",
-  "no_responder_timeout_secs": 3,
+  "no_responder_timeout_secs": 5,
   "path": "<tmp>/policy.toml",
   "rules": [
     {
@@ -13881,110 +13881,17 @@ details: null
       "when": "policy.remove"
     },
     {
-      "decision": "deny",
-      "definition": {
-        "action": "request.*",
-        "caller": "agent-cli:codex",
-        "decision": "deny",
-        "id": "codex-denied"
-      },
-      "effective": true,
-      "id": "codex-denied",
-      "rule": "user:codex-denied",
-      "source": "user",
-      "when": "caller agent-cli:codex, request.*"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": [
-          "api.example.com",
-          "*.example.org"
-        ],
-        "method": "read",
-        "note": "the public API is fine to read"
-      },
-      "effective": true,
-      "id": "rule-2",
-      "rule": "user:rule-2",
-      "source": "user",
-      "when": "method read, host api.example.com, *.example.org"
-    },
-    {
-      "decision": "ask",
-      "definition": {
-        "allow_session": false,
-        "decision": "ask",
-        "env": "prod",
-        "id": "prod-writes",
-        "method": [
-          "POST",
-          "PUT"
-        ]
-      },
-      "effective": true,
-      "id": "prod-writes",
-      "rule": "user:prod-writes",
-      "source": "user",
-      "when": "method POST, PUT, env prod"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "caller": "mcp:claude-code",
-        "decision": "allow",
-        "effect": "read",
-        "id": "claude-reads"
-      },
-      "effective": true,
-      "id": "claude-reads",
-      "rule": "user:claude-reads",
-      "source": "user",
-      "when": "caller mcp:claude-code, read actions"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": "10.0.0.0/8",
-        "id": "lan"
-      },
-      "effective": true,
-      "id": "lan",
-      "rule": "user:lan",
-      "source": "user",
-      "when": "host 10.0.0.0/8"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "env": [
-          "dev",
-          "test"
-        ],
-        "host": "api.example.net",
-        "id": "allow-api-example-net"
-      },
-      "effective": true,
-      "id": "allow-api-example-net",
-      "rule": "user:allow-api-example-net",
-      "source": "user",
-      "when": "host api.example.net, env dev, test"
-    },
-    {
       "decision": "ask",
       "definition": {
         "decision": "ask",
-        "effect": "write",
-        "id": "ask-all"
+        "id": "invalid-file",
+        "note": "your policy file is invalid, so agents are asked for everything until you fix it: rule 1: invalid host: \"a b\": not a host name, IP address, CIDR range, `loopback`, `private` or `*`"
       },
       "effective": true,
-      "id": "ask-all",
-      "rule": "user:ask-all",
+      "id": "invalid-file",
+      "rule": "user:invalid-file",
       "source": "user",
-      "when": "write actions"
+      "when": "any call"
     },
     {
       "decision": "allow",
@@ -14111,14 +14018,14 @@ details: null
       "when": "host *"
     }
   ],
-  "timeout_secs": 120,
+  "timeout_secs": 600,
   "workspace_path": "<tmp>/shop/dispatcher.policy.toml"
 }
 
 === invalid user file "[[rule]]\nid = \"a\"\ndecision = \"allow\"\n[[rule]]\nid = \"a\"\ndecision = \"ask\"\n"
 {
   "error": "two rules have the id \"a\"; ids must be unique",
-  "no_responder_timeout_secs": 3,
+  "no_responder_timeout_secs": 5,
   "path": "<tmp>/policy.toml",
   "rules": [
     {
@@ -14194,110 +14101,17 @@ details: null
       "when": "policy.remove"
     },
     {
-      "decision": "deny",
-      "definition": {
-        "action": "request.*",
-        "caller": "agent-cli:codex",
-        "decision": "deny",
-        "id": "codex-denied"
-      },
-      "effective": true,
-      "id": "codex-denied",
-      "rule": "user:codex-denied",
-      "source": "user",
-      "when": "caller agent-cli:codex, request.*"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": [
-          "api.example.com",
-          "*.example.org"
-        ],
-        "method": "read",
-        "note": "the public API is fine to read"
-      },
-      "effective": true,
-      "id": "rule-2",
-      "rule": "user:rule-2",
-      "source": "user",
-      "when": "method read, host api.example.com, *.example.org"
-    },
-    {
-      "decision": "ask",
-      "definition": {
-        "allow_session": false,
-        "decision": "ask",
-        "env": "prod",
-        "id": "prod-writes",
-        "method": [
-          "POST",
-          "PUT"
-        ]
-      },
-      "effective": true,
-      "id": "prod-writes",
-      "rule": "user:prod-writes",
-      "source": "user",
-      "when": "method POST, PUT, env prod"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "caller": "mcp:claude-code",
-        "decision": "allow",
-        "effect": "read",
-        "id": "claude-reads"
-      },
-      "effective": true,
-      "id": "claude-reads",
-      "rule": "user:claude-reads",
-      "source": "user",
-      "when": "caller mcp:claude-code, read actions"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": "10.0.0.0/8",
-        "id": "lan"
-      },
-      "effective": true,
-      "id": "lan",
-      "rule": "user:lan",
-      "source": "user",
-      "when": "host 10.0.0.0/8"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "env": [
-          "dev",
-          "test"
-        ],
-        "host": "api.example.net",
-        "id": "allow-api-example-net"
-      },
-      "effective": true,
-      "id": "allow-api-example-net",
-      "rule": "user:allow-api-example-net",
-      "source": "user",
-      "when": "host api.example.net, env dev, test"
-    },
-    {
       "decision": "ask",
       "definition": {
         "decision": "ask",
-        "effect": "write",
-        "id": "ask-all"
+        "id": "invalid-file",
+        "note": "your policy file is invalid, so agents are asked for everything until you fix it: two rules have the id \"a\"; ids must be unique"
       },
       "effective": true,
-      "id": "ask-all",
-      "rule": "user:ask-all",
+      "id": "invalid-file",
+      "rule": "user:invalid-file",
       "source": "user",
-      "when": "write actions"
+      "when": "any call"
     },
     {
       "decision": "allow",
@@ -14424,14 +14238,14 @@ details: null
       "when": "host *"
     }
   ],
-  "timeout_secs": 120,
+  "timeout_secs": 600,
   "workspace_path": "<tmp>/shop/dispatcher.policy.toml"
 }
 
 === invalid user file "[approvals]\ntimeout = \"later\"\n"
 {
   "error": "[approvals] timeout = \"later\": expected a duration such as \"30s\", \"5m\" or \"1h\"",
-  "no_responder_timeout_secs": 3,
+  "no_responder_timeout_secs": 5,
   "path": "<tmp>/policy.toml",
   "rules": [
     {
@@ -14507,110 +14321,17 @@ details: null
       "when": "policy.remove"
     },
     {
-      "decision": "deny",
-      "definition": {
-        "action": "request.*",
-        "caller": "agent-cli:codex",
-        "decision": "deny",
-        "id": "codex-denied"
-      },
-      "effective": true,
-      "id": "codex-denied",
-      "rule": "user:codex-denied",
-      "source": "user",
-      "when": "caller agent-cli:codex, request.*"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": [
-          "api.example.com",
-          "*.example.org"
-        ],
-        "method": "read",
-        "note": "the public API is fine to read"
-      },
-      "effective": true,
-      "id": "rule-2",
-      "rule": "user:rule-2",
-      "source": "user",
-      "when": "method read, host api.example.com, *.example.org"
-    },
-    {
-      "decision": "ask",
-      "definition": {
-        "allow_session": false,
-        "decision": "ask",
-        "env": "prod",
-        "id": "prod-writes",
-        "method": [
-          "POST",
-          "PUT"
-        ]
-      },
-      "effective": true,
-      "id": "prod-writes",
-      "rule": "user:prod-writes",
-      "source": "user",
-      "when": "method POST, PUT, env prod"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "caller": "mcp:claude-code",
-        "decision": "allow",
-        "effect": "read",
-        "id": "claude-reads"
-      },
-      "effective": true,
-      "id": "claude-reads",
-      "rule": "user:claude-reads",
-      "source": "user",
-      "when": "caller mcp:claude-code, read actions"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": "10.0.0.0/8",
-        "id": "lan"
-      },
-      "effective": true,
-      "id": "lan",
-      "rule": "user:lan",
-      "source": "user",
-      "when": "host 10.0.0.0/8"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "env": [
-          "dev",
-          "test"
-        ],
-        "host": "api.example.net",
-        "id": "allow-api-example-net"
-      },
-      "effective": true,
-      "id": "allow-api-example-net",
-      "rule": "user:allow-api-example-net",
-      "source": "user",
-      "when": "host api.example.net, env dev, test"
-    },
-    {
       "decision": "ask",
       "definition": {
         "decision": "ask",
-        "effect": "write",
-        "id": "ask-all"
+        "id": "invalid-file",
+        "note": "your policy file is invalid, so agents are asked for everything until you fix it: [approvals] timeout = \"later\": expected a duration such as \"30s\", \"5m\" or \"1h\""
       },
       "effective": true,
-      "id": "ask-all",
-      "rule": "user:ask-all",
+      "id": "invalid-file",
+      "rule": "user:invalid-file",
       "source": "user",
-      "when": "write actions"
+      "when": "any call"
     },
     {
       "decision": "allow",
@@ -14737,14 +14458,14 @@ details: null
       "when": "host *"
     }
   ],
-  "timeout_secs": 120,
+  "timeout_secs": 600,
   "workspace_path": "<tmp>/shop/dispatcher.policy.toml"
 }
 
 === invalid user file "[approvals]\nwhen = 1\n"
 {
   "error": "invalid policy file: TOML parse error at line 2, column 1\n  |\n2 | when = 1\n  | ^^^^\nunknown field `when`, expected `timeout` or `no_responder_timeout`\n",
-  "no_responder_timeout_secs": 3,
+  "no_responder_timeout_secs": 5,
   "path": "<tmp>/policy.toml",
   "rules": [
     {
@@ -14820,110 +14541,17 @@ details: null
       "when": "policy.remove"
     },
     {
-      "decision": "deny",
-      "definition": {
-        "action": "request.*",
-        "caller": "agent-cli:codex",
-        "decision": "deny",
-        "id": "codex-denied"
-      },
-      "effective": true,
-      "id": "codex-denied",
-      "rule": "user:codex-denied",
-      "source": "user",
-      "when": "caller agent-cli:codex, request.*"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": [
-          "api.example.com",
-          "*.example.org"
-        ],
-        "method": "read",
-        "note": "the public API is fine to read"
-      },
-      "effective": true,
-      "id": "rule-2",
-      "rule": "user:rule-2",
-      "source": "user",
-      "when": "method read, host api.example.com, *.example.org"
-    },
-    {
-      "decision": "ask",
-      "definition": {
-        "allow_session": false,
-        "decision": "ask",
-        "env": "prod",
-        "id": "prod-writes",
-        "method": [
-          "POST",
-          "PUT"
-        ]
-      },
-      "effective": true,
-      "id": "prod-writes",
-      "rule": "user:prod-writes",
-      "source": "user",
-      "when": "method POST, PUT, env prod"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "caller": "mcp:claude-code",
-        "decision": "allow",
-        "effect": "read",
-        "id": "claude-reads"
-      },
-      "effective": true,
-      "id": "claude-reads",
-      "rule": "user:claude-reads",
-      "source": "user",
-      "when": "caller mcp:claude-code, read actions"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": "10.0.0.0/8",
-        "id": "lan"
-      },
-      "effective": true,
-      "id": "lan",
-      "rule": "user:lan",
-      "source": "user",
-      "when": "host 10.0.0.0/8"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "env": [
-          "dev",
-          "test"
-        ],
-        "host": "api.example.net",
-        "id": "allow-api-example-net"
-      },
-      "effective": true,
-      "id": "allow-api-example-net",
-      "rule": "user:allow-api-example-net",
-      "source": "user",
-      "when": "host api.example.net, env dev, test"
-    },
-    {
       "decision": "ask",
       "definition": {
         "decision": "ask",
-        "effect": "write",
-        "id": "ask-all"
+        "id": "invalid-file",
+        "note": "your policy file is invalid, so agents are asked for everything until you fix it: invalid policy file: TOML parse error at line 2, column 1: unknown field `when`, expected `timeout` or `no_responder_timeout`"
       },
       "effective": true,
-      "id": "ask-all",
-      "rule": "user:ask-all",
+      "id": "invalid-file",
+      "rule": "user:invalid-file",
       "source": "user",
-      "when": "write actions"
+      "when": "any call"
     },
     {
       "decision": "allow",
@@ -15050,14 +14678,14 @@ details: null
       "when": "host *"
     }
   ],
-  "timeout_secs": 120,
+  "timeout_secs": 600,
   "workspace_path": "<tmp>/shop/dispatcher.policy.toml"
 }
 
 === invalid user file "not toml"
 {
   "error": "invalid policy file: TOML parse error at line 1, column 5\n  |\n1 | not toml\n  |     ^\nkey with no value, expected `=`\n",
-  "no_responder_timeout_secs": 3,
+  "no_responder_timeout_secs": 5,
   "path": "<tmp>/policy.toml",
   "rules": [
     {
@@ -15133,110 +14761,17 @@ details: null
       "when": "policy.remove"
     },
     {
-      "decision": "deny",
-      "definition": {
-        "action": "request.*",
-        "caller": "agent-cli:codex",
-        "decision": "deny",
-        "id": "codex-denied"
-      },
-      "effective": true,
-      "id": "codex-denied",
-      "rule": "user:codex-denied",
-      "source": "user",
-      "when": "caller agent-cli:codex, request.*"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": [
-          "api.example.com",
-          "*.example.org"
-        ],
-        "method": "read",
-        "note": "the public API is fine to read"
-      },
-      "effective": true,
-      "id": "rule-2",
-      "rule": "user:rule-2",
-      "source": "user",
-      "when": "method read, host api.example.com, *.example.org"
-    },
-    {
-      "decision": "ask",
-      "definition": {
-        "allow_session": false,
-        "decision": "ask",
-        "env": "prod",
-        "id": "prod-writes",
-        "method": [
-          "POST",
-          "PUT"
-        ]
-      },
-      "effective": true,
-      "id": "prod-writes",
-      "rule": "user:prod-writes",
-      "source": "user",
-      "when": "method POST, PUT, env prod"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "caller": "mcp:claude-code",
-        "decision": "allow",
-        "effect": "read",
-        "id": "claude-reads"
-      },
-      "effective": true,
-      "id": "claude-reads",
-      "rule": "user:claude-reads",
-      "source": "user",
-      "when": "caller mcp:claude-code, read actions"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "host": "10.0.0.0/8",
-        "id": "lan"
-      },
-      "effective": true,
-      "id": "lan",
-      "rule": "user:lan",
-      "source": "user",
-      "when": "host 10.0.0.0/8"
-    },
-    {
-      "decision": "allow",
-      "definition": {
-        "decision": "allow",
-        "env": [
-          "dev",
-          "test"
-        ],
-        "host": "api.example.net",
-        "id": "allow-api-example-net"
-      },
-      "effective": true,
-      "id": "allow-api-example-net",
-      "rule": "user:allow-api-example-net",
-      "source": "user",
-      "when": "host api.example.net, env dev, test"
-    },
-    {
       "decision": "ask",
       "definition": {
         "decision": "ask",
-        "effect": "write",
-        "id": "ask-all"
+        "id": "invalid-file",
+        "note": "your policy file is invalid, so agents are asked for everything until you fix it: invalid policy file: TOML parse error at line 1, column 5: key with no value, expected `=`"
       },
       "effective": true,
-      "id": "ask-all",
-      "rule": "user:ask-all",
+      "id": "invalid-file",
+      "rule": "user:invalid-file",
       "source": "user",
-      "when": "write actions"
+      "when": "any call"
     },
     {
       "decision": "allow",
@@ -15363,9 +14898,108 @@ details: null
       "when": "host *"
     }
   ],
-  "timeout_secs": 120,
+  "timeout_secs": 600,
   "workspace_path": "<tmp>/shop/dispatcher.policy.toml"
 }
+
+=== policy.test with an invalid user file {"caller":"mcp:claude-code","url":"http://localhost/"}
+{
+  "allow_session": true,
+  "decision": "ask",
+  "grant_scope": "read requests to localhost in dev (workspace 0b8f1c2e-1111-4222-8333-944455556666)",
+  "reason": "your policy file is invalid, so agents are asked for everything until you fix it: invalid policy file: TOML parse error at line 1, column 5: key with no value, expected `=`",
+  "request": {
+    "environment": "dev",
+    "host": "localhost",
+    "method": "GET",
+    "path": "/",
+    "url": "http://localhost/",
+    "workspace": "Shop API",
+    "workspace_id": "0b8f1c2e-1111-4222-8333-944455556666"
+  },
+  "rule": "user:invalid-file",
+  "trace": [
+    {
+      "decision": "deny",
+      "matched": false,
+      "rule": "fixed:approvals",
+      "why_not": "action is request.send, not approval.*"
+    },
+    {
+      "decision": "deny",
+      "matched": false,
+      "rule": "fixed:secrets",
+      "why_not": "action is request.send, not secret.*"
+    },
+    {
+      "decision": "deny",
+      "matched": false,
+      "rule": "fixed:secrets-external",
+      "why_not": "action is request.send, not secret.*"
+    },
+    {
+      "decision": "deny",
+      "matched": false,
+      "rule": "fixed:policy-add",
+      "why_not": "action is request.send, not policy.add"
+    },
+    {
+      "decision": "deny",
+      "matched": false,
+      "rule": "fixed:policy-remove",
+      "why_not": "action is request.send, not policy.remove"
+    },
+    {
+      "decision": "ask",
+      "matched": true,
+      "rule": "user:invalid-file"
+    },
+    {
+      "decision": "deny",
+      "matched": false,
+      "rule": "workspace:no-prod-deletes",
+      "why_not": "method GET is not DELETE"
+    },
+    {
+      "decision": "ask",
+      "matched": false,
+      "rule": "workspace:staging-asks",
+      "why_not": "environment dev is not staging"
+    },
+    {
+      "decision": "allow",
+      "matched": true,
+      "rule": "workspace:loosen"
+    }
+  ]
+}
+
+=== policy.test with an invalid user file {"action":"secret.set","caller":"mcp:claude-code"}
+{
+  "allow_session": true,
+  "decision": "deny",
+  "reason": "only you can change stored secrets, in the Dispatcher app or with `dispatch secret set`",
+  "rule": "fixed:secrets",
+  "trace": [
+    {
+      "decision": "deny",
+      "matched": false,
+      "rule": "fixed:approvals",
+      "why_not": "action is secret.set, not approval.*"
+    },
+    {
+      "decision": "deny",
+      "matched": true,
+      "rule": "fixed:secrets"
+    }
+  ]
+}
+
+=== decision with an invalid user file
+ask: MCP client "claude-code" wants to send a request to api.example.com: POST /v2/users?token={{token}} (environment prod, workspace "Shop API"). Asked by user:invalid-file: your policy file is invalid, so agents are asked for everything until you fix it: invalid policy file: TOML parse error at line 1, column 5: key with no value, expected `=`.
+scope: key "write requests to api.example.com in prod (workspace 0b8f1c2e-1111-4222-8333-944455556666)"
+context: {"rule":"user:invalid-file","reason":"your policy file is invalid, so agents are asked for everything until you fix it: invalid policy file: TOML parse error at line 1, column 5: key with no value, expected `=`","request":{"method":"POST","url":"https://api.example.com/v2/users?token={{token}}","path":"/v2/users?token={{token}}","host":"api.example.com","environment":"prod","workspace":"Shop API","workspace_id":"0b8f1c2e-1111-4222-8333-944455556666","host_from_environment":true}}
+target: resolved request: {"environment":"prod","host":"api.example.com","host_from_environment":true,"method":"POST","path":"/v2/users?token={{token}}","url":"https://api.example.com/v2/users?token={{token}}","workspace":"Shop API","workspace_id":"0b8f1c2e-1111-4222-8333-944455556666"}
 
 === invalid workspace file
 {

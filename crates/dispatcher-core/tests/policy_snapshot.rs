@@ -417,8 +417,8 @@ fn render() -> String {
     ));
     out.push('\n');
 
-    // An invalid user file keeps the last good rules; an invalid workspace
-    // file asks for everything.
+    // An invalid user file, like an invalid workspace file, asks for
+    // everything (`user:invalid-file` in place of the user's rules).
     let path = fx.policy.service().path().unwrap().to_owned();
     for text in [
         "[[rule]]\ndecision = \"allow\"\nhost = \"a b\"\n",
@@ -432,6 +432,28 @@ fn render() -> String {
         out.push_str(&fx.call("policy.rules", json!({}), ui.clone()));
         out.push('\n');
     }
+    // What an agent's call meets meanwhile, even one the built-in rules
+    // allow, and a denial the fixed rules keep.
+    for input in [
+        json!({ "url": "http://localhost/", "caller": "mcp:claude-code" }),
+        json!({ "action": "secret.set", "caller": "mcp:claude-code" }),
+    ] {
+        section(
+            &mut out,
+            &format!("policy.test with an invalid user file {}", j(&input)),
+        );
+        out.push_str(&fx.call("policy.test", input, ui.clone()));
+        out.push('\n');
+    }
+    section(&mut out, "decision with an invalid user file");
+    out.push_str(&fx.decide(
+        &Caller::Mcp {
+            client: "claude-code".into(),
+        },
+        "request.send",
+        &json!({ "id": "create-user", "env": "prod" }),
+    ));
+    out.push('\n');
     fs::write(&path, USER_RULES).unwrap();
     let ws_file = fx.root.join("dispatcher.policy.toml");
     let ws_text = fs::read_to_string(&ws_file).unwrap();

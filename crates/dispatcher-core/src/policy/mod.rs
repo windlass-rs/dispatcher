@@ -220,9 +220,11 @@ impl PolicyService {
     }
 
     /// The user's policy file at `path`, read now and again whenever it
-    /// changes. A missing file means no user rules. A file that doesn't
-    /// parse keeps the last good rules (none at first) and reports the
-    /// error in [`load_error`](Self::load_error).
+    /// changes. A missing file means no user rules. A file that can't be
+    /// read or parsed (even one that was valid before) fails closed: one
+    /// rule, `user:invalid-file`, asks for everything in its place, and the
+    /// error is in [`load_error`](Self::load_error)
+    /// ([`PolicyEngine::with_file`]).
     pub fn with_file(path: impl Into<PathBuf>) -> Self {
         Self::of(engine().with_file(path))
     }
@@ -305,8 +307,8 @@ impl PolicyService {
         self.engine.path()
     }
 
-    /// Why the user's file was last refused, if it was (its previous rules
-    /// still apply).
+    /// Why the user's file can't be used, if it can't (`user:invalid-file`
+    /// asks for everything in its place).
     pub fn load_error(&self) -> Option<String> {
         self.engine.load_error()
     }

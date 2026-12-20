@@ -27,7 +27,7 @@ This action takes no input: `{}`.
 
 | Field | Description |
 | --- | --- |
-| `error`<br><span class="wl-type">string (nullable)</span> | Why the user's file was refused, if it was (its previous rules, or none, apply). |
+| `error`<br><span class="wl-type">string (nullable)</span> | Why the user's file can't be used, if it can't: while it is invalid, `rules` lists in its place `user:invalid-file`, which asks for everything. |
 | `policy_file`<br><span class="wl-type">string (nullable)</span> | The user's policy file, if this policy reads one (it may not exist). |
 | `rules`<br><span class="wl-type">object[], required</span> | Every rule, in the order they are checked: fixed, the user's, built-in. |
 | `rules[].allow_session`<br><span class="wl-type">boolean, required</span> | For `ask`: whether "Allow for session" is offered. |
@@ -65,7 +65,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
   "description": "Output of `policy.rules`.",
   "properties": {
     "error": {
-      "description": "Why the user's file was refused, if it was (its previous rules, or\nnone, apply).",
+      "description": "Why the user's file can't be used, if it can't: while it is invalid,\n`rules` lists in its place `user:invalid-file`, which asks for\neverything.",
       "type": [
         "string",
         "null"
