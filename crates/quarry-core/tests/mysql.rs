@@ -129,6 +129,7 @@ async fn setup_one(name: &str, raw: &str) -> My {
                 path: None,
                 sslmode: Some("prefer".into()),
                 tags: vec![],
+                neon: None,
             },
         )
         .unwrap();

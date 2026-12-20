@@ -2,12 +2,13 @@
 //!
 //! ```text
 //! quarry.toml                 id, name, [defaults]
-//! connections/<name>.toml     engine, host, port, database, user, path, tags
+//! connections/<name>.toml     engine, host, port, database, user, path, tags, [neon]
 //! queries/**/*.sql            saved queries
 //! ```
 //!
-//! Connection files never hold passwords: those live in the secret store,
-//! under the workspace id and the connection name ([`password_key`]).
+//! Connection files never hold passwords or API keys: those live in the
+//! secret store, under the workspace id and the connection name
+//! ([`password_key`], [`neon_api_key`]).
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -24,6 +25,11 @@ pub const CONNECTIONS_DIR: &str = "connections";
 pub const QUERIES_DIR: &str = "queries";
 /// The secret-key "environment" every connection password is stored under.
 pub const PASSWORD_SCOPE: &str = "connections";
+/// The secret-key "environment" Neon API keys are stored under.
+pub const NEON_SCOPE: &str = "neon";
+/// The suffix of a Neon API key's secret name (`<connection>.neon_api_key`;
+/// in CI, `QUARRY_SECRET_<CONNECTION>_NEON_API_KEY`).
+pub const NEON_KEY_SUFFIX: &str = ".neon_api_key";
 
 /// Rows returned by `query.run` unless the input asks for another limit.
 pub const DEFAULT_ROW_LIMIT: u32 = 500;
@@ -115,6 +121,8 @@ pub enum Engine {
     /// MySQL and MariaDB.
     #[serde(alias = "mariadb")]
     Mysql,
+    /// DuckDB, a file (or `:memory:`) opened in-process.
+    Duckdb,
 }
 
 impl Engine {
@@ -123,8 +131,24 @@ impl Engine {
             Self::Sqlite => "sqlite",
             Self::Postgres => "postgres",
             Self::Mysql => "mysql",
+            Self::Duckdb => "duckdb",
         }
     }
+}
+
+/// `[neon]` of a Postgres connection file: the Neon project the database
+/// lives in, for the `branch.*` actions. The API key is never here: it is
+/// in the secret store (`quarry connection password <name> --neon-api-key`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NeonConfig {
+    /// The Neon project id (`autumn-disk-484331`).
+    pub project_id: String,
+    /// The branch the connection points at: its id (`br-...`) or name.
+    /// Default: the project's default branch. `connection.use_branch`
+    /// changes it, with `host`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// `connections/<name>.toml`. The name is the file stem.
@@ -146,8 +170,8 @@ pub struct ConnectionFile {
     /// approval can let through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
-    /// SQLite: the database file, relative to the workspace root (or
-    /// absolute); `:memory:` for a throwaway database.
+    /// SQLite/DuckDB: the database file, relative to the workspace root
+    /// (or absolute); `:memory:` for a throwaway database.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// Postgres/MySQL: `disable`, `prefer` (default), `require`,
@@ -159,6 +183,21 @@ pub struct ConnectionFile {
     /// ask first.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Postgres on Neon: the project, for branches (`branch.*`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neon: Option<NeonConfig>,
+}
+
+impl ConnectionFile {
+    /// What the connection can enforce or offer: its engine's
+    /// capabilities, plus branches when it has a `[neon]` block.
+    pub fn capabilities(&self) -> crate::engine::Capabilities {
+        let mut capabilities = self.engine.capabilities();
+        if self.neon.is_some() {
+            capabilities.branches = crate::engine::Support::Yes;
+        }
+        capabilities
+    }
 }
 
 /// A connection with its name.
@@ -491,6 +530,63 @@ impl Workspace {
         SecretKey::new(self.manifest.id.clone(), PASSWORD_SCOPE, connection)
     }
 
+    /// The secret-store key of a connection's Neon API key.
+    pub fn neon_api_key(&self, connection: &str) -> SecretKey {
+        SecretKey::new(
+            self.manifest.id.clone(),
+            NEON_SCOPE,
+            format!("{connection}{NEON_KEY_SUFFIX}"),
+        )
+    }
+
+    /// Points `connection` at a Neon branch: sets `host` and
+    /// `[neon].branch` in its file, keeping the rest of the file (comments
+    /// included) as written.
+    pub fn set_neon_branch(
+        &self,
+        connection: &str,
+        branch: &str,
+        host: &str,
+    ) -> Result<PathBuf, WorkspaceError> {
+        check_name(connection, false)?;
+        let path = self
+            .root
+            .join(CONNECTIONS_DIR)
+            .join(format!("{connection}.toml"));
+        if !path.is_file() {
+            return Err(WorkspaceError::NoConnection(connection.to_owned()));
+        }
+        let text = fs::read_to_string(&path).map_err(|source| WorkspaceError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        let parse = |message: String| WorkspaceError::Parse {
+            path: path.clone(),
+            message,
+        };
+        let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| parse(format!("{e}")))?;
+        set_string(&mut doc["host"], host);
+        let neon = doc
+            .get_mut("neon")
+            .and_then(toml_edit::Item::as_table_mut)
+            .ok_or_else(|| parse(format!("{connection} has no [neon] table")))?;
+        set_string(&mut neon["branch"], branch);
+        let text = doc.to_string();
+        // Never write a file the next read would reject.
+        toml::from_str::<ConnectionFile>(&text).map_err(|e| parse(e.to_string()))?;
+        fs::write(&path, text).map_err(|source| WorkspaceError::Write {
+            path: path.clone(),
+            source,
+        })?;
+        Ok(path)
+    }
+
+    /// A SQLite or DuckDB connection's database path, resolved against the
+    /// root.
+    pub fn file_path(&self, connection: &Connection) -> Option<PathBuf> {
+        self.sqlite_path(connection)
+    }
+
     /// A SQLite connection's database path, resolved against the root.
     pub fn sqlite_path(&self, connection: &Connection) -> Option<PathBuf> {
         let path = connection.file.path.as_deref()?;
@@ -565,6 +661,19 @@ fn write_new(
         })
 }
 
+/// Sets `item` to the string `value`, keeping the comments around an
+/// existing value.
+fn set_string(item: &mut toml_edit::Item, value: &str) {
+    match item.as_value_mut() {
+        Some(old) => {
+            let decor = old.decor().clone();
+            *old = value.into();
+            *old.decor_mut() = decor;
+        }
+        None => *item = toml_edit::value(value),
+    }
+}
+
 /// The directory holding `quarry.toml`, from `start` upward.
 pub fn find_root(start: &Path) -> Option<PathBuf> {
     start
@@ -632,6 +741,7 @@ mod tests {
                 path: Some("app.db".into()),
                 sslmode: None,
                 tags: vec!["dev".into()],
+                neon: None,
             },
         )
         .unwrap();
@@ -661,6 +771,7 @@ mod tests {
             path: None,
             sslmode: None,
             tags: vec!["prod".into()],
+            neon: None,
         };
         ws.add_connection("app", &file).unwrap();
         assert_eq!(ws.connection("app").unwrap().file, file);
@@ -705,6 +816,53 @@ mod tests {
             ws.saved_queries(Some("../x")),
             Err(WorkspaceError::InvalidName(_))
         ));
+    }
+
+    #[test]
+    fn use_branch_keeps_the_file_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::init(dir.path(), None).unwrap();
+        let text = "# Neon, main branch\nengine = \"postgres\"\nhost = \"ep-main.neon.tech\" # the main endpoint\n\
+                    database = \"app\"\ntags = [\"prod\"]\n\n[neon]\nproject_id = \"p-1\" # ours\n";
+        fs::write(dir.path().join("connections/app.toml"), text).unwrap();
+        ws.set_neon_branch("app", "br-agent-1", "ep-agent.neon.tech")
+            .unwrap();
+        let written = fs::read_to_string(dir.path().join("connections/app.toml")).unwrap();
+        assert_eq!(
+            written,
+            "# Neon, main branch\nengine = \"postgres\"\nhost = \"ep-agent.neon.tech\" # the main endpoint\n\
+             database = \"app\"\ntags = [\"prod\"]\n\n[neon]\nproject_id = \"p-1\" # ours\nbranch = \"br-agent-1\"\n"
+        );
+        let file = ws.connection("app").unwrap().file;
+        assert_eq!(
+            file.neon.as_ref().unwrap().branch.as_deref(),
+            Some("br-agent-1")
+        );
+        assert_eq!(file.capabilities().branches, crate::engine::Support::Yes);
+        // A connection without [neon] has no branch to point at.
+        ws.write_connection(
+            "plain",
+            &ConnectionFile {
+                engine: Engine::Postgres,
+                host: Some("db".into()),
+                port: None,
+                database: None,
+                user: None,
+                path: None,
+                sslmode: None,
+                tags: vec![],
+                neon: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            ws.set_neon_branch("plain", "br-1", "h"),
+            Err(WorkspaceError::Parse { .. })
+        ));
+        assert_eq!(
+            ws.neon_api_key("app"),
+            SecretKey::new(ws.manifest().id.clone(), NEON_SCOPE, "app.neon_api_key")
+        );
     }
 
     #[test]

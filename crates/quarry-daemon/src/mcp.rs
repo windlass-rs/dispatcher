@@ -35,15 +35,16 @@ pub const CORE_TOOLS: &[&str] = &[
 pub const GROUPS: &[&str] = &["core", "extra"];
 
 /// The server instructions.
-pub const INSTRUCTIONS: &str = "Quarry runs SQL on the user's databases (SQLite, Postgres) from a \
+pub const INSTRUCTIONS: &str = "Quarry runs SQL on the user's databases (SQLite, Postgres, MySQL, DuckDB) from a \
 workspace: quarry.toml, connections/<name>.toml and saved queries in queries/. Start with \
 connection.list, then schema.describe on a connection, then query.run with `sql` (or a saved \
 `query` from query.list). Reads run read-only and are allowed. Writes, DDL, SQL that can't be \
 classified, and anything on a connection tagged prod wait for the user's approval in `quarry \
 approvals watch`; a denied or unanswered approval is a tool error, so tell the user what you \
 wanted to run. Rows are capped (`limit`) and statements time out (`timeout_ms`). Passwords are \
-never visible to you. More tools (connection.test, connection.add, query.get, query.save): \
-`quarry mcp --tools core,extra` or `--tools all`.";
+never visible to you. More tools (connection.test, connection.add, query.get, query.save, and \
+Neon branches: branch.list, branch.create, branch.delete, branch.reset, connection.use_branch; \
+name your branches agent/<something>): `quarry mcp --tools core,extra` or `--tools all`.";
 
 /// What the HTTP endpoint's instructions add: every workspace tool takes
 /// the workspace's path.

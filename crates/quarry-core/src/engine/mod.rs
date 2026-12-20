@@ -13,10 +13,14 @@
 //! | SQLite ([`sqlite`]) | yes | yes | yes | no | no |
 //! | Postgres ([`postgres`]) | yes | yes | yes | partial | no |
 //! | MySQL/MariaDB ([`mysql`]) | yes | yes | partial | partial | no |
+//! | DuckDB ([`duckdb`]) | yes | yes | yes | no | no |
+//! | Neon (Postgres with `[neon]`) | yes | yes | yes | partial | yes |
 //!
-//! Each engine's module says how it gets there. One connection per call:
-//! Quarry's CLI is one-shot, so there is no pool yet.
+//! Each engine's module says how it gets there; Neon is Postgres, and its
+//! branches go through the Neon API ([`crate::neon`]). One connection per
+//! call: Quarry's CLI is one-shot, so there is no pool yet.
 
+pub mod duckdb;
 pub mod mysql;
 pub mod postgres;
 pub mod sqlite;
@@ -207,6 +211,7 @@ impl Engine {
             Self::Sqlite => &sqlite::Sqlite,
             Self::Postgres => &postgres::Postgres,
             Self::Mysql => &mysql::MySql,
+            Self::Duckdb => &duckdb::DuckDb,
         }
     }
 
@@ -248,7 +253,7 @@ pub struct RunOutput {
 }
 
 impl RunOutput {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             result_sets: Vec::new(),
             rows_affected: 0,
@@ -263,7 +268,8 @@ impl RunOutput {
 pub struct Plan {
     /// Postgres: the `EXPLAIN (FORMAT JSON)` document. MySQL/MariaDB: the
     /// `EXPLAIN FORMAT=JSON` document. SQLite: the `EXPLAIN QUERY PLAN`
-    /// rows (`id`, `parent`, `detail`).
+    /// rows (`id`, `parent`, `detail`). DuckDB: the `EXPLAIN (FORMAT JSON)`
+    /// document.
     pub plan: Value,
     /// The plan as text, indented.
     pub text: String,
@@ -377,7 +383,7 @@ impl Db {
 /// Dropped when the work under a deadline ends (or is dropped): SQLite's
 /// progress handler then stops the statement at its next check.
 #[derive(Debug)]
-pub struct Interrupt(std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub struct Interrupt(pub(crate) std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl Drop for Interrupt {
     fn drop(&mut self) {
@@ -408,15 +414,15 @@ fn deadline_result<T>(
 /// One statement of a read script: its text, and whether it is a query
 /// (`SELECT`, `VALUES`, `TABLE`, `WITH ... SELECT`) the engine can bound on
 /// the server.
-struct Piece<'a> {
-    text: &'a str,
-    query: bool,
+pub(crate) struct Piece<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) query: bool,
 }
 
 /// `sql` cut into statements, each checked to parse as exactly one in
 /// `engine`'s dialect; `None` if the cut disagrees with the parser (the
 /// caller then runs the script whole).
-fn read_pieces(engine: Engine, sql: &str) -> Option<Vec<Piece<'_>>> {
+pub(crate) fn read_pieces(engine: Engine, sql: &str) -> Option<Vec<Piece<'_>>> {
     let texts = classify::split_statements(engine, sql)?;
     if texts.is_empty() {
         return None;
@@ -510,7 +516,7 @@ async fn collect<R: Row, Q>(
     Ok(out)
 }
 
-fn float(f: f64) -> Value {
+pub(crate) fn float(f: f64) -> Value {
     Number::from_f64(f).map_or_else(|| Value::String(f.to_string()), Value::Number)
 }
 
@@ -555,7 +561,7 @@ pub const SSL_MODES: &[&str] = &[
 fn check_server(file: &ConnectionFile, engine: &str, extra_modes: &[&str]) -> Result<(), String> {
     if file.path.is_some() {
         return Err(format!(
-            "`path` is for SQLite; {engine} takes host, port, database and user"
+            "`path` is for SQLite and DuckDB; {engine} takes host, port, database and user"
         ));
     }
     if let Some(mode) = &file.sslmode

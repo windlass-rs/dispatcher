@@ -18,9 +18,14 @@ pub const WORKSPACE_FIELD: &str = "workspace";
 
 /// The actions whose input has a [`WORKSPACE_FIELD`].
 pub const WORKSPACE_ACTIONS: &[&str] = &[
+    "branch.create",
+    "branch.delete",
+    "branch.list",
+    "branch.reset",
     "connection.add",
     "connection.list",
     "connection.test",
+    "connection.use_branch",
     "policy.test",
     "query.explain",
     "query.get",

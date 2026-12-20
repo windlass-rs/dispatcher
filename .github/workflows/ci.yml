@@ -179,7 +179,8 @@ jobs:
           cargo test -p dispatcher-http -p dispatcher-host -p dispatcher-cli
           --features dispatcher-cli/impersonate --locked
 
-  # Quarry against real databases: Postgres, MySQL and MariaDB
+  # Quarry against real databases: Postgres, MySQL and MariaDB, plus the
+  # opt-in DuckDB engine
   # (crates/quarry-core/tests/{postgres,mysql}.rs and the CLI tests skip
   # their parts without QUARRY_TEST_{POSTGRES,MYSQL,MARIADB}_URL). Runs on
   # merge groups too (`changes` says rust there). Not a required check.
@@ -239,5 +240,10 @@ jobs:
             libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
+      # The DuckDB engine is an opt-in feature (it compiles DuckDB's C++),
+      # built and tested only here; its own cache key keeps the build.
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p quarry-core -p quarry-cli --locked
+        with:
+          key: duckdb
+      - run: cargo test -p quarry-core -p quarry-cli --locked --features quarry-core/duckdb,quarry-cli/duckdb
+      - run: cargo clippy -p quarry-core --features duckdb --all-targets --locked -- -D warnings

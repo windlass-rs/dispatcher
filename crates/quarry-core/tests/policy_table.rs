@@ -5,6 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,6 +46,7 @@ fn sqlite(path: &str, tags: &[&str]) -> ConnectionFile {
         path: Some(path.into()),
         sslmode: None,
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+        neon: None,
     }
 }
 
@@ -59,6 +62,7 @@ fn mysql(tags: &[&str]) -> ConnectionFile {
         path: None,
         sslmode: None,
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+        neon: None,
     }
 }
 
@@ -83,6 +87,15 @@ fn fixture() -> Fixture {
         .write_connection("stage", &sqlite("app.db", &["Production", "eu"]))
         .unwrap();
     workspace.write_connection("shop", &mysql(&[])).unwrap();
+    workspace
+        .write_connection(
+            "lake",
+            &ConnectionFile {
+                engine: Engine::Duckdb,
+                ..sqlite(":memory:", &[])
+            },
+        )
+        .unwrap();
     workspace
         .write_connection("shop-live", &mysql(&["prod"]))
         .unwrap();
@@ -357,6 +370,55 @@ async fn quarrys_policy_decisions_are_pinned() {
              run query.run, a read on \"shop-live\" (tagged prod): SELECT 1 | connection \
              \"shop-live\" is tagged prod: every agent call asks",
         ),
+        // DuckDB: reading files, URLs or other databases is unknown.
+        (
+            "duckdb read",
+            agent(),
+            "query.run",
+            json!({ "connection": "lake", "sql": "SELECT 42 AS answer" }),
+            // Without the C++ library the connection fails, after the policy.
+            if cfg!(feature = "duckdb") {
+                "allow"
+            } else {
+                "allow, then invalid_input"
+            },
+        ),
+        (
+            "duckdb read_csv",
+            agent(),
+            "query.run",
+            json!({ "connection": "lake", "sql": "SELECT * FROM read_csv('/etc/passwd')" }),
+            "ask builtin:unknown scope=never target=database: Claude Code (via the CLI) wants \
+             to run an unknown on \"lake\": SELECT * FROM read_csv('/etc/passwd') | it calls \
+             functions with side effects (read_csv): asks every time",
+        ),
+        (
+            "duckdb file scan",
+            mcp(),
+            "query.run",
+            json!({ "connection": "lake", "sql": "SELECT * FROM \"s3://bucket/t.parquet\"" }),
+            "ask builtin:unknown scope=never target=database: MCP client \"cursor\" wants to \
+             run an unknown on \"lake\": SELECT * FROM \"s3://bucket/t.parquet\" | statements \
+             Quarry can't classify ask every time",
+        ),
+        (
+            "duckdb copy to",
+            agent(),
+            "query.run",
+            json!({ "connection": "lake", "sql": "COPY (SELECT 1) TO 'out.csv'" }),
+            "ask builtin:unknown scope=never target=database: Claude Code (via the CLI) wants \
+             to run an unknown on \"lake\": COPY (SELECT 1) TO 'out.csv' | statements Quarry \
+             can't classify ask every time",
+        ),
+        (
+            "duckdb attach",
+            agent(),
+            "query.run",
+            json!({ "connection": "lake", "sql": "ATTACH 'other.duckdb'" }),
+            "ask builtin:unknown scope=never target=database: Claude Code (via the CLI) wants \
+             to run an unknown on \"lake\": ATTACH 'other.duckdb' | statements Quarry can't \
+             classify ask every time",
+        ),
         // Connections tagged prod (or Production) ask every time.
         (
             "prod read",
@@ -611,6 +673,223 @@ async fn quarrys_policy_decisions_are_pinned() {
             failures.push(format!("{name}:\n  expected {expected}\n  got      {got}"));
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A Neon connection on the fake API (`common/neon.rs`).
+fn neon(tags: &[&str]) -> ConnectionFile {
+    ConnectionFile {
+        engine: Engine::Postgres,
+        host: Some("ep-main.neon.tech".into()),
+        port: None,
+        database: Some("app".into()),
+        user: Some("app".into()),
+        path: None,
+        sslmode: Some("require".into()),
+        tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+        neon: Some(quarry_core::workspace::NeonConfig {
+            project_id: common::neon::PROJECT.into(),
+            branch: None,
+        }),
+    }
+}
+
+async fn neon_fixture() -> (Fixture, wiremock::MockServer) {
+    use windlass_core::secrets::{Secret, SecretStore};
+    let (server, _fake) = common::neon::FakeNeon::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::init(dir.path(), Some("neon")).unwrap();
+    workspace
+        .write_connection("main", &neon(&["prod"]))
+        .unwrap();
+    workspace.write_connection("scratch", &neon(&[])).unwrap();
+    let secrets = Arc::new(MemorySecretStore::new());
+    for name in ["main", "scratch"] {
+        secrets
+            .set(
+                &workspace.neon_api_key(name),
+                &Secret::new(common::neon::API_KEY),
+            )
+            .unwrap();
+    }
+    let known = Arc::new(KnownWorkspaces::memory());
+    known.add(&workspace).unwrap();
+    let broker = ApprovalBroker::interactive();
+    let mut builder = Registry::builder()
+        .policy(quarry_core::policy::policy(None))
+        .approvals(broker.clone());
+    builder.insert_service(quarry_core::neon::NeonApi::new(server.uri()));
+    quarry_core::register(
+        &mut builder,
+        WorkspaceHandle::new(dir.path()),
+        secrets,
+        known,
+    )
+    .unwrap();
+    let fixture = Fixture {
+        rogue: String::new(),
+        elsewhere: String::new(),
+        _dirs: vec![dir],
+        registry: builder.build(),
+        broker,
+    };
+    (fixture, server)
+}
+
+/// Neon branches: agents list, create and drop their own throwaway
+/// branches; anything else asks, and the default branch is never theirs.
+/// One registry, in order: the default branch is known once listed.
+#[tokio::test(flavor = "multi_thread")]
+async fn neon_branch_decisions_are_pinned() {
+    let (f, _server) = neon_fixture().await;
+    let deny = ApprovalDecision::Deny;
+    let cases: Vec<(&str, Caller, &str, Value, &str)> = vec![
+        (
+            "list",
+            agent(),
+            "branch.list",
+            json!({ "connection": "main" }),
+            "allow",
+        ),
+        (
+            "create agent/*",
+            agent(),
+            "branch.create",
+            json!({ "connection": "scratch", "name": "agent/try" }),
+            "allow",
+        ),
+        (
+            "create another name",
+            mcp(),
+            "branch.create",
+            json!({ "connection": "scratch", "name": "feature" }),
+            "ASK",
+        ),
+        (
+            "create from prod",
+            agent(),
+            "branch.create",
+            json!({ "connection": "main", "name": "agent/copy" }),
+            "ASK",
+        ),
+        (
+            "delete agent/*",
+            mcp(),
+            "branch.delete",
+            json!({ "connection": "scratch", "branch": "agent/old" }),
+            "allow",
+        ),
+        (
+            "reset agent/* on prod",
+            agent(),
+            "branch.reset",
+            json!({ "connection": "main", "branch": "agent/try" }),
+            "allow",
+        ),
+        (
+            "delete another branch",
+            agent(),
+            "branch.delete",
+            json!({ "connection": "scratch", "branch": "dev" }),
+            "ASK",
+        ),
+        (
+            "reset by unknown id",
+            agent(),
+            "branch.reset",
+            json!({ "connection": "scratch", "branch": "br-dev-2" }),
+            "ASK",
+        ),
+        (
+            "delete the default branch",
+            agent(),
+            "branch.delete",
+            json!({ "connection": "scratch", "branch": "main" }),
+            "deny: Claude Code (via the CLI) cannot run branch.delete: agents can never delete \
+             or reset the project's default branch",
+        ),
+        (
+            "reset the default branch by id",
+            mcp(),
+            "branch.reset",
+            json!({ "connection": "scratch", "branch": "br-main-1" }),
+            "deny: MCP client \"cursor\" cannot run branch.reset: agents can never delete or \
+             reset the project's default branch",
+        ),
+        (
+            "use an agent branch",
+            agent(),
+            "connection.use_branch",
+            json!({ "connection": "scratch", "branch": "agent/try" }),
+            "allow",
+        ),
+        (
+            "use another branch",
+            agent(),
+            "connection.use_branch",
+            json!({ "connection": "scratch", "branch": "dev" }),
+            "ASK",
+        ),
+        (
+            "use on prod",
+            agent(),
+            "connection.use_branch",
+            json!({ "connection": "main", "branch": "agent/try" }),
+            "ASK",
+        ),
+        (
+            "set the API key",
+            agent(),
+            "secret.set",
+            json!({ "connection": "scratch", "value": "x", "kind": "neon_api_key" }),
+            "deny: Claude Code (via the CLI) cannot run secret.set: passwords are set by the \
+             user only",
+        ),
+        (
+            "user deletes anything",
+            user(),
+            "branch.delete",
+            json!({ "connection": "scratch", "branch": "dev" }),
+            "allow",
+        ),
+    ];
+    let mut failures = Vec::new();
+    let mut asks = Vec::new();
+    for (name, caller, action, input, expected) in cases {
+        let got = f.outcome(caller, action, input, deny).await;
+        if expected == "ASK" {
+            asks.push(format!("{name}: {got}"));
+        } else if got != expected {
+            failures.push(format!("{name}:\n  expected {expected}\n  got      {got}"));
+        }
+    }
+    let expected_asks = [
+        "create another name: ask builtin:branch-create scope=scratch:branch.create \
+         target=neon_branch: MCP client \"cursor\" wants to create the Neon branch \"feature\" on \
+         \"scratch\" | branches not named agent/* ask",
+        "create from prod: ask builtin:branch-create-prod scope=never target=neon_branch: Claude \
+         Code (via the CLI) wants to create the Neon branch \"agent/copy\" on \"main\" | a \
+         branch of a prod connection copies its data: asks every time",
+        "delete another branch: ask builtin:branches scope=never target=neon_branch: Claude Code \
+         (via the CLI) wants to delete the Neon branch \"dev\" of \"scratch\" | deleting or \
+         resetting a branch agents didn't create asks every time",
+        "reset by unknown id: ask builtin:branches scope=never target=neon_branch: Claude Code \
+         (via the CLI) wants to reset the Neon branch \"br-dev-2\" of \"scratch\" to its parent \
+         (its changes are lost) | deleting or resetting a branch agents didn't create asks \
+         every time",
+        "use another branch: ask builtin:use-branch scope=never target=neon_branch: Claude Code \
+         (via the CLI) wants to point the connection \"scratch\" at the Neon branch \"dev\" | \
+         pointing a connection at another branch asks every time",
+        "use on prod: ask builtin:prod scope=never target=neon_branch: Claude Code (via the CLI) \
+         wants to point the connection \"main\" at the Neon branch \"agent/try\" | connection \
+         \"main\" is tagged prod: every agent call asks",
+    ];
+    for (got, want) in asks.iter().zip(expected_asks) {
+        if *got != want {
+            failures.push(format!("expected {want}\n  got      {got}"));
+        }
+    }
+    assert_eq!(asks.len(), expected_asks.len(), "{asks:#?}");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

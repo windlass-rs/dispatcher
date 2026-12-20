@@ -16,9 +16,12 @@ One database connection. Its name is the file name without the extension; its pa
 | Field | Description |
 | --- | --- |
 | `database`<br><span class="wl-type">string (nullable)</span> | Postgres/MySQL: database name. |
-| `engine`<br><span class="wl-type">"sqlite" &#124; "postgres" &#124; "mysql", required</span> | A database engine. |
+| `engine`<br><span class="wl-type">"sqlite" &#124; "postgres" &#124; "mysql" &#124; "duckdb", required</span> | A database engine. |
 | `host`<br><span class="wl-type">string (nullable)</span> | Postgres/MySQL: server host. |
-| `path`<br><span class="wl-type">string (nullable)</span> | SQLite: the database file, relative to the workspace root (or absolute); `:memory:` for a throwaway database. |
+| `neon`<br><span class="wl-type">object (nullable)</span> | Postgres on Neon: the project, for branches (`branch.*`). |
+| `neon.branch`<br><span class="wl-type">string (nullable)</span> | The branch the connection points at: its id (`br-...`) or name. Default: the project's default branch. `connection.use_branch` changes it, with `host`. |
+| `neon.project_id`<br><span class="wl-type">string, required</span> | The Neon project id (`autumn-disk-484331`). |
+| `path`<br><span class="wl-type">string (nullable)</span> | SQLite/DuckDB: the database file, relative to the workspace root (or absolute); `:memory:` for a throwaway database. |
 | `port`<br><span class="wl-type">integer (nullable)</span> | Postgres/MySQL: server port (default 5432 / 3306). |
 | `sslmode`<br><span class="wl-type">string (nullable)</span> | Postgres/MySQL: `disable`, `prefer` (default), `require`, `verify-ca`, `verify-full`. MySQL also takes its own names (`disabled`, `preferred`, `required`, `verify_ca`, `verify_identity`). |
 | `tags`<br><span class="wl-type">string[]</span> | Free-form labels. `prod` makes every agent call on this connection ask first. Default: `[]`. |

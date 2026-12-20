@@ -650,6 +650,8 @@ mod tests {
             tags: vec![],
             prod: false,
             password_stored: false,
+            neon: None,
+            neon_api_key_stored: false,
         }
     }
 

@@ -3,6 +3,7 @@
 //! behavior. The standard ones (`daemon`, `approvals`, `policy`, `mcp`,
 //! `actions`, `call`, `setup`, `completions`) are the kernel's.
 
+pub mod branch;
 pub mod connection;
 pub mod init;
 pub mod query;
@@ -45,6 +46,7 @@ pub fn run(cli: &Cli) -> anyhow::Result<Code> {
         match &cli.command {
             Command::Init(args) => init::run(&ctx, args).await,
             Command::Connection(args) => connection::run(&ctx, args).await,
+            Command::Branch(args) => branch::run(&ctx, args).await,
             Command::Schema(args) => schema::run(&ctx, args).await,
             Command::Query(args) => query::run(&ctx, args).await,
             Command::Workspace(args) => workspace::run(&ctx, args).await,

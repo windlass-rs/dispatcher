@@ -13,6 +13,10 @@ publish = false
 name = "quarry-app"
 path = "src/main.rs"
 
+[features]
+# Quarry's DuckDB engine (quarry-core's `duckdb`): opt-in, see its README.
+duckdb = ["quarry-core/duckdb"]
+
 [dependencies]
 futures.workspace = true
 gpui.workspace = true

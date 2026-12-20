@@ -44,3 +44,14 @@ id = "policy"
 action = "policy.*"
 decision = "deny"
 note = "the approval rules are explained to the user only"
+
+# Neon: the default branch is the database itself. The resolver knows it
+# once this process has listed the project's branches; the actions also
+# ask the Neon API before deleting or resetting anything, and refuse agents
+# there too.
+[[rule]]
+id = "default-branch"
+action = "branch.*"
+default_branch = true
+decision = "deny"
+note = "agents can never delete or reset the project's default branch"

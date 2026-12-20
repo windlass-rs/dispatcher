@@ -22,10 +22,17 @@ use crate::policy::{self, DbTarget};
 use crate::schema::{self, TableInfo};
 use crate::state::WorkspaceHandle;
 use crate::workspace::{
-    Connection, ConnectionFile, Engine, MAX_ROW_LIMIT, SavedQuery, Workspace, WorkspaceError,
+    Connection, ConnectionFile, Engine, MAX_ROW_LIMIT, NeonConfig, SavedQuery, Workspace,
+    WorkspaceError,
 };
 
-fn workspace_error(e: WorkspaceError) -> ActionError {
+pub use crate::branches::{
+    BranchCreate, BranchCreateInput, BranchCreateOutput, BranchDelete, BranchEntry, BranchInput,
+    BranchList, BranchListInput, BranchListOutput, BranchOutput, BranchReset, ConnectionUseBranch,
+    UseBranchOutput,
+};
+
+pub(crate) fn workspace_error(e: WorkspaceError) -> ActionError {
     match e {
         WorkspaceError::NotFound(_)
         | WorkspaceError::NoneGiven
@@ -58,7 +65,7 @@ fn engine_error(e: EngineError) -> ActionError {
 /// client root, else the registry's default ([`WorkspaceHandle`]). For agents and MCP clients it must be
 /// [known](crate::known) (id and location), whatever the policy saw: the
 /// workspace may have appeared or changed since.
-fn open(cx: &ActionContext, named: Option<&str>) -> Result<Workspace, ActionError> {
+pub(crate) fn open(cx: &ActionContext, named: Option<&str>) -> Result<Workspace, ActionError> {
     let workspace = cx
         .service::<WorkspaceHandle>()?
         .open_in(named, cx.client_root())
@@ -73,7 +80,7 @@ fn open(cx: &ActionContext, named: Option<&str>) -> Result<Workspace, ActionErro
 
 /// The secret store as this call sees it: `QUARRY_SECRET_*` variables the
 /// client forwarded (through a daemon) win over the daemon's own.
-fn store(cx: &ActionContext) -> Result<Arc<dyn SecretStore>, ActionError> {
+pub(crate) fn store(cx: &ActionContext) -> Result<Arc<dyn SecretStore>, ActionError> {
     cx.secret_store()
 }
 
@@ -170,6 +177,12 @@ pub struct ConnectionSummary {
     pub prod: bool,
     /// Whether a password is stored (never the password itself).
     pub password_stored: bool,
+    /// Neon: the project and the branch the connection points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neon: Option<NeonConfig>,
+    /// Neon: whether an API key is stored (never the key itself).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub neon_api_key_stored: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -208,6 +221,10 @@ impl Action for ConnectionList {
                         && store
                             .contains(&workspace.password_key(&c.name))
                             .unwrap_or(false);
+                    let neon_api_key_stored = c.file.neon.is_some()
+                        && store
+                            .contains(&workspace.neon_api_key(&c.name))
+                            .unwrap_or(false);
                     ConnectionSummary {
                         prod: c.is_prod(),
                         name: c.name,
@@ -219,6 +236,8 @@ impl Action for ConnectionList {
                         path: c.file.path,
                         tags: c.file.tags,
                         password_stored,
+                        neon: c.file.neon,
+                        neon_api_key_stored,
                     }
                 })
                 .collect();
@@ -263,7 +282,7 @@ impl Action for ConnectionTest {
     const ID: &'static str = "connection.test";
     const TITLE: &'static str = "Test Connection";
     const DESCRIPTION: &'static str = "Connects (read-only) and returns the server version and \
-        what the engine enforces (capabilities).";
+        what the engine enforces (capabilities; `branches` for Neon connections).";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = ConnectionInput;
     type Output = ConnectionTestOutput;
@@ -292,7 +311,7 @@ impl Action for ConnectionTest {
                 connection: connection.name,
                 engine: connection.file.engine,
                 server_version: version?,
-                capabilities: connection.file.engine.capabilities(),
+                capabilities: connection.file.capabilities(),
                 elapsed_ms: elapsed_ms(started),
             })
         }
@@ -514,7 +533,7 @@ impl Action for QueryExplain {
     const TITLE: &'static str = "Explain Query";
     const DESCRIPTION: &'static str = "The query plan of one statement (SELECT, INSERT, UPDATE, \
         DELETE), without running it: Postgres EXPLAIN (FORMAT JSON), MySQL EXPLAIN FORMAT=JSON, \
-        SQLite EXPLAIN QUERY PLAN.";
+        SQLite EXPLAIN QUERY PLAN, DuckDB EXPLAIN.";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = QueryExplainInput;
     type Output = QueryExplainOutput;
@@ -742,7 +761,7 @@ impl Action for QuerySave {
     }
 }
 
-fn relative(workspace: &Workspace, path: &std::path::Path) -> String {
+pub(crate) fn relative(workspace: &Workspace, path: &std::path::Path) -> String {
     path.strip_prefix(workspace.root())
         .unwrap_or(path)
         .to_string_lossy()
@@ -773,7 +792,8 @@ pub struct ConnectionAddInput {
     /// Postgres/MySQL: user name (a read-only role is recommended for agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
-    /// SQLite: the database file, relative to the workspace, or `:memory:`.
+    /// SQLite/DuckDB: the database file, relative to the workspace, or
+    /// `:memory:`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// Postgres/MySQL: `disable`, `prefer`, `require`, `verify-ca`,
@@ -784,6 +804,10 @@ pub struct ConnectionAddInput {
     /// Labels; `prod` makes every agent call on the connection ask.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Postgres on Neon: the project (and branch) for `branch.*`. The API
+    /// key is set by the user, never here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neon: Option<NeonConfig>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -825,6 +849,7 @@ impl Action for ConnectionAdd {
                 path: input.path,
                 sslmode: input.sslmode,
                 tags: input.tags,
+                neon: input.neon,
             };
             file.engine
                 .driver()
@@ -846,6 +871,34 @@ impl Action for ConnectionAdd {
 
 // ---------------------------------------------------------------- secret.set / secret.delete
 
+/// Which secret of a connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretKind {
+    /// The database password.
+    #[default]
+    Password,
+    /// The Neon API key of a connection with a `[neon]` block.
+    NeonApiKey,
+}
+
+impl SecretKind {
+    fn is_password(&self) -> bool {
+        *self == Self::Password
+    }
+}
+
+fn secret_key(
+    workspace: &Workspace,
+    connection: &str,
+    kind: SecretKind,
+) -> windlass_core::secrets::SecretKey {
+    match kind {
+        SecretKind::Password => workspace.password_key(connection),
+        SecretKind::NeonApiKey => workspace.neon_api_key(connection),
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretSetInput {
@@ -854,8 +907,24 @@ pub struct SecretSetInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     pub connection: String,
-    /// The password. Stored in the secret store only, never echoed.
+    /// The password or key. Stored in the secret store only, never echoed.
     pub value: String,
+    /// `password` (the default) or `neon_api_key`.
+    #[serde(default, skip_serializing_if = "SecretKind::is_password")]
+    pub kind: SecretKind,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretDeleteInput {
+    /// The workspace: the absolute path of the directory holding
+    /// quarry.toml. Default: the one the CLI or `quarry mcp` runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    pub connection: String,
+    /// `password` (the default) or `neon_api_key`.
+    #[serde(default, skip_serializing_if = "SecretKind::is_password")]
+    pub kind: SecretKind,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -872,8 +941,8 @@ pub struct SecretSet;
 impl Action for SecretSet {
     const ID: &'static str = "secret.set";
     const TITLE: &'static str = "Set Connection Password";
-    const DESCRIPTION: &'static str =
-        "Stores a connection's password in the secret store. Agents are always denied.";
+    const DESCRIPTION: &'static str = "Stores a connection's password (or, with `kind = \
+        neon_api_key`, its Neon API key) in the secret store. Agents are always denied.";
     const SIDE_EFFECT: SideEffect = SideEffect::Write;
     type Input = SecretSetInput;
     type Output = SecretOutput;
@@ -888,10 +957,16 @@ impl Action for SecretSet {
             let connection = workspace
                 .connection(&input.connection)
                 .map_err(workspace_error)?;
+            if input.kind == SecretKind::NeonApiKey && connection.file.neon.is_none() {
+                return Err(ActionError::invalid_input(format!(
+                    "connection {:?} has no [neon] block: a Neon API key is for Neon connections",
+                    connection.name
+                )));
+            }
             let store = store(&cx)?;
             store
                 .set(
-                    &workspace.password_key(&connection.name),
+                    &secret_key(&workspace, &connection.name, input.kind),
                     &Secret::new(input.value),
                 )
                 .map_err(|e| ActionError::failed(e.to_string()))?;
@@ -911,22 +986,22 @@ pub struct SecretDelete;
 impl Action for SecretDelete {
     const ID: &'static str = "secret.delete";
     const TITLE: &'static str = "Delete Connection Password";
-    const DESCRIPTION: &'static str =
-        "Removes a connection's password from the secret store. Agents are always denied.";
+    const DESCRIPTION: &'static str = "Removes a connection's password (or its Neon API key) \
+        from the secret store. Agents are always denied.";
     const SIDE_EFFECT: SideEffect = SideEffect::Write;
-    type Input = ConnectionInput;
+    type Input = SecretDeleteInput;
     type Output = SecretOutput;
 
     fn run(
         &self,
         cx: ActionContext,
-        input: ConnectionInput,
+        input: SecretDeleteInput,
     ) -> BoxFuture<'static, Result<SecretOutput, ActionError>> {
         async move {
             let workspace = open(&cx, input.workspace.as_deref())?;
             let store = store(&cx)?;
             store
-                .delete(&workspace.password_key(&input.connection))
+                .delete(&secret_key(&workspace, &input.connection, input.kind))
                 .map_err(|e| ActionError::failed(e.to_string()))?;
             Ok(SecretOutput {
                 connection: input.connection,
@@ -996,6 +1071,7 @@ impl Action for WorkspaceInit {
                             path: Some(path),
                             sslmode: None,
                             tags: vec!["dev".to_owned()],
+                            neon: None,
                         },
                     )
                     .map_err(workspace_error)?;

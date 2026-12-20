@@ -182,10 +182,21 @@ Warehouses change the safety model in two ways:
   when a query scans more than 10 GB".
 
 **Engine-native features**, as actions, only where the engine has them:
-- **Neon:** `branch.create` / `branch.delete` / `branch.reset` through the
+- **Neon (done, `quarry/neon-duckdb`):** `branch.create` / `branch.delete` / `branch.reset` through the
   Neon API. An agent tests a migration on a throwaway branch, then the user
   applies it to main. Branch from a point in time for "what did this table
   look like yesterday". This is a strong safe-agent story.
+  As built: a `[neon]` block (project id, optional branch) on a Postgres
+  connection, the API key in the secret store (`secret.set` with `kind =
+  "neon_api_key"`), `branch.list`/`create`/`delete`/`reset` and
+  `connection.use_branch` over reqwest (no SDK). Policy, as data: agents
+  list branches; create, delete and reset `agent/*` branches, and delete or
+  reset the ones they created in the session, without asking; other names
+  ask (create: session grant; delete/reset: every time); creating from a
+  `prod` connection asks every time (a branch copies its data); the
+  default branch is denied by a fixed rule once the process has seen it,
+  and by the actions (which check with the API) always. New rule
+  conditions: `branch`, `session_branch`, `default_branch`.
 - **Snowflake/Databricks:** warehouse/cluster selection and the query
   history of the current session.
 - **BigQuery:** dry runs as `query.estimate`.
@@ -201,8 +212,14 @@ first warehouse engine.
 | SQLite | yes (read-only file, `query_only`) | yes (progress handler) | yes (stops stepping) | no | no |
 | Postgres | yes (`BEGIN READ ONLY`, session default) | yes (`statement_timeout`) | yes (cursor, `FETCH limit + 1`) | partial (planner costs in `EXPLAIN`) | no |
 | MySQL/MariaDB (**done**, `quarry/mysql`) | yes (`START TRANSACTION READ ONLY`, session `READ ONLY`) | yes (`max_execution_time` for MySQL `SELECT`s, `max_statement_time` on MariaDB, a kill at the deadline) | partial (`sql_select_limit` for top-level `SELECT`s without their own `LIMIT`; otherwise Quarry stops reading and kills the connection) | partial (`EXPLAIN FORMAT=JSON` costs) | no |
+| Neon (**done**, `quarry/neon-duckdb`; Postgres with `[neon]`) | yes (Postgres) | yes (Postgres) | yes (Postgres) | partial (Postgres) | yes (Neon API: list, create at a timestamp or LSN, delete, reset, use) |
+| DuckDB (**done**, `quarry/neon-duckdb`) | yes (`READ_ONLY` access mode, `enable_external_access = false`, `lock_configuration`) | yes (`interrupt()` at the deadline) | yes (streamed results, dropped at the limit) | no (`EXPLAIN` has cardinalities, not costs) | no |
 
-Order: Postgres + SQLite (v0.1), then Neon branches, MySQL, DuckDB (v0.2),
+Order: Postgres + SQLite (v0.1), then Neon branches, MySQL, DuckDB (v0.2,
+all three done; DuckDB is bundled C++: ~3 min of release build and ~45 MB
+of binary, so it is an opt-in `duckdb` feature, tested in CI's `quarry
+(databases)` job, until Quarry has its own release flow, which will decide
+whether release binaries include it),
 then Snowflake, Databricks, BigQuery, ClickHouse (v0.3). Warehouse tests
 run against recorded HTTP fixtures (wiremock), plus live jobs gated on
 credentials in CI secrets.

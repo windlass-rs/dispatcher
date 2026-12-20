@@ -98,6 +98,7 @@ async fn setup(name: &str) -> Option<Pg> {
                 path: None,
                 sslmode: Some("prefer".into()),
                 tags: vec![],
+                neon: None,
             },
         )
         .unwrap();
