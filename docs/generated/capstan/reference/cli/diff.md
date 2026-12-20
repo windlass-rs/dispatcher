@@ -18,7 +18,6 @@ capstan diff [OPTIONS]
 | Argument | Description |
 | --- | --- |
 | `-f, --file <FILE>` | The manifest (`-`: stdin). Required. |
-| `--force` |  |
 
 ```text
 Example:

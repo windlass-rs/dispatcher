@@ -22,6 +22,7 @@ use windlass_core::action::{ActionError, Caller, Invocation};
 
 struct Cluster {
     registry: Arc<Registry>,
+    clusters: Arc<Clusters>,
     context: String,
     ns: String,
     _dir: tempfile::TempDir,
@@ -121,7 +122,7 @@ async fn against_a_real_cluster() {
     let context = clusters.contexts().unwrap().current.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let registry = capstan_core::registry(Options {
-        clusters,
+        clusters: Arc::clone(&clusters),
         config: ConfigStore::new(Some(dir.path().join("capstan.toml"))),
         policy_file: None,
         audit: None,
@@ -134,6 +135,7 @@ async fn against_a_real_cluster() {
         .as_millis();
     let c = Cluster {
         registry,
+        clusters,
         context,
         ns: format!("capstan-test-{stamp}"),
         _dir: dir,
@@ -202,6 +204,8 @@ async fn run(c: &Cluster) {
         again["summary"].as_str().unwrap().contains("no change"),
         "{again}"
     );
+
+    taking_over(c).await;
 
     // Secrets: masked for everyone, revealed to the user.
     for caller in [user(), mcp()] {
@@ -384,4 +388,73 @@ async fn run(c: &Cluster) {
         .ok("resource.delete", json!({ "kind": "cm", "name": "cfg" }))
         .await;
     assert_eq!(out["deleted"], json!(["cfg"]));
+}
+
+/// An object `kubectl create` made (its fields owned by that manager):
+/// the dry run shows the real diff and the fields it takes over, and the
+/// apply takes them over (the API server's own conflict, parsed).
+async fn taking_over(c: &Cluster) {
+    use kube::api::{Api, DynamicObject, PostParams};
+    use kube::discovery::ApiResource;
+
+    let client = c.clusters.client(&c.context).await.unwrap();
+    let resource = ApiResource::erase::<k8s_openapi::api::core::v1::ConfigMap>(&());
+    let api: Api<DynamicObject> = Api::namespaced_with(client, &c.ns, &resource);
+    let object: DynamicObject = serde_json::from_value(json!({
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": { "name": "web-config", "namespace": c.ns },
+        "data": { "feature_x": "off", "mode": "fast" },
+    }))
+    .unwrap();
+    let params = PostParams {
+        field_manager: Some("kubectl-create".into()),
+        ..PostParams::default()
+    };
+    api.create(&params, &object).await.unwrap();
+
+    let m = format!(
+        "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web-config\n  namespace: {}\ndata:\n  feature_x: \"on\"\n  mode: fast\n",
+        c.ns
+    );
+    let out = c
+        .ok("resource.apply", json!({ "manifest": m, "dry_run": true }))
+        .await;
+    let diff = out["diff"].as_str().unwrap();
+    assert!(
+        diff.contains("-  feature_x: \"off\"") && diff.contains("+  feature_x: \"on\""),
+        "{out}"
+    );
+    assert_eq!(
+        out["objects"][0]["takes_over"],
+        json!([{ "manager": "kubectl-create", "fields": [".data.feature_x"] }]),
+        "{out}"
+    );
+    assert!(
+        out["summary"]
+            .as_str()
+            .unwrap()
+            .contains("takes over .data.feature_x of configmap/web-config from kubectl-create"),
+        "{out}"
+    );
+    let live = api.get("web-config").await.unwrap();
+    assert_eq!(live.data["data"]["feature_x"], "off");
+
+    let out = c.ok("resource.apply", json!({ "manifest": m })).await;
+    assert_eq!(out["objects"][0]["operation"], "update", "{out}");
+    let live = api.get("web-config").await.unwrap();
+    assert_eq!(live.data["data"]["feature_x"], "on");
+    let owner = live
+        .metadata
+        .managed_fields
+        .unwrap_or_default()
+        .into_iter()
+        .find(|f| {
+            f.fields_v1
+                .as_ref()
+                .is_some_and(|v| v.0.pointer("/f:data/f:feature_x").is_some())
+        })
+        .and_then(|f| f.manager);
+    assert_eq!(owner.as_deref(), Some("capstan"));
+    let again = c.ok("resource.diff", json!({ "manifest": m })).await;
+    assert!(again["objects"][0].get("takes_over").is_none(), "{again}");
 }

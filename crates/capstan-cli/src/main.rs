@@ -200,10 +200,9 @@ enum Command {
         /// The manifest (`-`: stdin).
         #[arg(short, long, value_name = "FILE")]
         file: PathBuf,
-        #[arg(long)]
-        force: bool,
     },
-    /// Server-side apply a manifest (agents: asks you, with the diff).
+    /// Server-side apply a manifest, taking over fields kubectl or Helm own
+    /// (agents: asks you, with the diff).
     #[command(
         after_help = "Examples:\n  capstan apply -f deploy.yaml --dry-run\n  capstan apply -f deploy.yaml"
     )]
@@ -214,9 +213,6 @@ enum Command {
         /// Only show the diff.
         #[arg(long)]
         dry_run: bool,
-        /// Take over fields another manager owns.
-        #[arg(long)]
-        force: bool,
     },
     /// Delete an object, or every object a label selector matches.
     Delete {
@@ -455,17 +451,12 @@ fn run(cli: &Cli) -> anyhow::Result<Code> {
                 json!({ "object": object, "all_namespaces": all_namespaces, "limit": limit });
             ("event.list", with(on(cli)?, input))
         }
-        Command::Diff { file, force } => {
-            let input = json!({ "manifest": read_manifest(file)?, "force": force });
+        Command::Diff { file } => {
+            let input = json!({ "manifest": read_manifest(file)? });
             ("resource.diff", with(on(cli)?, input))
         }
-        Command::Apply {
-            file,
-            dry_run,
-            force,
-        } => {
-            let input =
-                json!({ "manifest": read_manifest(file)?, "dry_run": dry_run, "force": force });
+        Command::Apply { file, dry_run } => {
+            let input = json!({ "manifest": read_manifest(file)?, "dry_run": dry_run });
             ("resource.apply", with(on(cli)?, input))
         }
         Command::Delete {

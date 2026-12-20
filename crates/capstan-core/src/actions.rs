@@ -849,9 +849,6 @@ pub struct DiffInput {
     /// YAML (one or more `---` documents) or JSON. Objects without a
     /// namespace go to `namespace`.
     pub manifest: String,
-    /// Take over fields another manager owns (server-side apply conflicts).
-    #[serde(default)]
-    pub force: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -865,9 +862,6 @@ pub struct ApplyInput {
     /// no approval. Do this first.
     #[serde(default)]
     pub dry_run: bool,
-    /// Take over fields another manager owns (server-side apply conflicts).
-    #[serde(default)]
-    pub force: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -887,14 +881,30 @@ async fn apply_manifest(
     on: &On,
     manifest: &str,
     commit: bool,
-    force: bool,
 ) -> Result<ApplyOutput, ActionError> {
     let conn = open(cx, &on.context).await?;
     let docs = crate::manifest::parse(manifest)
         .map_err(|e| ActionError::invalid_input(format!("the manifest doesn't parse: {e}")))?;
     let ns = on.namespace(&conn).to_owned();
     let planned = ops::place(&conn, docs, &ns).await?;
-    let preview = ops::apply(&conn, &planned, commit, force).await?;
+    let previewed = cx
+        .approved_target::<KubeTarget>()
+        .and_then(|t| t.previewed.as_ref());
+    let preview = match previewed {
+        // Apply only the change that was previewed (and approved): diff
+        // again, and apply with the versions just diffed as preconditions.
+        Some(previewed) if commit => {
+            let now = ops::apply(&conn, &planned, false, None).await?;
+            if &now.changes() != previewed {
+                return Err(ActionError::conflict(
+                    "the objects changed since the diff was shown, so the apply would change \
+                     something else; dry-run and apply again",
+                ));
+            }
+            ops::apply(&conn, &planned, true, Some(&now.seen)).await?
+        }
+        _ => ops::apply(&conn, &planned, commit, None).await?,
+    };
     Ok(ApplyOutput {
         context: conn.info.name.clone(),
         dry_run: !commit,
@@ -911,8 +921,8 @@ impl Action for ResourceDiff {
     const ID: &'static str = "resource.diff";
     const TITLE: &'static str = "Diff Manifest";
     const DESCRIPTION: &'static str = "Server-side dry-run applies a manifest and returns the \
-        unified diff against the live objects (what `resource.apply` would change). Changes \
-        nothing.";
+        unified diff against the live objects (what `resource.apply` would change, with the \
+        fields it would take over from other field managers). Changes nothing.";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = DiffInput;
     type Output = ApplyOutput;
@@ -922,7 +932,7 @@ impl Action for ResourceDiff {
         cx: ActionContext,
         input: DiffInput,
     ) -> BoxFuture<'static, Result<ApplyOutput, ActionError>> {
-        run!(apply_manifest(&cx, &input.on, &input.manifest, false, input.force).await)
+        run!(apply_manifest(&cx, &input.on, &input.manifest, false).await)
     }
 }
 
@@ -936,7 +946,10 @@ impl Action for ResourceApply {
         with `dry_run: true` first, which returns the diff against the live objects, changes \
         nothing and needs no approval. A real apply (field manager capstan) asks the user, \
         showing that diff; on a prod context it asks every time, and protected namespaces \
-        (kube-system...) are refused.";
+        (kube-system...) are refused. Fields another manager owns (kubectl, Helm) are taken \
+        over, like `kubectl apply --server-side --force-conflicts`, and listed in \
+        `objects[].takes_over` and the summary. It applies only the change that was \
+        previewed: if the objects changed since, it fails with a conflict.";
     const SIDE_EFFECT: SideEffect = SideEffect::Write;
     type Input = ApplyInput;
     type Output = ApplyOutput;
@@ -946,7 +959,7 @@ impl Action for ResourceApply {
         cx: ActionContext,
         input: ApplyInput,
     ) -> BoxFuture<'static, Result<ApplyOutput, ActionError>> {
-        run!(apply_manifest(&cx, &input.on, &input.manifest, !input.dry_run, input.force).await)
+        run!(apply_manifest(&cx, &input.on, &input.manifest, !input.dry_run).await)
     }
 }
 

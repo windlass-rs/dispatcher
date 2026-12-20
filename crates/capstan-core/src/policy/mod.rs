@@ -214,6 +214,11 @@ pub struct KubeTarget {
     /// (true when it stops none).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own: bool,
+    /// `resource.apply`: the change that was previewed (and shown with an
+    /// approval), [`ops::Preview::changes`]. The handler applies only
+    /// that change.
+    #[serde(skip)]
+    pub previewed: Option<String>,
 }
 
 impl KubeTarget {
@@ -238,6 +243,7 @@ impl KubeTarget {
             change: None,
             detail: None,
             own: false,
+            previewed: None,
         }
     }
 
@@ -470,11 +476,11 @@ pub async fn resolve(
             // The preview an approval shows. Not for reads or dry runs,
             // which are allowed.
             if verb == Verb::Apply && !target.dry_run {
-                let force = input.get("force").and_then(Value::as_bool).unwrap_or(false);
-                match preview_apply(clusters, &info.name, docs, &namespace, force).await {
+                match preview_apply(clusters, &info.name, docs, &namespace).await {
                     Ok(preview) => {
                         target.change = Some(preview.summary());
                         target.detail = Some(cut(&preview.diff.text, DETAIL_MAX));
+                        target.previewed = Some(preview.changes());
                     }
                     Err(e) => target.change = Some(format!("no preview: {}", e.message)),
                 }
@@ -589,11 +595,10 @@ async fn preview_apply(
     context: &str,
     docs: Vec<Value>,
     namespace: &str,
-    force: bool,
 ) -> Result<ops::Preview, ActionError> {
     let conn = Conn::open(clusters, context).await?;
     let planned = ops::place(&conn, docs, namespace).await?;
-    ops::apply(&conn, &planned, false, force).await
+    ops::apply(&conn, &planned, false, None).await
 }
 
 /// The change summary of a delete, scale, restart or undo, from the

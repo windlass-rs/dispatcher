@@ -1,6 +1,6 @@
 ---
 title: "resource.diff"
-description: "Diff Manifest: Server-side dry-run applies a manifest and returns the unified diff against the live objects (what resource.apply would change)."
+description: "Diff Manifest: Server-side dry-run applies a manifest and returns the unified diff against the live objects (what resource.apply would change, with the fields it would take over from other field managers)."
 editUrl: false
 sidebar:
   label: "resource.diff"
@@ -11,7 +11,7 @@ sidebar:
 
 **Side effect: `read`.** Only reads state.
 
-**Diff Manifest.** Server-side dry-run applies a manifest and returns the unified diff against the live objects (what `resource.apply` would change).
+**Diff Manifest.** Server-side dry-run applies a manifest and returns the unified diff against the live objects (what `resource.apply` would change, with the fields it would take over from other field managers).
 
 ## Details
 
@@ -28,7 +28,6 @@ capstan call resource.diff --input '{"context":"<context>","manifest":"<manifest
 | Field | Description |
 | --- | --- |
 | `context`<br><span class="wl-type">string, required</span> | The kubeconfig context (`capstan contexts` lists them). Always named: there is no default context. |
-| `force`<br><span class="wl-type">boolean</span> | Take over fields another manager owns (server-side apply conflicts). Default: `false`. |
 | `manifest`<br><span class="wl-type">string, required</span> | YAML (one or more `---` documents) or JSON. Objects without a namespace go to `namespace`. |
 | `namespace`<br><span class="wl-type">string (nullable)</span> | The namespace. Default: the context's, else `default`. |
 
@@ -46,6 +45,9 @@ capstan call resource.diff --input '{"context":"<context>","manifest":"<manifest
 | `objects[].namespace`<br><span class="wl-type">string (nullable)</span> |  |
 | `objects[].operation`<br><span class="wl-type">"create" &#124; "update" &#124; "unchanged", required</span> | What applying an object does. |
 | `objects[].removed`<br><span class="wl-type">integer, required</span> |  |
+| `objects[].takes_over`<br><span class="wl-type">object[]</span> | Fields this apply takes over from other field managers (the server-side apply conflicts it forces; see `resource.apply`). |
+| `objects[].takes_over[].fields`<br><span class="wl-type">string[], required</span> | `.data.feature_x`, `.spec.replicas`. |
+| `objects[].takes_over[].manager`<br><span class="wl-type">string, required</span> | Who owned them: `kubectl-create`, `kubectl-client-side-apply`, `helm`, a controller... |
 | `summary`<br><span class="wl-type">string, required</span> | `create deployment/api: +30 −0 lines`. |
 
 ## JSON Schemas
@@ -63,11 +65,6 @@ The exact schemas the registry validates against. Agents and MCP clients see the
     "context": {
       "description": "The kubeconfig context (`capstan contexts` lists them). Always\nnamed: there is no default context.",
       "type": "string"
-    },
-    "force": {
-      "default": false,
-      "description": "Take over fields another manager owns (server-side apply conflicts).",
-      "type": "boolean"
     },
     "manifest": {
       "description": "YAML (one or more `---` documents) or JSON. Objects without a\nnamespace go to `namespace`.",
@@ -145,6 +142,31 @@ The exact schemas the registry validates against. Agents and MCP clients see the
             "format": "uint",
             "minimum": 0,
             "type": "integer"
+          },
+          "takes_over": {
+            "description": "Fields this apply takes over from other field managers (the\nserver-side apply conflicts it forces; see `resource.apply`).",
+            "items": {
+              "description": "Fields of an object another field manager owned, which an apply takes\nover (`kubectl apply --server-side --force-conflicts`).",
+              "properties": {
+                "fields": {
+                  "description": "`.data.feature_x`, `.spec.replicas`.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "manager": {
+                  "description": "Who owned them: `kubectl-create`, `kubectl-client-side-apply`,\n`helm`, a controller...",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "manager",
+                "fields"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [

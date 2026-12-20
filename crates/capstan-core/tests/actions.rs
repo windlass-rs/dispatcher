@@ -255,6 +255,151 @@ async fn apply_dry_runs_diff_and_applies() {
     assert_eq!(out["objects"][1]["operation"], "unchanged");
 }
 
+/// A ConfigMap as `kubectl create` leaves it: every field owned by
+/// another field manager.
+fn web_config(k: &common::Kube, feature: &str) {
+    k.fake.put_as(
+        "kubectl-create",
+        json!({ "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": { "name": "web-config", "namespace": "default" },
+            "data": { "feature_x": feature, "mode": "fast" } }),
+    );
+}
+
+const WEB_CONFIG_ON: &str = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web-config\ndata:\n  feature_x: \"on\"\n  mode: fast\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_takes_over_fields_other_managers_own() {
+    let k = Kube::new();
+    web_config(&k, "off");
+    let out = k
+        .ok(
+            "resource.apply",
+            json!({ "context": "kind-dev", "manifest": WEB_CONFIG_ON, "dry_run": true }),
+        )
+        .await;
+    let diff = out["diff"].as_str().unwrap();
+    assert!(
+        diff.contains("-  feature_x: \"off\"") && diff.contains("+  feature_x: \"on\""),
+        "{diff}"
+    );
+    assert_eq!(
+        out["objects"][0]["takes_over"],
+        json!([{ "manager": "kubectl-create", "fields": [".data.feature_x"] }])
+    );
+    assert_eq!(
+        out["summary"],
+        "update configmap/web-config: +1 −1 lines; takes over .data.feature_x of \
+         configmap/web-config from kubectl-create"
+    );
+    let unchanged = |k: &common::Kube| {
+        k.fake.get("ConfigMap", "default", "web-config").unwrap()["data"]["feature_x"].clone()
+    };
+    assert_eq!(unchanged(&k), "off");
+
+    let out = k
+        .ok(
+            "resource.apply",
+            json!({ "context": "kind-dev", "manifest": WEB_CONFIG_ON }),
+        )
+        .await;
+    assert_eq!(out["dry_run"], false);
+    assert_eq!(
+        out["objects"][0]["takes_over"][0]["manager"],
+        "kubectl-create"
+    );
+    assert_eq!(unchanged(&k), "on");
+    assert_eq!(
+        k.fake
+            .owner("ConfigMap", "default", "web-config", ".data.feature_x")
+            .as_deref(),
+        Some("capstan")
+    );
+    // A field with the same value is shared, not taken over.
+    assert_eq!(
+        k.fake
+            .owner("ConfigMap", "default", "web-config", ".data.mode")
+            .as_deref(),
+        Some("capstan")
+    );
+    // Applied again: nothing to take over.
+    let out = k
+        .ok(
+            "resource.apply",
+            json!({ "context": "kind-dev", "manifest": WEB_CONFIG_ON, "dry_run": true }),
+        )
+        .await;
+    assert!(out["objects"][0].get("takes_over").is_none(), "{out}");
+    assert_eq!(out["objects"][0]["operation"], "unchanged");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_apply_shows_the_takeover_and_applies_only_what_was_approved() {
+    let k = Kube::interactive();
+    web_config(&k, "off");
+    let apply = || {
+        let registry = std::sync::Arc::clone(&k.registry);
+        tokio::spawn(async move {
+            registry
+                .invoke(windlass_core::action::Invocation::new(
+                    "resource.apply",
+                    json!({ "context": "kind-dev", "manifest": WEB_CONFIG_ON }),
+                    mcp(),
+                ))
+                .await
+        })
+    };
+
+    // The card shows the real diff and what it takes over.
+    let call = apply();
+    let pending = k.pending().await;
+    let target = pending
+        .context
+        .as_ref()
+        .unwrap()
+        .target
+        .as_ref()
+        .unwrap()
+        .to_json();
+    let change = target["change"].as_str().unwrap();
+    assert!(
+        change.contains("takes over .data.feature_x of configmap/web-config from kubectl-create"),
+        "{change}"
+    );
+    assert!(!change.contains("no preview"), "{change}");
+    let detail = target["detail"].as_str().unwrap();
+    assert!(detail.contains("+  feature_x: \"on\""), "{detail}");
+    k.allow(&pending);
+    let out = call.await.unwrap().unwrap();
+    assert_eq!(out["dry_run"], false);
+    assert_eq!(
+        k.fake.get("ConfigMap", "default", "web-config").unwrap()["data"]["feature_x"],
+        "on"
+    );
+
+    // Someone changes the object while the user looks at the card: the
+    // approved diff is no longer what the apply would do.
+    web_config(&k, "off");
+    let call = apply();
+    let pending = k.pending().await;
+    k.fake.put_as(
+        "helm",
+        json!({ "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": { "name": "web-config", "namespace": "default" },
+            "data": { "feature_x": "off", "mode": "slow" } }),
+    );
+    k.allow(&pending);
+    let err = call.await.unwrap().unwrap_err();
+    assert_eq!(
+        err.code,
+        windlass_core::action::ErrorCode::Conflict,
+        "{err}"
+    );
+    assert!(err.message.contains("dry-run and apply again"), "{err}");
+    let live = k.fake.get("ConfigMap", "default", "web-config").unwrap();
+    assert_eq!(live["data"], json!({ "feature_x": "off", "mode": "slow" }));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn secret_diffs_and_audit_lines_are_masked() {
     let k = Kube::new();
