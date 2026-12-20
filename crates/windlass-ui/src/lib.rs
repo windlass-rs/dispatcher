@@ -1,8 +1,11 @@
 //! Windlass app shell: the GPUI pieces every agent-ready local app shares.
 //!
 //! - [`ui`]: the wrapper around `gpui-component` (widgets, dialogs,
-//!   notifications, the dark theme). It is the only module of this crate
-//!   that imports `gpui-component`.
+//!   notifications, the Windlass theme applied to the widgets). It is the
+//!   only module of this crate that imports `gpui-component`.
+//! - [`theme`]: the Windlass look: color tokens, Geist and Geist Mono
+//!   (bundled, SIL OFL 1.1), the type, spacing, radius and height scale,
+//!   and [`TextScale`](theme::TextScale) for text sizes.
 //! - [`palette`]: the command palette, fed by the app's entries (usually one
 //!   per registry action).
 //! - [`approvals`]: the stack of approval cards, answering the kernel's
@@ -32,6 +35,7 @@ pub mod palette;
 pub mod runtime;
 pub mod settings;
 pub mod status;
+pub mod theme;
 pub mod ui;
 
 pub use connection::AppConnection;
