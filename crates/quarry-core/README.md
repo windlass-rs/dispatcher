@@ -253,6 +253,10 @@ pointing it at any other branch asks.
    `workspace.add` are the user's. The fixed and built-in
    rules are data (`policy/fixed.toml`, `policy/builtin.toml`); `quarry
    policy rules` lists them and `quarry policy test` explains a decision.
+   The action runs exactly what the policy decided on: a saved query is
+   read once, and the SQL an approval showed (checked by its SHA-256) is
+   the SQL that runs, so a `query.save` racing the approval can't swap in
+   another statement.
    Agents may only use **known workspaces** (`known.rs`): ones the user
    created (`quarry init`) or approved (`quarry workspace add`), recorded
    as id plus canonical path in `<config dir>/quarry/workspaces.json`

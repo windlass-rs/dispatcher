@@ -85,9 +85,14 @@ pub struct DbTarget {
     /// it `unknown`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub functions: Vec<String>,
-    /// The SQL that will run (`query.run` and `query.explain`).
+    /// The SQL that will run (`query.run` and `query.explain`): the
+    /// handler runs this text, never a second read of a saved query.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<String>,
+    /// The SHA-256 of [`sql`](Self::sql) (hex), which the handler checks
+    /// before running it. Not shown in approvals.
+    #[serde(skip)]
+    pub sql_sha256: Option<String>,
 }
 
 impl DbTarget {
@@ -276,6 +281,7 @@ pub fn resolve(
         statements: 0,
         functions: Vec::new(),
         sql: None,
+        sql_sha256: None,
     };
     if BRANCH_ACTIONS.contains(&action) {
         // Writes to Neon or to the connection file; `branch.list` reads.
@@ -292,9 +298,19 @@ pub fn resolve(
             target.statements = c.statements;
             target.functions = c.functions;
         }
+        target.sql_sha256 = Some(sql_sha256(&sql));
         target.sql = Some(sql);
     }
     Ok(Some(target))
+}
+
+/// The SHA-256 of `sql`, in lowercase hex.
+pub fn sql_sha256(sql: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(sql.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The SQL of a `query.run`/`query.explain` input: `sql`, or the saved
@@ -621,6 +637,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_target_carries_the_digest_of_its_sql() {
+        assert_eq!(
+            sql_sha256(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = Workspace::init(tmp.path(), None).unwrap();
+        workspace
+            .write_connection(
+                "local",
+                &crate::workspace::ConnectionFile {
+                    engine: crate::workspace::Engine::Sqlite,
+                    host: None,
+                    port: None,
+                    database: None,
+                    user: None,
+                    path: Some("app.db".into()),
+                    sslmode: None,
+                    tags: vec![],
+                    neon: None,
+                },
+            )
+            .unwrap();
+        std::fs::write(tmp.path().join("queries/top.sql"), "SELECT 1").unwrap();
+        let input = serde_json::json!({ "connection": "local", "query": "top" });
+        let target = resolve(&workspace, "query.run", &input).unwrap().unwrap();
+        assert_eq!(target.sql.as_deref(), Some("SELECT 1"));
+        assert_eq!(target.sql_sha256, Some(sql_sha256("SELECT 1")));
+        // Not shown in approvals.
+        let shown = serde_json::to_value(&target).unwrap();
+        assert!(shown.get("sql_sha256").is_none(), "{shown}");
+    }
+
+    #[test]
     fn the_rule_files_parse() {
         let fixed = PolicyFile::<QuarryRule>::parse(FIXED_RULES, RuleSource::Fixed).unwrap();
         let builtin = PolicyFile::<QuarryRule>::parse(BUILTIN_RULES, RuleSource::Builtin).unwrap();
@@ -703,6 +753,7 @@ mod tests {
                 statements: 1,
                 functions: vec![],
                 sql: Some("x".into()),
+                sql_sha256: None,
             }),
             summary: None,
             branch: None,

@@ -99,16 +99,24 @@ fn password(
         .map_err(|e| ActionError::failed(e.to_string()))
 }
 
+fn changed() -> ActionError {
+    ActionError::new(
+        ErrorCode::Conflict,
+        "the connection or saved query changed after the call was approved; retry",
+    )
+}
+
 /// Refuses to run anything other than what the policy decided on (and a
 /// person may have approved): a saved query or connection file edited
-/// while the approval was pending is a conflict.
+/// while the approval was pending is a conflict. Returns the target the
+/// policy decided on, if it decided on one (agents' calls).
 fn check_target(
     cx: &ActionContext,
     workspace: &Workspace,
     input: &Value,
-) -> Result<(), ActionError> {
+) -> Result<Option<DbTarget>, ActionError> {
     let approved = match cx.policy_check() {
-        TargetCheck::NotApplicable => return Ok(()),
+        TargetCheck::NotApplicable => return Ok(None),
         TargetCheck::Unresolved => None,
         TargetCheck::Resolved(_) => Some(cx.approved_target::<DbTarget>().ok_or_else(|| {
             ActionError::internal("the approved target is not a Quarry database target")
@@ -118,12 +126,65 @@ fn check_target(
         .ok()
         .flatten();
     if now.is_some() && now.as_ref() != approved {
-        return Err(ActionError::new(
-            ErrorCode::Conflict,
-            "the connection or saved query changed after the call was approved; retry",
-        ));
+        return Err(changed());
     }
-    Ok(())
+    Ok(approved.cloned())
+}
+
+/// The SQL a `query.run` or `query.explain` runs, read once.
+///
+/// When the policy decided on a target (an agent's call), exactly its SQL,
+/// whose digest must match: never a second read of a saved query, which a
+/// racing `query.save` (or anyone editing the file) could have replaced
+/// with a statement nobody approved. When the policy found nothing to run
+/// (`Unresolved`), whatever appeared since is a conflict, never run. The
+/// user's own calls read the input's SQL now.
+fn sql_to_run(
+    cx: &ActionContext,
+    workspace: &Workspace,
+    input: &Value,
+    approved: Option<DbTarget>,
+) -> Result<String, ActionError> {
+    match cx.policy_check() {
+        TargetCheck::NotApplicable => {
+            policy::sql_of(workspace, input).map_err(ActionError::invalid_input)
+        }
+        TargetCheck::Unresolved => match policy::resolve(workspace, cx.action().as_str(), input) {
+            Ok(Some(_)) => Err(changed()),
+            Ok(None) => Err(ActionError::internal("query actions resolve a target")),
+            Err(e) => Err(ActionError::invalid_input(e)),
+        },
+        TargetCheck::Resolved(_) => {
+            let approved = approved.ok_or_else(|| {
+                ActionError::internal("the approved target is not a Quarry database target")
+            })?;
+            match (approved.sql, approved.sql_sha256) {
+                (Some(sql), Some(digest)) if policy::sql_sha256(&sql) == digest => Ok(sql),
+                (Some(_), Some(_)) => Err(changed()),
+                _ => Err(ActionError::internal("the approved target holds no SQL")),
+            }
+        }
+    }
+}
+
+/// A test hook: when the registry holds one, the actions that check their
+/// target call it right after the check, before reading anything else.
+/// Tests use it to change files in the window a racing writer would use
+/// (a `query.save` landing between the check and the run).
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct AfterTargetCheck(pub Arc<dyn Fn() + Send + Sync>);
+
+impl std::fmt::Debug for AfterTargetCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AfterTargetCheck")
+    }
+}
+
+fn after_target_check(cx: &ActionContext) {
+    if let Ok(hook) = cx.service::<AfterTargetCheck>() {
+        (hook.0)();
+    }
 }
 
 fn limits(workspace: &Workspace, limit: Option<u32>, timeout_ms: Option<u64>) -> Limits {
@@ -453,11 +514,12 @@ impl Action for QueryRun {
             let started = Instant::now();
             let workspace = open(&cx, input.workspace.as_deref())?;
             let raw = serde_json::to_value(&input).unwrap_or_default();
-            check_target(&cx, &workspace, &raw)?;
+            let approved = check_target(&cx, &workspace, &raw)?;
+            after_target_check(&cx);
             let connection = workspace
                 .connection(&input.connection)
                 .map_err(workspace_error)?;
-            let sql = policy::sql_of(&workspace, &raw).map_err(ActionError::invalid_input)?;
+            let sql = sql_to_run(&cx, &workspace, &raw, approved)?;
             let classification = classify(connection.file.engine, &sql);
             if classification.statements == 0
                 && let Some(e) = &classification.parse_error
@@ -546,11 +608,12 @@ impl Action for QueryExplain {
         async move {
             let workspace = open(&cx, input.workspace.as_deref())?;
             let raw = serde_json::to_value(&input).unwrap_or_default();
-            check_target(&cx, &workspace, &raw)?;
+            let approved = check_target(&cx, &workspace, &raw)?;
+            after_target_check(&cx);
             let connection = workspace
                 .connection(&input.connection)
                 .map_err(workspace_error)?;
-            let sql = policy::sql_of(&workspace, &raw).map_err(ActionError::invalid_input)?;
+            let sql = sql_to_run(&cx, &workspace, &raw, approved)?;
             let statements = classify::parse(connection.file.engine, &sql).map_err(|e| {
                 ActionError::invalid_input(format!("cannot parse the statement: {e}"))
             })?;

@@ -26,6 +26,7 @@ reqwest.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 # `visitor`: the classifier walks every function call.
 sqlparser = { workspace = true, features = ["visitor"] }
 sqlx.workspace = true
