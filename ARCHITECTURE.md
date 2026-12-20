@@ -2254,14 +2254,46 @@ unchanged; anything else is an environment's `[network]` table, and
     window's rem is `REM` (15 px), so the widget library's `text_xs`,
     `text_sm`, `text_base`, `text_lg` and `text_2xl` land on the 11, 13,
     15, 17 and 22 px steps and its `h_8` controls are 30 px.
+  - `top_bar` (UI overhaul, step 2b): `TopBar`, the bar every app wears
+    (`TOP_BAR_H`): the wordmark (the product's lowercase name and an accent
+    period), `ContextPill`s (mono label, optional chip such as `PROD`, a
+    chevron; `danger(true)` is the soft-red variant for production; the
+    click opens whatever the app passes), `separator()`, the search field
+    ("Search or run a command", `⌘K`) whose click opens the palette, the
+    pending-approvals pill (accent soft, only when some are pending) and
+    the settings button. The bar knows no product: the app passes the name,
+    pills, count and handlers. With `integrated(true)` the window has no
+    system title strip (`ui::integrated_window_options`: transparent title
+    bar, traffic lights centred in the bar, `app_owns_titlebar_drag`): the
+    bar leaves room for the traffic lights and moves the window when
+    dragged (`ui::drag_region`, over gpui-component's `TitleBar`); presses
+    on its controls don't start a move.
   - `palette`: `Palette<C>` over `PaletteEntry<C>` (`C` is the app's command
-    type; `PaletteEntry::action` makes a registry action's row), the fuzzy
-    filter, and `skeleton` for the input dialog. Dispatcher's
-    `palette.rs` keeps its UI commands, the entries list and the input
-    inference (`request_id`, the browser `domain`).
+    type; `PaletteEntry::action` makes a registry action's row,
+    `PaletteEntry::ui` a UI command's, with no id badge), the fuzzy filter
+    (`fuzzy_match` also returns the matched byte ranges, drawn in the
+    accent), and `skeleton` for the input dialog. With an empty query the
+    rows show under their `group` heading (UI commands under "Commands",
+    actions under "Actions", unless the app says "Navigation" and so on;
+    `palette::sections`), a query ranks every match in one list. A row
+    shows its keys as key caps (`shortcut`, or `bound_to(action, window)`
+    through `ui::binding_label`) and writes/external calls as a small chip.
+    Escape clears the query, then closes the dialog (pinned by a GPUI
+    test). Dispatcher's `palette.rs` keeps its UI commands, the entries
+    list and the input inference (`request_id`, the browser `domain`).
   - `approvals`: `ApprovalStack`, the countdown, caller labels, the
     session-scope button and the card keys (`AllowOnce`, `DenyApproval` in
-    the `ApprovalCard` key context; GPUI names `windlass::AllowOnce`). The
+    the `ApprovalCard` key context; GPUI names `windlass::AllowOnce`). A
+    card is the mockup's: `SURFACE`, accent-soft border, `RADIUS_LG`, a
+    shadow; the caller line with an accent dot and `expires m:ss` in mono;
+    one plain sentence (the summary, `summary_spans`: identifiers and
+    backquoted words in mono, `prod`/`production` in danger) over the
+    action's title and id; the presenter's details and diff; **Details**
+    (the input and the deny reason), **Allow for session**, **Deny** and
+    **Allow once** with their bound keys as key caps. The stack docks in a
+    bottom corner (`approvals::dock`, `DockCorner`), clear of the content,
+    scrolls past a max height, and folds every card but the oldest into
+    "+ N more" (`set_expanded`). The
     product hook is the `ApprovalPresenter` trait: caller labels (Dispatcher
     adds "Chrome extension"), `confirmation` (Dispatcher's browser-consent
     card: title, note, Confirm / Decline) and error wording
@@ -2282,22 +2314,34 @@ unchanged; anything else is an environment's `[network]` table, and
     whose calls run on a runtime it owns (Quarry's embedded registry needs
     tokio for sqlx; Dispatcher's `Host` owns its runtime and doesn't use
     it).
-  - `settings` (wave 3, D3): `Settings<E>`, the frame: where actions run
-    (mode, reason, socket, the CLI binary, Run embedded / Use the daemon,
-    emitting `SettingsEvent::Reconnect`), the files (policy file, audit log,
-    plus the app's paths) and the app's `SettingsSection`s. Quarry's
-    settings are this frame plus two rows. Dispatcher's Settings window
-    stays its own: its sections run `dispatch`, edit Dispatcher's config
-    and are pinned by its tests and look; moving it onto the frame would
-    change it visually.
+  - `settings` (wave 3, D3; restyled in the UI overhaul): the settings
+    frame: a header with the title and a close button (`SettingsHost`:
+    closes the dialog or the window), a nav of sections on the left, the
+    chosen section on the right (title, description, rows of a label and
+    description with the value or control on the right, a note, an
+    optional custom view). Path rows show a short name (`short_path`:
+    `~/Library/…/capstan/policy.toml`, the full path as a tooltip) with
+    Copy and Reveal in Finder. `SettingsFrame` is the frame over an app's
+    own `SettingsSection`s (`row`, `described_row`, `path`, `control` for a
+    switch/select/input/buttons, `body` for a custom view), sized for a
+    dialog (`settings::open_dialog`, 780 × 540) or a window's root;
+    Dispatcher's General, Daemon, Browser extension, Use with your agent,
+    Approvals, Advanced and Built-in agent fit it as sections.
+    `Settings<E>` is the frame with the kernel's sections first: where
+    actions run (mode, reason, socket, the CLI binary, Run embedded / Use
+    the daemon, emitting `SettingsEvent::Reconnect`), the files (policy
+    file, audit log, plus the app's paths), then the app's. The building
+    blocks (`frame`, `nav_item`, `section_header`, `row`, `path_row`,
+    `value_text`) are public for a window that draws itself. Dispatcher's
+    Settings window is still its own (its migration is the app step).
   - `diff` (Capstan's app, wave 3): a unified diff classified
     (`diff::lines`: headers, hunks, additions, removals, context; hunk
     counts tell a removed `--- x` line from the next file's header) and
-    drawn (`diff_view`: green and red lines in the mono font, scrolling in
-    a box, at most 2000 lines). Approval cards draw one when the
+    drawn (`diff_view`: additions on soft success, removals on soft
+    danger, in the mono font, scrolling in a box, at most 2000 lines). Approval cards draw one when the
     presenter's new `ApprovalPresenter::diff` returns it (default `None`:
     Dispatcher's and Quarry's cards, and their app tests, are unchanged;
-    a card with a diff is wider), and `ui::open_diff_confirm_dialog` is
+    and `ui::open_diff_confirm_dialog` is
     the confirm dialog with a diff under its message. The text is the
     app's own, masked by it: the view computes and unmasks nothing.
   - Stayed in the app: requests, responses, environments, the sidebar, the
