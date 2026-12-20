@@ -140,7 +140,9 @@ pub struct ForwardInfo {
     pub local_port: u16,
     /// `127.0.0.1:54321`.
     pub address: String,
-    /// `http://127.0.0.1:54321`.
+    /// `http://127.0.0.1:54321` (or `https://`) when the port looks like
+    /// HTTP (its name or appProtocol says so, or a well-known HTTP port),
+    /// else `tcp://127.0.0.1:54321`: connect to `address`.
     pub url: String,
     /// The context is prod.
     pub prod: bool,
@@ -170,5 +172,20 @@ impl ForwardInfo {
     /// `service/api on kind-dev at 127.0.0.1:54321`.
     pub fn phrase(&self) -> String {
         format!("{} on {} at {}", self.target, self.context, self.address)
+    }
+
+    /// The port looks like HTTP: `url` is an `http://` or `https://` URL a
+    /// browser can open.
+    pub fn is_http(&self) -> bool {
+        self.url.starts_with("http://") || self.url.starts_with("https://")
+    }
+
+    /// What to show for it: the URL for HTTP, else the address.
+    pub fn shown(&self) -> &str {
+        if self.is_http() {
+            &self.url
+        } else {
+            &self.address
+        }
     }
 }

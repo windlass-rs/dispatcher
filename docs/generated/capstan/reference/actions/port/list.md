@@ -50,7 +50,7 @@ capstan call port.list
 | `forwards[].stopped`<br><span class="wl-type">string (nullable)</span> | Why it stopped; absent while it runs. |
 | `forwards[].stopped_ms`<br><span class="wl-type">integer (nullable)</span> |  |
 | `forwards[].target`<br><span class="wl-type">string, required</span> | What was asked for: `service/api`, `deployment/api`, `pod/api-7d9f`. |
-| `forwards[].url`<br><span class="wl-type">string, required</span> | `http://127.0.0.1:54321`. |
+| `forwards[].url`<br><span class="wl-type">string, required</span> | `http://127.0.0.1:54321` (or `https://`) when the port looks like HTTP (its name or appProtocol says so, or a well-known HTTP port), else `tcp://127.0.0.1:54321`: connect to `address`. |
 | `stopped`<br><span class="wl-type">object[]</span> | With `stopped`: the last ones that stopped, newest first. |
 | `stopped[].active`<br><span class="wl-type">integer, required</span> | Connections open now. |
 | `stopped[].address`<br><span class="wl-type">string, required</span> | `127.0.0.1:54321`. |
@@ -71,7 +71,7 @@ capstan call port.list
 | `stopped[].stopped`<br><span class="wl-type">string (nullable)</span> | Why it stopped; absent while it runs. |
 | `stopped[].stopped_ms`<br><span class="wl-type">integer (nullable)</span> |  |
 | `stopped[].target`<br><span class="wl-type">string, required</span> | What was asked for: `service/api`, `deployment/api`, `pod/api-7d9f`. |
-| `stopped[].url`<br><span class="wl-type">string, required</span> | `http://127.0.0.1:54321`. |
+| `stopped[].url`<br><span class="wl-type">string, required</span> | `http://127.0.0.1:54321` (or `https://`) when the port looks like HTTP (its name or appProtocol says so, or a well-known HTTP port), else `tcp://127.0.0.1:54321`: connect to `address`. |
 
 ## JSON Schemas
 
@@ -220,7 +220,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
             "type": "string"
           },
           "url": {
-            "description": "`http://127.0.0.1:54321`.",
+            "description": "`http://127.0.0.1:54321` (or `https://`) when the port looks like\nHTTP (its name or appProtocol says so, or a well-known HTTP port),\nelse `tcp://127.0.0.1:54321`: connect to `address`.",
             "type": "string"
           }
         },
@@ -356,7 +356,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
             "type": "string"
           },
           "url": {
-            "description": "`http://127.0.0.1:54321`.",
+            "description": "`http://127.0.0.1:54321` (or `https://`) when the port looks like\nHTTP (its name or appProtocol says so, or a well-known HTTP port),\nelse `tcp://127.0.0.1:54321`: connect to `address`.",
             "type": "string"
           }
         },

@@ -50,6 +50,9 @@ pub struct Plan {
     pub port: u16,
     pub pod: String,
     pub pod_port: u16,
+    /// `http` or `https` when the port looks like one ([`scheme`]); `None`:
+    /// some other protocol (Postgres, Redis...).
+    pub scheme: Option<&'static str>,
     /// 0: any free port.
     pub local_port: u16,
     pub prod: bool,
@@ -209,7 +212,7 @@ impl Forwards {
             pod_port: plan.pod_port,
             local_port: local.port(),
             address: local.to_string(),
-            url: format!("http://{local}"),
+            url: format!("{}://{local}", plan.scheme.unwrap_or("tcp")),
             prod: plan.prod,
             started_by: plan.started_by.clone(),
             started_ms: started,
@@ -241,6 +244,64 @@ impl Forwards {
         });
         Ok(info)
     }
+}
+
+/// The URL scheme of a forwarded port: `https` or `http` when its hints
+/// (the Service port's name and appProtocol, the container port's name)
+/// say so (`http`, `http-metrics`, `kubernetes.io/h2c`, `web`...), none
+/// when they name another protocol (`postgres`, `tcp`, `grpc`...), else by
+/// the well-known numbers in `ports` (443 and 8443 https; 80, 3000, 8080...
+/// http). `None`: not plausibly HTTP.
+pub fn scheme(hints: &[&str], ports: &[u16]) -> Option<&'static str> {
+    const HTTPS: &[&str] = &["https", "wss"];
+    const HTTP: &[&str] = &["http", "http2", "h2c", "ws", "web", "ui", "metrics"];
+    const OTHER: &[&str] = &[
+        "tcp",
+        "udp",
+        "sctp",
+        "grpc",
+        "postgres",
+        "postgresql",
+        "pg",
+        "mysql",
+        "mariadb",
+        "redis",
+        "mongo",
+        "mongodb",
+        "amqp",
+        "kafka",
+        "nats",
+        "memcached",
+        "ldap",
+        "smtp",
+        "dns",
+        "ssh",
+        "zookeeper",
+        "cql",
+        "tls",
+    ];
+    let mut other = false;
+    for hint in hints {
+        let hint = hint.to_ascii_lowercase();
+        let hint = hint.strip_prefix("kubernetes.io/").unwrap_or(&hint);
+        let words: Vec<&str> = hint.split(['-', '_', '.', '/']).collect();
+        if words.iter().any(|w| HTTPS.contains(w)) {
+            return Some("https");
+        }
+        if words.iter().any(|w| HTTP.contains(w)) {
+            return Some("http");
+        }
+        other |= words.iter().any(|w| OTHER.contains(w));
+    }
+    if other {
+        return None;
+    }
+    ports.iter().find_map(|p| match p {
+        443 | 8443 => Some("https"),
+        80 | 81 | 3000 | 3001 | 4000 | 4200 | 5000 | 5173 | 8000 | 8008 | 8080 | 8081 | 8088
+        | 8888 | 9090 => Some("http"),
+        _ => None,
+    })
 }
 
 fn remember(state: &mut State, info: ForwardInfo) {
@@ -354,5 +415,28 @@ async fn connect(conn: Conn, plan: Plan, mut socket: TcpStream, info: Arc<Mutex<
     if let Err(e) = result {
         tracing::debug!(error = %e, "a forwarded connection failed");
         i.last_error = Some(crate::text::one_line(&e, 300));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scheme;
+
+    #[test]
+    fn only_ports_that_look_like_http_get_a_url_scheme() {
+        assert_eq!(scheme(&["http"], &[8080]), Some("http"));
+        assert_eq!(scheme(&["http-metrics"], &[9102]), Some("http"));
+        assert_eq!(scheme(&["kubernetes.io/h2c"], &[50051]), Some("http"));
+        assert_eq!(scheme(&["https"], &[8443]), Some("https"));
+        assert_eq!(scheme(&[], &[443]), Some("https"));
+        assert_eq!(scheme(&[], &[80, 8080]), Some("http"));
+        assert_eq!(scheme(&[], &[3000]), Some("http"));
+        // Postgres, Redis, unnamed unknown ports: not a URL.
+        assert_eq!(scheme(&["postgres"], &[5432]), None);
+        assert_eq!(scheme(&[], &[5432]), None);
+        assert_eq!(scheme(&[], &[6379]), None);
+        // The name wins over a well-known number.
+        assert_eq!(scheme(&["tcp-postgres"], &[8080]), None);
+        assert_eq!(scheme(&["grpc"], &[80]), None);
     }
 }

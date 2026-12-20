@@ -333,9 +333,13 @@ impl CapstanApp {
             input,
             |out: &ForwardOutput| {
                 if out.reused {
-                    format!("Already forwarding: {}", out.forward.url)
+                    format!("Already forwarding: {}", out.forward.shown())
                 } else {
-                    format!("Forwarding {} → {}", out.forward.url, out.forward.target)
+                    format!(
+                        "Forwarding {} → {}",
+                        out.forward.shown(),
+                        out.forward.target
+                    )
                 }
             },
             window,
@@ -348,7 +352,7 @@ impl CapstanApp {
             "port.stop",
             json!({ "id": id }),
             |out: &PortStopOutput| match out.stopped.as_slice() {
-                [one] => format!("Stopped {}", one.url),
+                [one] => format!("Stopped {}", one.shown()),
                 many => format!("Stopped {} forwards", many.len()),
             },
             window,
