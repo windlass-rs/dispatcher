@@ -80,22 +80,17 @@ pub fn policy_file_path() -> Option<PathBuf> {
 }
 
 /// [`InteractivePolicy`] with the rules from [`policy_file_path`], re-read
-/// whenever the file changes. A file that can't be read or parsed is logged
-/// and its last good rules (none at first) apply, with the built-in ones.
+/// whenever the file changes. A file that can't be read or parsed asks for
+/// everything until it is fixed; the engine logs it (warn) once per change.
 pub fn load_policy() -> InteractivePolicy {
     let Some(path) = policy_file_path() else {
         return InteractivePolicy::new();
     };
     let service = PolicyService::with_file(&path);
-    match service.load_error() {
-        Some(e) => {
-            tracing::warn!(path = %path.display(), error = %e, "ignoring the approval policy file");
-        }
-        None => {
-            let rules = service.user_rules().len();
-            if rules > 0 {
-                tracing::debug!(path = %path.display(), rules, "loaded the approval policy");
-            }
+    if service.load_error().is_none() {
+        let rules = service.user_rules().len();
+        if rules > 0 {
+            tracing::debug!(path = %path.display(), rules, "loaded the approval policy");
         }
     }
     InteractivePolicy::from_service(Arc::new(service))

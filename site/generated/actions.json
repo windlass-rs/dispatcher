@@ -6633,7 +6633,7 @@
       "description": "Output of `policy.rules`.",
       "properties": {
         "error": {
-          "description": "Why the user's file is refused (its last good rules still apply).",
+          "description": "Why the user's file can't be used: while it is invalid, `rules`\nlists in its place `user:invalid-file`, which asks agents and MCP\nclients for everything.",
           "type": [
             "string",
             "null"
