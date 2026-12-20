@@ -39,7 +39,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle,
     Focusable, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, rgb, size,
+    WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -58,9 +58,6 @@ use crate::{
         InputEvent, InputState, NoticeKind, Root, Select, SelectEvent, SelectState, Sizable as _,
     },
 };
-
-/// The signal yellow of the brand (brand/README.md): the active marker only.
-const SIGNAL: u32 = 0xF2B705;
 
 /// The daemon's MCP HTTP endpoint (`dispatch daemon run --mcp-http`).
 const MCP_HTTP_ADDR: &str = "127.0.0.1:7377";
@@ -1252,7 +1249,7 @@ impl Settings {
                                     .w(px(2.))
                                     .h(px(14.))
                                     .rounded_full()
-                                    .when(active, |el| el.bg(rgb(SIGNAL))),
+                                    .when(active, |el| el.bg(windlass_ui::theme::ACCENT)),
                             )
                             .child(section.title())
                             .on_click(cx.listener(move |this, _, window, cx| {

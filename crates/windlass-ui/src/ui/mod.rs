@@ -10,6 +10,7 @@
 //! that imports `gpui-component`.
 
 pub mod grid;
+mod theme;
 
 use std::{cell::Cell, rc::Rc};
 
@@ -45,10 +46,12 @@ pub fn assets() -> gpui_kit_assets::Assets {
     gpui_kit_assets::Assets
 }
 
-/// Initializes the widget library and selects the dark theme.
+/// Initializes the widget library and applies the Windlass theme: the
+/// tokens of [`crate::theme`], Geist and Geist Mono (bundled), the rem
+/// ([`crate::theme::REM`]) and the control radius.
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
-    gpui_component::Theme::change(gpui_component::ThemeMode::Dark, None, cx);
+    theme::apply(cx);
 }
 
 /// Wraps a window's root view in gpui-component's `Root`, which hosts
