@@ -107,11 +107,12 @@ functions, how it connects and what it can enforce on the server, its
     extensions besides the database itself), extension autoloading off and
     `lock_configuration = true`, so no statement turns them back on.
     `:memory:` can't be opened read-only (it starts empty) and gets the
-    rest.
+    rest. Agents' writes are opened read-write with the same sandbox;
+    the user's own writes are not sandboxed.
   - Classification uses sqlparser's DuckDB dialect. What reaches outside
     the database is unknown, so agents are asked every time: the functions
     in `classify::DUCKDB_DANGEROUS_FUNCTIONS` (`read_csv*`, `read_parquet`,
-    `parquet_*`, `read_json*`, `read_text`, `read_blob`, `glob`,
+    `parquet_*`, `read_json*`, `read_text`, `read_blob`, `read_avro`, `glob`,
     `sniff_csv`, the Excel, Iceberg, Delta and spatial readers, which also
     take `http(s)://` and `s3://` URLs through `httpfs`; `sqlite_scan`,
     `postgres_*`, `mysql_*`; `getenv`; `duckdb_secrets`, `which_secret`,
@@ -249,7 +250,10 @@ at any branch asks.
    transaction on a read-only session (Postgres, MySQL), on a file
    opened read-only with `PRAGMA query_only` (SQLite) or opened
    `READ_ONLY` without external access (DuckDB), so a misjudged write
-   fails.
+   fails. DuckDB runs in Quarry's own process, so agents' writes (a
+   session grant, a rule of yours) get the same sandbox, read-write: no
+   files, URLs, other databases or extension autoloading, configuration
+   locked. Your own writes keep DuckDB's defaults.
 3. **The approval policy** (`policy/`). Rules on the kernel's engine:
    agents may read; writes and DDL ask (a session grant covers that
    connection and kind); unknown statements ask every time; anything on a

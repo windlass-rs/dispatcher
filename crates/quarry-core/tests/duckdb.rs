@@ -258,6 +258,85 @@ mod engine_tests {
         db.close().await;
     }
 
+    /// An agent's write (a session grant, or a user rule that lets it
+    /// through) runs without external access too: the classifier's lists
+    /// are not the only thing between a "write" and the user's files.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn agents_writes_run_without_external_access() {
+        let f = fixture().await;
+        let connection = f.workspace.connection("local").unwrap();
+        let limits = Limits {
+            row_limit: 100,
+            timeout: Duration::from_secs(10),
+        };
+        std::fs::write(f.dir.path().join("data.csv"), "a\n1\n").unwrap();
+        let csv = f.dir.path().join("data.csv").display().to_string();
+        let out_csv = f.dir.path().join("out.csv").display().to_string();
+        let mut db =
+            engine::connect_sandboxed(&f.workspace, &connection, None, false, true, limits)
+                .await
+                .unwrap();
+        // It writes the database...
+        db.run("INSERT INTO teams VALUES (7, 'sandboxed')", false, limits)
+            .await
+            .unwrap();
+        // ...but reaches no file, URL or extension, and can't turn that back on.
+        for sql in [
+            format!("INSERT INTO teams SELECT 8, a::VARCHAR FROM read_csv('{csv}')"),
+            format!("INSERT INTO teams SELECT 9, a::VARCHAR FROM '{csv}'"),
+            format!("COPY teams TO '{out_csv}'"),
+            "SET enable_external_access = true".to_owned(),
+            "SET autoload_known_extensions = true".to_owned(),
+            "INSTALL httpfs".to_owned(),
+        ] {
+            let e = db.run(&sql, false, limits).await.unwrap_err();
+            assert!(matches!(e, EngineError::Database(_)), "{sql}: {e}");
+        }
+        db.close().await;
+        assert!(!f.dir.path().join("out.csv").exists());
+
+        // Through the registry: a user rule lets every agent call on
+        // `local` through; DuckDB still refuses what reaches outside.
+        let policy = f.dir.path().join("policy.toml");
+        std::fs::write(
+            &policy,
+            "[[rule]]\nid = \"all\"\nconnection = \"local\"\ndecision = \"allow\"\n",
+        )
+        .unwrap();
+        let known = Arc::new(quarry_core::KnownWorkspaces::memory());
+        known.add(&f.workspace).unwrap();
+        let registry = quarry_core::build(Options {
+            workspace: WorkspaceHandle::new(f.dir.path()),
+            secrets: Arc::new(MemorySecretStore::new()),
+            known,
+            trust: Arc::new(quarry_core::ConnectionTrust::memory()),
+            policy_file: Some(policy),
+            audit: None,
+            approvals: None,
+        })
+        .unwrap();
+        let run = |caller: Caller, sql: String| {
+            registry.invoke(Invocation::new(
+                "query.run",
+                json!({ "connection": "local", "sql": sql }),
+                caller,
+            ))
+        };
+        let e = run(agent(), format!("COPY teams TO '{out_csv}'"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Failed, "{e:?}");
+        assert!(!f.dir.path().join("out.csv").exists());
+        run(agent(), "INSERT INTO teams VALUES (10, 'agent')".to_owned())
+            .await
+            .unwrap();
+        // The user's own writes keep it.
+        run(user(), format!("COPY teams TO '{out_csv}'"))
+            .await
+            .unwrap();
+        assert!(f.dir.path().join("out.csv").exists());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn row_limits_and_timeouts() {
         let f = fixture().await;

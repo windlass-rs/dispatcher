@@ -231,9 +231,19 @@ async fn connect(
     limits: Limits,
 ) -> Result<Db, ActionError> {
     let password = password(cx, workspace, connection)?;
-    engine::connect(workspace, connection, password.as_ref(), read_only, limits)
-        .await
-        .map_err(engine_error)
+    // Agents' writes are sandboxed like reads (DuckDB: no files, URLs or
+    // extensions outside the database).
+    let sandboxed = read_only || cx.caller().is_agent();
+    engine::connect_sandboxed(
+        workspace,
+        connection,
+        password.as_ref(),
+        read_only,
+        sandboxed,
+        limits,
+    )
+    .await
+    .map_err(engine_error)
 }
 
 // ---------------------------------------------------------------- connection.list
