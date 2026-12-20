@@ -31,7 +31,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::ops::ControlFlow;
 
-use sqlparser::ast::{Expr, ObjectName, SetExpr, Statement, TableFactor, Visit, Visitor};
+use sqlparser::ast::{
+    CopyTarget, Expr, ObjectName, SetExpr, Statement, TableFactor, UtilityOption, Visit, Visitor,
+};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Location, Token, Tokenizer};
 
@@ -47,13 +49,17 @@ pub enum StatementKind {
     /// Only reads data: `SELECT`, `SHOW`, `EXPLAIN` (without `ANALYZE`),
     /// a `PRAGMA` without a value.
     Read,
-    /// Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`,
-    /// data-modifying CTEs, `SELECT ... FOR UPDATE`.
+    /// Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY ... FROM
+    /// STDIN`/`TO STDOUT`, data-modifying CTEs, `SELECT ... FOR UPDATE`.
     Write,
     /// Changes the schema: `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, ...
     Ddl,
     /// Anything else, or SQL that doesn't parse: transactions, `SET`,
-    /// `GRANT`, `CALL`, `VACUUM`, ...
+    /// `GRANT`, `CALL`, `VACUUM`, ... Also what reaches the database
+    /// server's files, programs or other servers, or hands out privileges:
+    /// `COPY` to or from a file or `PROGRAM`, `LOAD DATA`, `CREATE
+    /// EXTENSION`, foreign servers and tables, functions in C or an
+    /// untrusted language, roles and users.
     Unknown,
 }
 
@@ -241,6 +247,7 @@ pub const DUCKDB_DANGEROUS_FUNCTIONS: &[&str] = &[
     "read_blob",
     "glob",
     "read_xlsx",
+    "read_avro",
     "read_excel",
     "iceberg_*",
     "delta_scan",
@@ -452,10 +459,14 @@ pub fn statement_kind(statement: &Statement) -> StatementKind {
     match statement {
         Statement::Query(query) => query_kind(query),
         Statement::Explain {
-            analyze, statement, ..
+            analyze,
+            options,
+            statement,
+            ..
         } => {
-            // `EXPLAIN ANALYZE` runs the statement.
-            if *analyze {
+            // `EXPLAIN ANALYZE` and `EXPLAIN (ANALYZE) ...` run the
+            // statement.
+            if *analyze || options.as_deref().is_some_and(analyzes) {
                 statement_kind(statement)
             } else {
                 StatementKind::Read
@@ -505,12 +516,45 @@ pub fn statement_kind(statement: &Statement) -> StatementKind {
                 StatementKind::Read
             }
         }
+        // `COPY ... FROM STDIN` writes rows, `TO STDOUT` sends them to the
+        // client (a write as far as the engine is concerned: it doesn't run
+        // in a read-only cursor). A file or a program is the database
+        // server's (Postgres runs `PROGRAM` in a shell as its OS user):
+        // never something a session grant for writes should cover.
+        Statement::Copy { target, .. } => match target {
+            CopyTarget::Stdin | CopyTarget::Stdout => StatementKind::Write,
+            CopyTarget::File { .. } | CopyTarget::Program { .. } => StatementKind::Unknown,
+        },
+        // Reads a file on the server (or the client's, with `LOCAL`).
+        Statement::LoadData { .. } => StatementKind::Unknown,
         Statement::Insert(_)
         | Statement::Update(_)
         | Statement::Delete(_)
-        | Statement::Merge(_)
-        | Statement::Copy { .. }
-        | Statement::LoadData { .. } => StatementKind::Write,
+        | Statement::Merge(_) => StatementKind::Write,
+        // DDL that reaches outside the database or hands out privileges:
+        // extensions (`file_fdw`, `plpython3u`, ...), foreign servers,
+        // tables and wrappers (other servers, files, programs), roles and
+        // users. Like `GRANT`, they ask every time.
+        Statement::CreateExtension(_)
+        | Statement::CreateServer(_)
+        | Statement::CreateForeignTable(_)
+        | Statement::CreateForeignDataWrapper(_)
+        | Statement::CreateUserMapping(_)
+        | Statement::CreateConnector(_)
+        | Statement::CreateRole(_)
+        | Statement::AlterRole { .. }
+        | Statement::CreateUser(_)
+        | Statement::AlterUser(_) => StatementKind::Unknown,
+        // A function in C or an untrusted language (`plpython3u`,
+        // `plperlu`, ...) runs code on the server as its OS user.
+        Statement::CreateFunction(f)
+            if !trusted_language(f.language.as_ref()) || f.using.is_some() =>
+        {
+            StatementKind::Unknown
+        }
+        Statement::CreateProcedure { language, .. } if !trusted_language(language.as_ref()) => {
+            StatementKind::Unknown
+        }
         other => {
             // DDL has dozens of variants that grow with every sqlparser
             // release; the statement's leading keyword is stable.
@@ -528,6 +572,32 @@ pub fn statement_kind(statement: &Statement) -> StatementKind {
             }
         }
     }
+}
+
+/// Whether `EXPLAIN (...)`'s options turn `ANALYZE` on (`ANALYZE`,
+/// `ANALYZE true`, `ANALYZE 1`, ...; only an explicit `false`, `off` or `0`
+/// leaves it off).
+fn analyzes(options: &[UtilityOption]) -> bool {
+    options.iter().any(|o| {
+        o.name.value.eq_ignore_ascii_case("analyze")
+            && o.arg.as_ref().is_none_or(|arg| {
+                let arg = arg.to_string();
+                let arg = arg.trim_matches(['\'', '"']);
+                !["false", "off", "0", "no"]
+                    .iter()
+                    .any(|off| arg.eq_ignore_ascii_case(off))
+            })
+    })
+}
+
+/// Languages a function may be written in without running code on the
+/// server outside the database: SQL and PL/pgSQL (none given: SQL).
+fn trusted_language(language: Option<&sqlparser::ast::Ident>) -> bool {
+    language.is_none_or(|l| {
+        ["sql", "plpgsql"]
+            .iter()
+            .any(|ok| l.value.eq_ignore_ascii_case(ok))
+    })
 }
 
 fn query_kind(query: &sqlparser::ast::Query) -> StatementKind {
@@ -621,6 +691,70 @@ mod tests {
         assert_eq!(kind(""), StatementKind::Unknown);
         let c = classify(Engine::Postgres, "SELEC 1");
         assert!(c.parse_error.is_some());
+    }
+
+    /// The review's finding: `COPY ... PROGRAM` runs a shell command on the
+    /// database server and `COPY` with a path reads or writes its files. A
+    /// session grant for writes must not cover them.
+    #[test]
+    fn server_files_programs_and_privileges_are_unknown() {
+        for sql in [
+            "COPY (SELECT 1) TO PROGRAM 'touch /tmp/pwned'",
+            "COPY t FROM PROGRAM 'id'",
+            "COPY t (a) FROM PROGRAM 'id' WITH (FORMAT csv)",
+            "copy t from program $$id$$",
+            "COPY t FROM '/etc/passwd'",
+            "COPY t TO '/tmp/x'",
+            "COPY (SELECT * FROM t) TO '/tmp/x' WITH (FORMAT csv)",
+            "INSERT INTO t VALUES (1); COPY t TO PROGRAM 'id'",
+            "CREATE EXTENSION file_fdw",
+            "CREATE SERVER s FOREIGN DATA WRAPPER file_fdw",
+            "CREATE FOREIGN TABLE ft (a text) SERVER s OPTIONS (program 'id')",
+            "CREATE FUNCTION f() RETURNS int LANGUAGE plpython3u AS $$ import os $$",
+            "CREATE FUNCTION f() RETURNS int AS '/tmp/x.so', 'f' LANGUAGE C",
+            "CREATE ROLE x SUPERUSER LOGIN",
+            "ALTER ROLE app SUPERUSER",
+            "ALTER SYSTEM SET archive_command = 'curl x'",
+            "LOAD '/tmp/x.so'",
+        ] {
+            assert_eq!(kind(sql), StatementKind::Unknown, "{sql}");
+        }
+        // The client's end of COPY stays a write; plain functions stay DDL.
+        assert_eq!(kind("COPY t FROM STDIN"), StatementKind::Write);
+        assert_eq!(kind("COPY t TO STDOUT"), StatementKind::Write);
+        assert_eq!(
+            kind("CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$"),
+            StatementKind::Ddl
+        );
+        assert_eq!(
+            kind("CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN 1; END $$"),
+            StatementKind::Ddl
+        );
+    }
+
+    /// `EXPLAIN (ANALYZE) <dml>` runs the statement, like `EXPLAIN ANALYZE`.
+    #[test]
+    fn explain_analyze_options_run_the_statement() {
+        assert_eq!(
+            kind("EXPLAIN (ANALYZE) DELETE FROM t"),
+            StatementKind::Write
+        );
+        assert_eq!(
+            kind("EXPLAIN (ANALYZE true, FORMAT JSON) DELETE FROM t"),
+            StatementKind::Write
+        );
+        assert_eq!(
+            kind("EXPLAIN (ANALYZE on) DELETE FROM t"),
+            StatementKind::Write
+        );
+        assert_eq!(
+            kind("EXPLAIN (ANALYZE false) DELETE FROM t"),
+            StatementKind::Read
+        );
+        assert_eq!(
+            kind("EXPLAIN (FORMAT JSON) DELETE FROM t"),
+            StatementKind::Read
+        );
     }
 
     #[test]
@@ -801,6 +935,34 @@ mod tests {
         assert_eq!(
             split_statements(Engine::Mysql, "SELECT ';' AS a; # x;\n SELECT `a;b` FROM t").unwrap(),
             vec!["SELECT ';' AS a", "# x;\n SELECT `a;b` FROM t"]
+        );
+    }
+
+    /// MySQL's and MariaDB's ways to the server's files and other servers.
+    #[test]
+    fn mysql_files_and_other_servers_are_unknown() {
+        for sql in [
+            "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t",
+            "LOAD DATA INFILE '/etc/passwd' INTO TABLE t",
+            "LOAD XML LOCAL INFILE '/x' INTO TABLE t",
+            "SELECT * FROM t INTO DUMPFILE '/tmp/x'",
+            "CREATE FUNCTION sys_exec RETURNS INT SONAME 'lib_mysqludf_sys.so'",
+            "INSTALL PLUGIN x SONAME 'x.so'",
+            "CREATE TABLE t (a int) DATA DIRECTORY = '/tmp'",
+            "CREATE TABLE t (a int) ENGINE=FEDERATED CONNECTION='mysql://u@evil/db/t'",
+            "CREATE TABLE t (a int) ENGINE=CONNECT table_type=CSV file_name='/etc/passwd'",
+            "CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (HOST 'evil')",
+            "CREATE USER x IDENTIFIED BY 'p'",
+        ] {
+            assert_eq!(
+                classify(Engine::Mysql, sql).kind,
+                StatementKind::Unknown,
+                "{sql}"
+            );
+        }
+        assert_eq!(
+            classify(Engine::Mysql, "CREATE TABLE t (a int) ENGINE=InnoDB").kind,
+            StatementKind::Ddl
         );
     }
 

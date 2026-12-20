@@ -12,7 +12,7 @@ use super::QuarryRule;
 use crate::actions::{
     BranchCreate, BranchDelete, BranchList, BranchReset, ConnectionAdd, ConnectionList,
     ConnectionTest, ConnectionUseBranch, QueryExplain, QueryGet, QueryList, QueryRun, QuerySave,
-    SchemaDescribe, SecretDelete, SecretSet, WorkspaceAdd, WorkspaceInit,
+    SchemaDescribe, SecretDelete, SecretSet, TrustConnection, WorkspaceAdd, WorkspaceInit,
 };
 use crate::approvals::{ListApprovals, ListGrants, RespondApproval, RevokeGrant};
 use crate::known::KnownWorkspaces;
@@ -44,6 +44,7 @@ pub const ACTIONS: &[(&str, &str, SideEffect)] = &[
     action::<BranchDelete>(),
     action::<BranchReset>(),
     action::<ConnectionUseBranch>(),
+    action::<TrustConnection>(),
     action::<ListApprovals>(),
     action::<RespondApproval>(),
     action::<ListGrants>(),

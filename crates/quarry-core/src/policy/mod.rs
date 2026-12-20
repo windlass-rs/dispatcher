@@ -19,6 +19,7 @@
 //! | `fixed:known-workspaces` | a workspace that isn't [known](crate::known) (id and location) | deny |
 //! | `fixed:approvals` | `approval.*` | deny |
 //! | `fixed:policy` | `policy.*` (`policy.rules`, `policy.test`) | deny |
+//! | `fixed:trust` | `connection.trust` | deny |
 //! | `fixed:default-branch` | `branch.delete`/`branch.reset` of the project's default branch (as far as this process has seen it; the actions check with the Neon API too) | deny |
 //! | `builtin:query-save` | `query.save` | ask; a session grant covers later saves |
 //! | `builtin:connection-add` | `connection.add` | ask, every time |
@@ -30,8 +31,7 @@
 //! | `builtin:prod` | any call on a connection tagged `prod` or `production` | ask, every time |
 //! | `builtin:branch-create` | `branch.create` of any other name | ask; a session grant covers that connection |
 //! | `builtin:branches` | other `branch.delete`/`branch.reset` | ask, every time |
-//! | `builtin:use-agent-branch`, `builtin:use-session-branch` | `connection.use_branch` to an `agent/*` branch, or one the caller created in this session | allow |
-//! | `builtin:use-branch` | other `connection.use_branch` | ask, every time |
+//! | `builtin:use-branch` | `connection.use_branch` (it rewrites the user's connection file, whatever the branch) | ask, every time |
 //! | `builtin:reads` | a read (`connection.test`, `schema.describe`, `query.explain`, a `query.run` that only reads) | allow |
 //! | `builtin:write`, `builtin:ddl` | a `query.run` that writes or changes the schema | ask; a session grant covers that connection and kind |
 //! | `builtin:unknown` | a `query.run` whose SQL is unknown, doesn't parse or calls a function with side effects (`classify::DANGEROUS_FUNCTIONS`) | ask, every time |
@@ -40,7 +40,8 @@
 //!
 //! What a call touches is worked out before the policy decides, by a
 //! resolver ([`resolve_call`]): the workspace (and
-//! whether the user approved it), the connection, its tags and, for
+//! whether the user approved it), the connection, its tags (the file's
+//! plus the ones the user pinned, [`crate::trust`]) and, for
 //! `query.run`, the statement kind. A `query.run` whose SQL writes reports
 //! that effect ([`ApprovalTarget::with_effect`]). The policy hands the
 //! [`DbTarget`] it decided on to the handler (`cx.approved_target()`),
@@ -70,6 +71,7 @@ use crate::classify::{StatementKind, classify};
 use crate::known::KnownWorkspaces;
 use crate::neon::{NeonState, is_branch_id};
 use crate::state::{WORKSPACE_ACTIONS, WorkspaceHandle};
+use crate::trust::ConnectionTrust;
 use crate::workspace::Workspace;
 
 /// What a call would touch, resolved before it runs: the connection, its
@@ -85,9 +87,14 @@ pub struct DbTarget {
     /// it `unknown`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub functions: Vec<String>,
-    /// The SQL that will run (`query.run` and `query.explain`).
+    /// The SQL that will run (`query.run` and `query.explain`): the
+    /// handler runs this text, never a second read of a saved query.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<String>,
+    /// The SHA-256 of [`sql`](Self::sql) (hex), which the handler checks
+    /// before running it. Not shown in approvals.
+    #[serde(skip)]
+    pub sql_sha256: Option<String>,
 }
 
 impl DbTarget {
@@ -254,9 +261,12 @@ pub fn resolve_branch(
 }
 
 /// Resolves the database target of `action` with `input`, reading the
-/// workspace from disk. `Ok(None)`: the action touches no connection.
+/// workspace from disk; the connection's tags are its file's plus the ones
+/// the user pinned in `trust`. `Ok(None)`: the action touches no
+/// connection.
 pub fn resolve(
     workspace: &Workspace,
+    trust: &ConnectionTrust,
     action: &str,
     input: &Value,
 ) -> Result<Option<DbTarget>, String> {
@@ -267,7 +277,10 @@ pub fn resolve(
         .get("connection")
         .and_then(Value::as_str)
         .ok_or("no connection in the input")?;
-    let connection = workspace.connection(name).map_err(|e| e.to_string())?;
+    let connection = trust.apply(
+        workspace,
+        workspace.connection(name).map_err(|e| e.to_string())?,
+    );
     let mut target = DbTarget {
         connection: connection.name.clone(),
         prod: connection.is_prod(),
@@ -276,6 +289,7 @@ pub fn resolve(
         statements: 0,
         functions: Vec::new(),
         sql: None,
+        sql_sha256: None,
     };
     if BRANCH_ACTIONS.contains(&action) {
         // Writes to Neon or to the connection file; `branch.list` reads.
@@ -292,9 +306,19 @@ pub fn resolve(
             target.statements = c.statements;
             target.functions = c.functions;
         }
+        target.sql_sha256 = Some(sql_sha256(&sql));
         target.sql = Some(sql);
     }
     Ok(Some(target))
+}
+
+/// The SHA-256 of `sql`, in lowercase hex.
+pub fn sql_sha256(sql: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(sql.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The SQL of a `query.run`/`query.explain` input: `sql`, or the saved
@@ -344,6 +368,7 @@ pub const RESOLVED_ACTIONS: &[&str] = &[
     "connection.add",
     "connection.list",
     "connection.test",
+    "connection.trust",
     "connection.use_branch",
     "query.explain",
     "query.get",
@@ -360,6 +385,8 @@ pub const RESOLVED_ACTIONS: &[&str] = &[
 #[derive(Debug, Clone, Copy)]
 pub struct CallOrigin<'a> {
     pub caller: &'a Caller,
+    /// The connections the user trusts (their pinned tags).
+    pub trust: &'a ConnectionTrust,
     /// The connection's client root (the CLI's workspace).
     pub client_root: Option<&'a Path>,
     /// What this process has seen of Neon.
@@ -392,7 +419,7 @@ pub fn resolve_call(
         call.unapproved = known.check(&workspace).err();
     }
     let branch = resolve_branch(&workspace, action, input, origin.neon, origin.caller);
-    if let (Ok(db), Ok(branch)) = (resolve(&workspace, action, input), branch) {
+    if let (Ok(db), Ok(branch)) = (resolve(&workspace, origin.trust, action, input), branch) {
         call.resolved = true;
         call.db = db;
         call.branch = branch;
@@ -487,6 +514,7 @@ fn resolve_target(cx: &ResolveContext<'_>, input: &Value) -> Result<TargetCheck,
     let handle = cx.service::<WorkspaceHandle>()?;
     let known = cx.service::<KnownWorkspaces>()?;
     let neon = cx.service::<NeonState>().ok();
+    let trust = cx.service::<ConnectionTrust>()?;
     let call = resolve_call(
         &handle,
         &known,
@@ -494,6 +522,7 @@ fn resolve_target(cx: &ResolveContext<'_>, input: &Value) -> Result<TargetCheck,
         input,
         CallOrigin {
             caller: cx.caller(),
+            trust: &trust,
             client_root: cx.client_root(),
             neon: neon.as_deref(),
         },
@@ -621,6 +650,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_target_carries_the_digest_of_its_sql() {
+        assert_eq!(
+            sql_sha256(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = Workspace::init(tmp.path(), None).unwrap();
+        workspace
+            .write_connection(
+                "local",
+                &crate::workspace::ConnectionFile {
+                    engine: crate::workspace::Engine::Sqlite,
+                    host: None,
+                    port: None,
+                    database: None,
+                    user: None,
+                    path: Some("app.db".into()),
+                    sslmode: None,
+                    tags: vec![],
+                    neon: None,
+                },
+            )
+            .unwrap();
+        std::fs::write(tmp.path().join("queries/top.sql"), "SELECT 1").unwrap();
+        let input = serde_json::json!({ "connection": "local", "query": "top" });
+        let target = resolve(&workspace, &ConnectionTrust::memory(), "query.run", &input)
+            .unwrap()
+            .unwrap();
+        assert_eq!(target.sql.as_deref(), Some("SELECT 1"));
+        assert_eq!(target.sql_sha256, Some(sql_sha256("SELECT 1")));
+        // Not shown in approvals.
+        let shown = serde_json::to_value(&target).unwrap();
+        assert!(shown.get("sql_sha256").is_none(), "{shown}");
+    }
+
+    #[test]
     fn the_rule_files_parse() {
         let fixed = PolicyFile::<QuarryRule>::parse(FIXED_RULES, RuleSource::Fixed).unwrap();
         let builtin = PolicyFile::<QuarryRule>::parse(BUILTIN_RULES, RuleSource::Builtin).unwrap();
@@ -635,6 +700,7 @@ mod tests {
                 "fixed:known-workspaces",
                 "fixed:approvals",
                 "fixed:policy",
+                "fixed:trust",
                 "fixed:default-branch"
             ]
         );
@@ -651,8 +717,6 @@ mod tests {
                 "builtin:prod",
                 "builtin:branch-create",
                 "builtin:branches",
-                "builtin:use-agent-branch",
-                "builtin:use-session-branch",
                 "builtin:use-branch",
                 "builtin:reads",
                 "builtin:write",
@@ -703,6 +767,7 @@ mod tests {
                 statements: 1,
                 functions: vec![],
                 sql: Some("x".into()),
+                sql_sha256: None,
             }),
             summary: None,
             branch: None,

@@ -88,6 +88,7 @@ async fn fixture() -> Fixture {
         .approvals(broker.clone())
         .shared_audit(sink.clone());
     builder.insert_service(NeonApi::new(server.uri()));
+    builder.insert_service_arc(common::trusted(&workspace));
     quarry_core::register(
         &mut builder,
         WorkspaceHandle::new(dir.path()),
@@ -245,6 +246,11 @@ async fn the_users_branch_workflow() {
         .map(|b| b["name"].as_str().unwrap())
         .collect();
     assert_eq!(current, ["yesterday"]);
+    // The new host came from the Neon API for the connection's own
+    // project: the connection stays trusted, so agents still get its key.
+    f.run(agent(), "branch.list", json!({ "connection": "scratch" }))
+        .await
+        .unwrap();
 
     // Reset to the parent, then delete (by id).
     let reset = f
@@ -465,15 +471,17 @@ async fn agents_delete_what_they_created_in_this_session() {
         .await;
     assert_eq!(asked.as_deref(), Some("builtin:branches"));
     assert_eq!(result.unwrap_err().code, ErrorCode::Denied);
+    // Repointing the connection asks, even to the caller's own branch: it
+    // changes what every later call on it touches.
     let (asked, result) = f
         .answered(
             agent(),
             "connection.use_branch",
             json!({ "connection": "scratch", "branch": "br-try-index" }),
-            ApprovalDecision::Deny,
+            ApprovalDecision::AllowOnce,
         )
         .await;
-    assert_eq!(asked, None);
+    assert_eq!(asked.as_deref(), Some("builtin:use-branch"));
     result.unwrap();
     let (asked, result) = f
         .answered(
@@ -553,6 +561,7 @@ async fn live_neon_branches() {
         workspace: WorkspaceHandle::new(dir.path()),
         secrets,
         known,
+        trust: common::trusted(&workspace),
         policy_file: None,
         audit: None,
         approvals: None,

@@ -99,6 +99,11 @@ pub struct ConnectArgs<'a> {
     /// From the secret store.
     pub password: Option<&'a Secret>,
     pub read_only: bool,
+    /// Keep the engine away from the machine: no files, URLs, other
+    /// databases or extensions besides the database itself (DuckDB, which
+    /// runs in this process). Always on for reads; on for agents' writes
+    /// too ([`connect_sandboxed`]).
+    pub sandboxed: bool,
     pub limits: Limits,
 }
 
@@ -295,12 +300,29 @@ pub async fn connect(
     read_only: bool,
     limits: Limits,
 ) -> Result<Db, EngineError> {
+    connect_sandboxed(
+        workspace, connection, password, read_only, read_only, limits,
+    )
+    .await
+}
+
+/// [`connect`], sandboxed ([`ConnectArgs::sandboxed`]) whatever
+/// `read_only` says; a read-only connection always is.
+pub async fn connect_sandboxed(
+    workspace: &Workspace,
+    connection: &Connection,
+    password: Option<&Secret>,
+    read_only: bool,
+    sandboxed: bool,
+    limits: Limits,
+) -> Result<Db, EngineError> {
     let engine = connection.file.engine;
     let args = ConnectArgs {
         workspace,
         connection,
         password,
         read_only,
+        sandboxed: sandboxed || read_only,
         limits,
     };
     let session = tokio::time::timeout(limits.timeout, engine.driver().connect(args))

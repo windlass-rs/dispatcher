@@ -6823,12 +6823,14 @@ dependencies = [
 name = "quarry-core"
 version = "0.0.1"
 dependencies = [
+ "dirs",
  "duckdb",
  "futures",
  "reqwest 0.13.5",
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "sqlparser",
  "sqlx",
  "tempfile",

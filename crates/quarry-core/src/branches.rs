@@ -20,9 +20,10 @@ use windlass_core::action::{
 };
 use windlass_core::secrets::Secret;
 
-use crate::actions::{open, relative, store, workspace_error};
+use crate::actions::{connection_for, open, relative, store, workspace_error};
 use crate::neon::{BRANCH_ID_PREFIX, Branch, NeonApi, NeonError, NeonState, PointInTime};
 use crate::policy::{self, BranchTarget};
+use crate::trust::ConnectionTrust;
 use crate::workspace::{Connection, NeonConfig, Workspace};
 
 fn neon_error(e: NeonError) -> ActionError {
@@ -63,7 +64,7 @@ impl Neon {
         let workspace = open(cx, workspace)?;
         let state = cx.service::<NeonState>()?;
         let target = check_branch_target(cx, &workspace, raw, &state)?;
-        let connection = workspace.connection(connection).map_err(workspace_error)?;
+        let connection = connection_for(cx, &workspace, connection)?;
         let config = connection.file.neon.clone().ok_or_else(|| {
             ActionError::invalid_input(format!(
                 "connection {:?} has no [neon] block: add `[neon] project_id = \"...\"` to \
@@ -81,6 +82,9 @@ impl Neon {
                     connection.name, connection.name
                 ))
             })?;
+        // Only for the project the user stored it for (`crate::trust`).
+        cx.service::<ConnectionTrust>()?
+            .check_secret(cx.caller(), &workspace, &connection)?;
         Ok(Self {
             workspace,
             connection,
@@ -498,9 +502,8 @@ impl Action for ConnectionUseBranch {
     const DESCRIPTION: &'static str = "Points a Neon connection at a branch: writes the \
         branch's endpoint as `host` and the branch as `[neon] branch` in \
         connections/<name>.toml (nothing changes in Neon). Its password stays the same: \
-        branches keep their parent's roles. Agents may point a connection at branches named \
-        `agent/*` or ones they created in this session; others ask every time, and so does any \
-        connection tagged prod.";
+        branches keep their parent's roles. It changes what every later call on the connection \
+        touches, so agents are asked every time.";
     const SIDE_EFFECT: SideEffect = SideEffect::Write;
     type Input = BranchInput;
     type Output = UseBranchOutput;
@@ -530,6 +533,25 @@ impl Action for ConnectionUseBranch {
                 .workspace
                 .set_neon_branch(&neon.connection.name, &branch.id, &host)
                 .map_err(workspace_error)?;
+            // The host came from the Neon API for the connection's own
+            // project: if the user trusted the connection, it stays trusted.
+            let after = neon
+                .workspace
+                .connection(&neon.connection.name)
+                .map_err(workspace_error)?;
+            cx.service::<ConnectionTrust>()?
+                .moved(
+                    &neon.workspace,
+                    &neon.connection.name,
+                    &neon.connection.file,
+                    &after.file,
+                )
+                .map_err(|e| {
+                    ActionError::failed(format!(
+                        "pointed {:?} at {:?}, but cannot keep it trusted: {e}",
+                        neon.connection.name, branch.name
+                    ))
+                })?;
             Ok(UseBranchOutput {
                 connection: neon.connection.name.clone(),
                 path: relative(&neon.workspace, &path),

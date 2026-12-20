@@ -26,8 +26,8 @@ Not released: `publish = false`, and release-plz skips it.
   connection name uppercased, other characters `_`).
 - Actions: `connection.list`, `connection.add`, `connection.test`,
   `schema.describe`, `query.run`, `query.explain`, `query.list`,
-  `query.save`, `secret.set`, `secret.delete`, `workspace.init`,
-  `workspace.add`, `policy.rules`, `policy.test`, the approval actions,
+  `query.save`, `secret.set`, `secret.delete`, `connection.trust`,
+  `workspace.init`, `workspace.add`, `policy.rules`, `policy.test`, the approval actions,
   and for Neon `branch.list`, `branch.create`, `branch.delete`,
   `branch.reset` and `connection.use_branch`.
   Agents may run `query.list`; `query.save` asks (a session grant covers
@@ -36,7 +36,9 @@ Not released: `publish = false`, and release-plz skips it.
 - Safety: statements are classified with `sqlparser` (read, write, DDL,
   unknown); reads run read-only; row limit and statement timeout by default;
   agents may read, writes/DDL/unknown ask, connections tagged `prod` always
-  ask.
+  ask; a connection's password only goes to the server the user confirmed
+  for it, and a `prod` tag the user set survives edits to the file
+  ("Safety, in layers").
 
 ## Engines
 
@@ -106,11 +108,12 @@ functions, how it connects and what it can enforce on the server, its
     extensions besides the database itself), extension autoloading off and
     `lock_configuration = true`, so no statement turns them back on.
     `:memory:` can't be opened read-only (it starts empty) and gets the
-    rest.
+    rest. Agents' writes are opened read-write with the same sandbox;
+    the user's own writes are not sandboxed.
   - Classification uses sqlparser's DuckDB dialect. What reaches outside
     the database is unknown, so agents are asked every time: the functions
     in `classify::DUCKDB_DANGEROUS_FUNCTIONS` (`read_csv*`, `read_parquet`,
-    `parquet_*`, `read_json*`, `read_text`, `read_blob`, `glob`,
+    `parquet_*`, `read_json*`, `read_text`, `read_blob`, `read_avro`, `glob`,
     `sniff_csv`, the Excel, Iceberg, Delta and spatial readers, which also
     take `http(s)://` and `s3://` URLs through `httpfs`; `sqlite_scan`,
     `postgres_*`, `mysql_*`; `getenv`; `duckdb_secrets`, `which_secret`,
@@ -156,8 +159,12 @@ project_id = "autumn-disk-484331"
 # branch = "br-..."   # default: the project's default branch
 ```
 
-Actions, through the Neon API (`reqwest`, rustls; no SDK;
-`$QUARRY_NEON_API_URL` overrides the base URL, never a workspace file):
+Actions, through the Neon API (`reqwest`, rustls; no SDK). Another base
+URL (a proxy) is `[neon] api_url` in `<config dir>/quarry/config.toml`,
+your own settings file; never a workspace file, and never an environment
+variable in a release build (`$QUARRY_NEON_API_URL` is for debug builds'
+tests), since whoever sets the environment of a `quarry` process could
+otherwise send it the API key:
 
 - `branch.list`: id, name, parent, default, protected, and which one the
   connection points at.
@@ -182,8 +189,7 @@ What agents may do (rules in `policy/builtin.toml` and `fixed.toml`):
 | `branch.create` of another name | ask; a session grant covers that connection |
 | `branch.delete`, `branch.reset` of any other branch | ask, every time |
 | `branch.delete`, `branch.reset` of the default branch | deny (`fixed:default-branch`) |
-| `connection.use_branch` to an `agent/*` branch or one the caller created in this session | allow (on a connection tagged `prod`: ask) |
-| other `connection.use_branch` | ask, every time |
+| `connection.use_branch` | ask, every time (it rewrites your connection file: every later call on it, yours included, hits that branch) |
 
 A session is the life of the process that runs the actions: the daemon,
 or one in-process `quarry` command (so outside the daemon only `agent/*`
@@ -203,7 +209,7 @@ quarry connection password scratch && quarry connection password scratch --neon-
 
 # The agent:
 quarry branch create neon agent/add-orders-index     # asks once: neon is tagged prod
-quarry branch use scratch agent/add-orders-index     # agent/*, untagged: no question
+quarry branch use scratch agent/add-orders-index     # repoints your connection: asks every time
 quarry query run scratch --file migrations/0042_orders_index.sql   # DDL: asks once per session
 quarry query run scratch 'EXPLAIN SELECT * FROM orders WHERE customer_id = 7'
 quarry branch delete neon agent/add-orders-index
@@ -214,8 +220,8 @@ quarry query run neon --file migrations/0042_orders_index.sql
 
 To let agents run DDL on `scratch` without asking, add a rule to your
 `policy.toml` (`connection = "scratch"`, `kind = ["write", "ddl"]`,
-`decision = "allow"`): it only ever points at throwaway branches, since
-pointing it at any other branch asks.
+`decision = "allow"`): it only points where you let it, since pointing it
+at any branch asks.
 
 ## Safety, in layers
 
@@ -228,14 +234,27 @@ pointing it at any other branch asks.
    `classify::MYSQL_DANGEROUS_FUNCTIONS`: `SLEEP`, `BENCHMARK`,
    `LOAD_FILE`, `GET_LOCK`, `RELEASE_LOCK`, replication waits, MariaDB's
    `NEXTVAL`/`SETVAL`, `sys_exec`, ...) is unknown, so agents are asked
-   every time. On MySQL, `SELECT ... INTO OUTFILE/DUMPFILE/@var`, `LOAD
-   DATA`, `SET GLOBAL`, `KILL`, `DO`, `LOCK TABLES` and the like are
-   unknown too.
+   every time. So is whatever reaches the database server's files,
+   programs or other servers, or hands out privileges, since a session
+   grant for writes or DDL must never cover it: `COPY ... TO/FROM PROGRAM`
+   (a shell command on the server) and `COPY` to or from a server file
+   (`COPY ... FROM STDIN`/`TO STDOUT` stay writes), `CREATE EXTENSION`,
+   foreign servers, tables and wrappers, functions in C or an untrusted
+   language (`plpython3u`, ...), roles and users, `ALTER SYSTEM`.
+   `EXPLAIN (ANALYZE)` of a write counts as that write. On MySQL, `SELECT
+   ... INTO OUTFILE/DUMPFILE/@var`, `LOAD DATA [LOCAL] INFILE`, tables with
+   `CONNECTION`, `ENGINE=FEDERATED|CONNECT` or `DATA/INDEX DIRECTORY`, `SET
+   GLOBAL`, `KILL`, `DO`, `LOCK TABLES` and the like are unknown too; on
+   DuckDB, `COPY`, `ATTACH`, `INSTALL`/`LOAD`, secrets and tables named by
+   a path.
 2. **Read-only execution** (`engine/`). Reads run in a read-only
    transaction on a read-only session (Postgres, MySQL), on a file
    opened read-only with `PRAGMA query_only` (SQLite) or opened
    `READ_ONLY` without external access (DuckDB), so a misjudged write
-   fails.
+   fails. DuckDB runs in Quarry's own process, so agents' writes (a
+   session grant, a rule of yours) get the same sandbox, read-write: no
+   files, URLs, other databases or extension autoloading, configuration
+   locked. Your own writes keep DuckDB's defaults.
 3. **The approval policy** (`policy/`). Rules on the kernel's engine:
    agents may read; writes and DDL ask (a session grant covers that
    connection and kind); unknown statements ask every time; anything on a
@@ -244,6 +263,10 @@ pointing it at any other branch asks.
    `workspace.add` are the user's. The fixed and built-in
    rules are data (`policy/fixed.toml`, `policy/builtin.toml`); `quarry
    policy rules` lists them and `quarry policy test` explains a decision.
+   The action runs exactly what the policy decided on: a saved query is
+   read once, and the SQL an approval showed (checked by its SHA-256) is
+   the SQL that runs, so a `query.save` racing the approval can't swap in
+   another statement.
    Agents may only use **known workspaces** (`known.rs`): ones the user
    created (`quarry init`) or approved (`quarry workspace add`), recorded
    as id plus canonical path in `<config dir>/quarry/workspaces.json`
@@ -251,7 +274,34 @@ pointing it at any other branch asks.
    kernel's `KnownRoots`. A workspace an agent wrote, or a copy of an
    approved `quarry.toml` elsewhere (same id, so the same keychain
    passwords), is refused before any connection or password is touched.
-4. **Limits.** Rows are capped on the server: Postgres reads go through a
+4. **Trusted connections** (`trust.rs`), for the agent that can write
+   your files (a coding agent whose harness auto-approves edits) without
+   running anything. Connection files are in the workspace, so such an
+   agent could point `host` at a server it runs and call
+   `connection.test` (a read) to receive the password, or drop
+   `tags = ["prod"]`. So each connection's fingerprint (engine, user, host,
+   port, database, Neon project) is recorded in
+   `<config dir>/quarry/trusted-connections.json`
+   (`$QUARRY_TRUSTED_CONNECTIONS_FILE`), next to the known workspaces and
+   outside every workspace (the kernel's `TrustedFingerprints`), and a
+   password or Neon API key is only sent while the connection still has
+   that fingerprint. After a change nobody's call sends it, yours
+   included, until you run `quarry connection trust <name>`
+   (`connection.trust`, never offered to agents); agents are told to ask
+   you. `prod` and `production` tags you had are pinned in the same record
+   and count whatever the file says; a tag added to the file counts at
+   once, and one removed from it stops counting only when you confirm the
+   connection again. `quarry connection password` stores a password only
+   for a connection that still points where you confirmed it.
+   `connection.use_branch` keeps a trusted connection trusted, since its
+   new host comes from the Neon API for the connection's own project.
+   Connections from earlier builds are recorded on the first call from
+   your own client that touches them (any `quarry` command, the app),
+   never on an agent's: until then agents get no password for them. Not
+   covered: an agent can still add a connection under a new name (no
+   password is stored for it), and a process that runs commands as you
+   can change this file like any other of yours.
+5. **Limits.** Rows are capped on the server: Postgres reads go through a
    cursor that fetches at most the limit plus one row (`truncated: true`
    when it was hit); SQLite stops stepping when the limit is reached;
    MySQL uses `sql_select_limit` and kills the connection where that

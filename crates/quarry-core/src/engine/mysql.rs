@@ -126,6 +126,12 @@ impl Driver for MySql {
             // `INTO OUTFILE`/`DUMPFILE` writes a file on the server, `INTO
             // @var` sets a variable; MySQL has no `SELECT INTO table`.
             _ if selects_into(statement) => StatementKind::Unknown,
+            // A table stored on another server (`ENGINE=FEDERATED
+            // CONNECTION='mysql://...'`, MariaDB's CONNECT engine) or in a
+            // directory of the server's file system (`DATA DIRECTORY`).
+            Statement::CreateTable(table) if reaches_outside(&table.table_options) => {
+                StatementKind::Unknown
+            }
             _ => classify::statement_kind(statement),
         }
     }
@@ -246,6 +252,18 @@ fn safe_sql_mode(mode: &str) -> String {
         .filter(|m| m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// Whether `CREATE TABLE` options put the table on another server or
+/// at a path on the server: `CONNECTION`, `ENGINE=FEDERATED`,
+/// `ENGINE=CONNECT` (with its `FILE_NAME`), `DATA DIRECTORY`, `INDEX
+/// DIRECTORY`. Matched on the options' text, so a lookalike (say, a
+/// comment naming them) is unknown too: the safe direction.
+fn reaches_outside(options: &sqlparser::ast::CreateTableOptions) -> bool {
+    let text = options.to_string().to_ascii_uppercase();
+    ["CONNECT", "FEDERATED", "DIRECTORY", "FILE_NAME"]
+        .iter()
+        .any(|word| text.contains(word))
 }
 
 /// Whether a query in `statement` has an `INTO` clause.

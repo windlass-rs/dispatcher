@@ -65,6 +65,9 @@ fn build(http: bool) -> McpProduct {
     let mut hidden = HiddenActions::default();
     hidden.ids.push("workspace.add".into());
     hidden.ids.push("workspace.list".into());
+    // Only the user confirms which server a password goes to (the policy
+    // denies it too).
+    hidden.ids.push("connection.trust".into());
     // The approval rules are explained to the user (the policy denies them).
     hidden.ids.push("policy.rules".into());
     hidden.ids.push("policy.test".into());
@@ -136,6 +139,7 @@ mod tests {
             "approval.respond",
             "workspace.add",
             "workspace.list",
+            "connection.trust",
             "policy.rules",
             "policy.test",
         ] {

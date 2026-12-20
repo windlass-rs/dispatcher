@@ -53,6 +53,7 @@ fn api(root: &std::path::Path) -> Api {
             workspace: WorkspaceHandle::none(),
             secrets: Arc::new(MemorySecretStore::new()),
             known,
+            trust: Arc::new(quarry_core::ConnectionTrust::memory()),
             policy_file: None,
             audit: None,
             approvals: Some(ApprovalBroker::interactive()),

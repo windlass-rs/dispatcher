@@ -11,6 +11,8 @@
 //! - [`secrets`]: secret values and the stores that hold them;
 //! - [`file_audit`]: the JSON Lines audit log, with rotation;
 //! - [`known_roots`]: the roots (workspaces) the user approved for agents;
+//! - [`trusted`]: what the user confirmed about objects in their roots
+//!   (what a secret may be sent to), outside every root;
 //! - [`toml_merge`]: comment-preserving TOML writes;
 //! - [`entitlements`]: the open-core seam.
 //!
@@ -30,6 +32,8 @@ pub mod policy;
 pub mod secrets;
 pub mod text;
 pub mod toml_merge;
+pub mod trusted;
+mod user_file;
 
 use serde_json::Value;
 

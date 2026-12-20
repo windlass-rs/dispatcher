@@ -19,6 +19,7 @@ duckdb = ["dep:duckdb"]
 
 [dependencies]
 windlass-core = { path = "../windlass-core" }
+dirs.workspace = true
 duckdb = { workspace = true, optional = true }
 futures.workspace = true
 # The Neon API (`branch.*`), over rustls.
@@ -26,6 +27,7 @@ reqwest.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 # `visitor`: the classifier walks every function call.
 sqlparser = { workspace = true, features = ["visitor"] }
 sqlx.workspace = true
@@ -38,7 +40,7 @@ uuid.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 url.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
 wiremock.workspace = true
 
 [lints]
