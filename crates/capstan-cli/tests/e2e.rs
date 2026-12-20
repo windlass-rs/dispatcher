@@ -434,6 +434,75 @@ fn an_agent_waits_for_approval_and_never_deletes_on_prod() {
     let _ = watcher.wait();
 }
 
+/// A deny rule plus a syntax error in the user's policy file: the agent is
+/// asked (saying why), not let through by the built-in rules; the user's
+/// own commands keep working; fixing the file brings the deny back.
+#[test]
+fn an_invalid_policy_file_asks_agents_instead_of_dropping_their_denials() {
+    let s = Sandbox::new();
+    let policy = s.dir.path().join("policy.toml");
+    let deny = "[[rule]]\nid = \"no-reads\"\naction = \"resource.*\"\ndecision = \"deny\"\n";
+    std::fs::write(&policy, format!("{deny}[[rule\n")).unwrap();
+
+    // The user is never asked.
+    s.ok(s.capstan().args(["--no-daemon", "get", "deploy"]));
+    let out = s.ok(s.capstan().args(["--no-daemon", "policy", "rules"]));
+    let (stdout, _) = text(&out);
+    assert!(
+        stdout.contains("is INVALID, so agents are asked for everything"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("user:invalid-file"), "{stdout}");
+    assert!(!stdout.contains("user:no-reads"), "{stdout}");
+
+    // An agent's read, which the built-in rules would allow, asks: with
+    // nobody to answer, exit 3.
+    let out = s
+        .agent()
+        .args(["--no-daemon", "--context", "kind-dev", "get", "deploy"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{:?}", text(&out));
+
+    // With an approvals watcher, the prompt says why.
+    let mut watcher = s.daemon_and_watcher();
+    let agent = s
+        .agent()
+        .args(["--context", "kind-dev", "get", "deploy"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pending = s.pending();
+    assert_eq!(pending["context"]["rule"], "user:invalid-file", "{pending}");
+    let reason = pending["context"]["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("your policy file is invalid, so agents are asked for everything"),
+        "{reason}"
+    );
+    let id = pending["approval_id"].as_str().unwrap();
+    s.ok(s.capstan().args(["approvals", "deny", id]));
+    let out = agent.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{:?}", text(&out));
+
+    // Fixed: the deny applies again.
+    std::fs::write(&policy, deny).unwrap();
+    let out = s
+        .agent()
+        .args(["--context", "kind-dev", "get", "deploy"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{:?}", text(&out));
+    assert!(
+        text(&out).1.contains("cannot run resource.list"),
+        "{:?}",
+        text(&out)
+    );
+
+    let _ = watcher.kill();
+    let _ = watcher.wait();
+}
+
 /// `capstan mcp`, driven one request at a time.
 struct Mcp {
     child: Child,
