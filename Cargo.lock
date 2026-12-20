@@ -1388,6 +1388,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "capstan-cli"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "capstan-core",
+ "clap",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windlass-cli",
+ "windlass-core",
+ "windlass-daemon",
+ "windlass-docs",
+ "windlass-mcp",
+]
+
+[[package]]
 name = "capstan-core"
 version = "0.0.1"
 dependencies = [

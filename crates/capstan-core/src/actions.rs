@@ -456,9 +456,9 @@ pub struct ResourceGet;
 impl Action for ResourceGet {
     const ID: &'static str = "resource.get";
     const TITLE: &'static str = "Get Resource";
-    const DESCRIPTION: &'static str = "Returns one object as YAML or JSON, without \
-        managedFields; `events: true` adds its events. Secret values are always masked \
-        (••••), for every caller; so are credential-looking env values.";
+    const DESCRIPTION: &'static str = "Returns one object as YAML or JSON (managedFields \
+        dropped, Secret values always masked as ••••); `events: true` adds its events. \
+        Credential-looking env values are masked too, for every caller.";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = GetInput;
     type Output = GetOutput;
@@ -646,9 +646,9 @@ pub struct LogRead;
 impl Action for LogRead {
     const ID: &'static str = "log.read";
     const TITLE: &'static str = "Read Logs";
-    const DESCRIPTION: &'static str = "Returns the last lines of a pod's (or a workload's pods') \
-        logs: `tail`, `since`, `previous`, `grep`. A bounded snapshot, never a stream. On a prod \
-        context, an agent's call asks the user (logs can hold secrets).";
+    const DESCRIPTION: &'static str = "Returns the last lines of a pod's or a workload's \
+        (`deployment/api`) logs, with `tail`, `since`, `previous` and `grep`; on a prod context \
+        it asks the user first (logs can hold secrets). A bounded snapshot, never a stream.";
     const SIDE_EFFECT: SideEffect = SideEffect::Read;
     type Input = LogInput;
     type Output = LogOutput;
@@ -988,10 +988,11 @@ pub struct ResourceApply;
 impl Action for ResourceApply {
     const ID: &'static str = "resource.apply";
     const TITLE: &'static str = "Apply Manifest";
-    const DESCRIPTION: &'static str = "Server-side applies a manifest (field manager capstan). \
-        Call it with `dry_run: true` first: that returns the diff and changes nothing. A real \
-        apply asks the user, showing that diff; on a prod context it asks every time, and \
-        protected namespaces (kube-system...) are refused.";
+    const DESCRIPTION: &'static str = "Server-side applies a manifest (YAML or JSON); call it \
+        with `dry_run: true` first, which returns the diff against the live objects, changes \
+        nothing and needs no approval. A real apply (field manager capstan) asks the user, \
+        showing that diff; on a prod context it asks every time, and protected namespaces \
+        (kube-system...) are refused.";
     const SIDE_EFFECT: SideEffect = SideEffect::Write;
     type Input = ApplyInput;
     type Output = ApplyOutput;
