@@ -21,7 +21,8 @@ use windlass_protocol::RegistryBackend;
 use super::*;
 use crate::{model, results::Outcome};
 
-/// A workspace with one SQLite connection, `local`, approved for agents.
+/// A workspace with one SQLite connection, `local`, approved for agents,
+/// and `shop-k8s`, a Postgres one through a Capstan port forward.
 fn workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let workspace = Workspace::init(dir.path(), Some("test")).unwrap();
@@ -41,6 +42,12 @@ fn workspace() -> tempfile::TempDir {
             },
         )
         .unwrap();
+    std::fs::write(
+        dir.path().join("connections/shop-k8s.toml"),
+        "engine = \"postgres\"\ndatabase = \"shop\"\nuser = \"app\"\n\
+         via = { capstan = \"svc/postgres\", context = \"kind-demo\", namespace = \"shop\", port = 5432 }\n",
+    )
+    .unwrap();
     dir
 }
 
@@ -53,7 +60,15 @@ fn api(root: &std::path::Path) -> Api {
             workspace: WorkspaceHandle::none(),
             secrets: Arc::new(MemorySecretStore::new()),
             known,
-            trust: Arc::new(quarry_core::ConnectionTrust::memory()),
+            // Capstan, in a mesh directory where it never runs.
+            trust: Arc::new(
+                quarry_core::ConnectionTrust::memory().with_capstan(Arc::new(
+                    quarry_core::capstan::CapstanMesh::new(
+                        windlass_protocol::mesh::Link::new("capstan", &quarry_daemon::QUARRY)
+                            .in_dir(root.join(".no-mesh")),
+                    ),
+                )),
+            ),
             policy_file: None,
             audit: None,
             approvals: Some(ApprovalBroker::interactive()),
@@ -311,4 +326,81 @@ fn errors_render(cx: &mut TestAppContext) {
         _ => String::new(),
     });
     assert!(error.contains("nowhere"), "{error}");
+}
+
+/// The status of connection `name` in the tree, and its row's detail.
+fn status_of(
+    sidebar: &Entity<Sidebar>,
+    cx: &mut VisualTestContext,
+    name: &str,
+) -> Option<(model::ConnStatus, String)> {
+    sidebar.read_with(cx, |s, _| {
+        s.rows()
+            .into_iter()
+            .find(|r| r.kind == model::RowKind::Connection && r.label == name)
+            .and_then(|r| r.status.map(|status| (status, r.detail)))
+    })
+}
+
+#[gpui::test]
+fn a_connection_through_capstan_connects_only_when_asked(cx: &mut TestAppContext) {
+    let h = open(cx);
+    let sidebar = h.app.read_with(h.cx, |app, _| app.sidebar.clone());
+    let root = h.dir.path().to_path_buf();
+    // Opening the window tests the other connections, never this one:
+    // that would ask Capstan for a port forward (and Capstan its user).
+    wait_until(h.cx, |cx| {
+        matches!(
+            status_of(&sidebar, cx, "local"),
+            Some((model::ConnStatus::Ok { .. }, _))
+        )
+    });
+    for _ in 0..20 {
+        h.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (status, detail) = status_of(&sidebar, h.cx, "shop-k8s").unwrap();
+    assert_eq!(status, model::ConnStatus::NotConnected);
+    assert_eq!(detail, "postgres · through Capstan · not connected");
+    // A refresh doesn't either.
+    sidebar.update(h.cx, |s, cx| s.refresh(cx));
+    h.cx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(50));
+    h.cx.run_until_parked();
+    assert_eq!(
+        status_of(&sidebar, h.cx, "shop-k8s").unwrap().0,
+        model::ConnStatus::NotConnected
+    );
+
+    // Expanding it connects; Capstan isn't running, and the tree says so
+    // in words, with a retry.
+    let id = model::NodeId::Connection(root.clone(), "shop-k8s".into());
+    sidebar.update(h.cx, |s, cx| s.click(&id, cx));
+    let failed = |cx: &mut VisualTestContext| {
+        matches!(
+            status_of(&sidebar, cx, "shop-k8s"),
+            Some((model::ConnStatus::Failed(_), _))
+        )
+    };
+    wait_until(h.cx, failed);
+    let rows = sidebar.read_with(h.cx, |s, _| s.rows());
+    let note = rows
+        .iter()
+        .find(|r| r.id == model::NodeId::Note(Box::new(id.clone())))
+        .unwrap();
+    assert_eq!(note.kind, model::RowKind::Error);
+    assert!(
+        note.label.starts_with("Capstan isn't running.") && note.label.ends_with("then retry."),
+        "{note:?}"
+    );
+    assert_eq!(note.detail, "Click to retry");
+
+    // Clicking the line tries again.
+    let note_id = note.id.clone();
+    sidebar.update(h.cx, |s, cx| s.click(&note_id, cx));
+    assert_eq!(
+        status_of(&sidebar, h.cx, "shop-k8s").unwrap().0,
+        model::ConnStatus::Testing
+    );
+    wait_until(h.cx, failed);
 }
