@@ -121,6 +121,9 @@ fn embedded_host() -> Result<Arc<Host>, String> {
     if let Some(path) = dispatcher_host::known_workspaces_path() {
         builder = builder.known_workspaces_file(path);
     }
+    if let Some(path) = dispatcher_host::secret_hosts_path() {
+        builder = builder.secret_hosts_file(path);
+    }
     #[cfg(unix)]
     if let (Some(exe), Ok(socket)) = (find_dispatch(), DISPATCHER.default_socket_path()) {
         builder = builder.native_host(exe, socket);

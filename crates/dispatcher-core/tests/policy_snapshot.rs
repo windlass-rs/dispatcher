@@ -588,6 +588,51 @@ fn render() -> String {
             }
         }
     }
+
+    // A secret goes only to hosts the user sent it to (fixed:secret-hosts):
+    // an agent's send to loopback, allowed by the rules, carrying a secret
+    // the user never sent there.
+    for broker in [None, Some(ApprovalBroker::new(BrokerMode::NoResponder))] {
+        let label = if broker.is_some() {
+            "no responder"
+        } else {
+            "no broker"
+        };
+        let fx = fixture(broker);
+        fx.call(
+            "secret.set",
+            json!({ "workspace_id": WS_ID, "environment": "dev", "name": "api_token", "value": "t0k-value" }),
+            Caller::Ui {
+                client: "window".into(),
+            },
+        );
+        fs::write(
+            fx.root.join("requests/with-token.toml"),
+            "name = \"With token\"\nmethod = \"GET\"\nurl = \"http://127.0.0.1:9/x\"\n\
+             [[headers]]\nname = \"Authorization\"\nvalue = \"Bearer {{api_token}}\"\n",
+        )
+        .unwrap();
+        for caller in [
+            Caller::Mcp {
+                client: "claude-code".into(),
+            },
+            Caller::AgentCli {
+                harness: "claude-code".into(),
+            },
+        ] {
+            let input = json!({ "id": "with-token", "env": "dev" });
+            section(
+                &mut out,
+                &format!(
+                    "invoke ({label}, secret hosts) {} request.send {}",
+                    serde_json::to_string(&caller).unwrap(),
+                    j(&input)
+                ),
+            );
+            out.push_str(&fx.call("request.send", input, caller));
+            out.push('\n');
+        }
+    }
     out
 }
 

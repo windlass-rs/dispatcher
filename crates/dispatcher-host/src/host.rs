@@ -63,6 +63,13 @@ pub fn known_workspaces_path() -> Option<PathBuf> {
     crate::audit::state_dir().map(|d| d.join("known-workspaces.json"))
 }
 
+/// Where the user's secret bindings (which hosts each workspace secret may
+/// be sent to) are kept: `<state dir>/dispatcher/secret-hosts.json`, next
+/// to the known workspaces (ARCHITECTURE.md §5, "Secrets").
+pub fn secret_hosts_path() -> Option<PathBuf> {
+    crate::audit::state_dir().map(|d| d.join("secret-hosts.json"))
+}
+
 /// The user's approval rules: `$DISPATCHER_POLICY` if set, else
 /// `<config dir>/dispatcher/policy.toml`.
 pub fn policy_file_path() -> Option<PathBuf> {
@@ -123,6 +130,7 @@ pub struct HostBuilder {
     approvals: ApprovalMode,
     /// Where known workspace roots persist; `None`: in memory.
     known_workspaces: Option<PathBuf>,
+    secret_hosts: Option<PathBuf>,
     /// `None`: the policy file's `[approvals] timeout`, else 10 minutes.
     approval_timeout: Option<Duration>,
     /// `None`: the policy file's `[approvals] no_responder_timeout`, else 5
@@ -148,6 +156,7 @@ impl Default for HostBuilder {
             audit: None,
             approvals: ApprovalMode::default(),
             known_workspaces: None,
+            secret_hosts: None,
             approval_timeout: None,
             no_responder_timeout: None,
             entitlements: Arc::new(AllFeatures),
@@ -244,6 +253,15 @@ impl HostBuilder {
     #[must_use]
     pub fn known_workspaces_file(mut self, path: impl Into<PathBuf>) -> Self {
         self.known_workspaces = Some(path.into());
+        self
+    }
+
+    /// Keeps the hosts each workspace secret may be sent to in `path`
+    /// (default: in memory; the daemon, the CLI and the app use
+    /// [`secret_hosts_path`]).
+    #[must_use]
+    pub fn secret_hosts_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.secret_hosts = Some(path.into());
         self
     }
 
@@ -429,6 +447,9 @@ impl HostBuilder {
         builder.insert_service_arc(Arc::clone(&rules));
         if let Some(path) = &self.known_workspaces {
             builder.insert_service(dispatcher_core::policy::KnownWorkspaces::with_file(path));
+        }
+        if let Some(path) = &self.secret_hosts {
+            builder.insert_service(dispatcher_core::policy::SecretHosts::file(path));
         }
         let broker_mode = match self.approvals {
             ApprovalMode::Interactive => Some(BrokerMode::Interactive),

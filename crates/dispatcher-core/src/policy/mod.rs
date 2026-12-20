@@ -33,6 +33,7 @@ mod file;
 mod host;
 mod known;
 mod rule;
+mod secret_hosts;
 mod target;
 
 use std::path::{Path, PathBuf};
@@ -50,6 +51,7 @@ pub use rule::{
     AGENT_CLI, CompiledRule, EffectMatch, OneOrMany, PolicyRule, RuleDecision, RuleError,
     RuleSource, Subject, caller_label, caller_text, harness_name, is_read_method,
 };
+pub use secret_hosts::{SecretHost, SecretHosts, origin_of};
 pub use target::{
     REQUEST_TARGET_KEY, RequestTarget, ResolvedSend, TargetCheck, TargetCheckExt, resolve_request,
     resolve_send, sanitize, test_target,

@@ -4193,9 +4193,9 @@
     },
     {
       "about": "Store API tokens in the keychain once, use them in requests by name",
-      "after_help": "Examples:\n  dispatch secret set token\n  dispatch secret list\n  dispatch secret rm token --env prod",
+      "after_help": "Examples:\n  dispatch secret set token\n  dispatch secret list\n  dispatch secret rm token --env prod\n  dispatch secret hosts",
       "args": [],
-      "long_about": "Store API tokens and passwords once, use them as {{name}}.\n\nA secret's value lives in your OS keychain (or, in CI, in an environment\nvariable DISPATCHER_SECRET_<NAME>); request and environment files only\nname it, so they are safe to commit, and nothing an agent reads (files,\ncommand lines, outputs) contains it:\n\n  dispatch secret set token            # prompts for the value (hidden)\n  dispatch get :3000/me -H 'Authorization: Bearer {{token}}'\n\nSecrets belong to an environment (environments/<env>.toml): --env, else\nthe workspace's default environment. DISPATCHER_SECRET_<NAME> in your\nshell is used when the keychain has no value, with or without a daemon.",
+      "long_about": "Store API tokens and passwords once, use them as {{name}}.\n\nA secret's value lives in your OS keychain (or, in CI, in an environment\nvariable DISPATCHER_SECRET_<NAME>); request and environment files only\nname it, so they are safe to commit, and nothing an agent reads (files,\ncommand lines, outputs) contains it:\n\n  dispatch secret set token            # prompts for the value (hidden)\n  dispatch get :3000/me -H 'Authorization: Bearer {{token}}'\n\nSecrets belong to an environment (environments/<env>.toml): --env, else\nthe workspace's default environment. DISPATCHER_SECRET_<NAME> in your\nshell is used when the keychain has no value, with or without a daemon.\n\nEach secret is bound to the hosts you send it to: an agent's send that\nwould take it anywhere else asks you first (`dispatch secret hosts`).",
       "name": "secret",
       "path": "dispatch secret",
       "subcommands": [
@@ -4421,6 +4421,104 @@
           "long_about": null,
           "name": "rm",
           "path": "dispatch secret rm",
+          "subcommands": []
+        },
+        {
+          "about": "Show where each secret may be sent; --revoke forgets hosts",
+          "after_help": "Your own sends record where each secret goes (scheme, host and port). An agent's or MCP client's send that would take a secret anywhere else asks you first, every time; answering \"allow for session\" saves the host instead.\n\nExamples:\n  dispatch secret hosts\n  dispatch secret hosts token --env prod --json\n  dispatch secret hosts token --revoke https://api.example.com\n  dispatch secret hosts --revoke                # every secret of the workspace",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Only this secret",
+              "id": "name",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "NAME"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Forget the hosts shown (only this origin or URL, when given), so an agent's send there asks again",
+              "id": "revoke",
+              "long": "revoke",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ORIGIN"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Print the action's JSON output",
+              "id": "json",
+              "long": "json",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The environment. Default: every environment",
+              "id": "env",
+              "long": "env",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": "e",
+              "takes_value": true,
+              "value_names": [
+                "ENV"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The workspace (or a directory inside it)",
+              "id": "workspace",
+              "long": "workspace",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": "w",
+              "takes_value": true,
+              "value_names": [
+                "DIR"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "hosts",
+          "path": "dispatch secret hosts",
           "subcommands": []
         }
       ]

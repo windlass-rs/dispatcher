@@ -15,9 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::resolve;
+use super::secret_hosts::{destinations, guard_agent_send};
 use super::send::{prepare_error, reload_scope_files, scope_error};
 use crate::action::{Action, ActionContext, ActionError, ProgressUpdate, SideEffect};
-use crate::interpolate::{Scope, prepare};
+use crate::interpolate::{Scope, prepare, prepare_with_secret_uses};
 use crate::model::{Method, Request, SendMode};
 use crate::network::Diagnosis;
 use crate::transport::{PreparedRequest, TransportErrorKind, Transports};
@@ -79,6 +80,7 @@ are masked.";
         input: DiagnoseNetworkInput,
     ) -> BoxFuture<'static, Result<Diagnosis, ActionError>> {
         async move {
+            let input_json = serde_json::to_value(&input).unwrap_or_default();
             let transports = cx.service::<Transports>()?;
             let template = input.url.clone().unwrap_or_else(|| NO_URL.to_owned());
             let request = Request::new("network.diagnose", Method::head(), template);
@@ -93,7 +95,14 @@ are masked.";
                         .with_root(handle.root())
                 };
                 let environment = scope.environment().map(str::to_owned);
-                let prepared = prepare(&request, &scope).map_err(prepare_error)?;
+                let (prepared, uses) =
+                    prepare_with_secret_uses(&request, &scope).map_err(prepare_error)?;
+                drop(scope);
+                // An agent is asked before a secret goes somewhere the user
+                // never sent it (ARCHITECTURE.md §9), as for request.send.
+                let needed =
+                    destinations(handle.id(), environment.as_deref(), &prepared.url, &uses);
+                guard_agent_send(&cx, &input_json, &needed, None).await?;
                 (prepared, environment)
             } else {
                 let scope = Scope::from_vars(input.vars);

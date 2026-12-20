@@ -51,6 +51,6 @@ pub use audit::{DEFAULT_AUDIT_MAX_BYTES, FileAudit, default_audit_path, state_di
 pub use dispatcher_browser::{NativeHostSetup, install::Os as NativeHostOs};
 pub use host::{
     ApprovalMode, Host, HostBuilder, HostError, SecretStoreChoice, TokioSpawner,
-    known_workspaces_path, load_policy, policy_file_path,
+    known_workspaces_path, load_policy, policy_file_path, secret_hosts_path,
 };
 pub use keychain::{KeychainSecretStore, default_secret_store, keychain_unavailable};

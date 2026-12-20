@@ -22,6 +22,7 @@ mod policy;
 mod request;
 mod response;
 mod secret;
+mod secret_hosts;
 mod send;
 mod workspace;
 
@@ -66,6 +67,10 @@ pub use secret::{
     DeleteSecret, DeleteSecretInput, DeleteSecretOutput, ListSecrets, ListSecretsInput,
     ListSecretsOutput, SecretEntry, SetSecret, SetSecretInput, SetSecretOutput,
 };
+pub use secret_hosts::{
+    ListSecretHosts, ListSecretHostsInput, ListSecretHostsOutput, RevokeSecretHost,
+    RevokeSecretHostInput, RevokeSecretHostOutput, SECRET_HOSTS_RULE,
+};
 pub use send::{
     CaptureOutput, InlineRequest, ListTransports, ListTransportsInput, ListTransportsOutput,
     SendRequest, SendRequestInput, SendRequestOutput, TransportInfo,
@@ -80,7 +85,7 @@ use crate::action::{ActionContext, ActionError, RegistryBuilder, RegistryError};
 use crate::error::WorkspaceError;
 use crate::events::Event;
 use crate::id::RequestId;
-use crate::policy::{KnownWorkspaces, PolicyService};
+use crate::policy::{KnownWorkspaces, PolicyService, SecretHosts};
 use crate::secrets::{MemorySecretStore, SecretStore};
 use crate::state::{
     CaptureStore, ResponseStore, WorkspaceHandle, WorkspaceRef, Workspaces, WorkspacesError,
@@ -119,6 +124,9 @@ pub fn register(builder: &mut RegistryBuilder) -> Result<(), RegistryError> {
     }
     if builder.get_service::<KnownWorkspaces>().is_none() {
         builder.insert_service(KnownWorkspaces::new());
+    }
+    if builder.get_service::<SecretHosts>().is_none() {
+        builder.insert_service(SecretHosts::memory());
     }
     if builder.get_service::<PolicyService>().is_none() {
         builder.insert_service(PolicyService::new());
@@ -159,6 +167,8 @@ pub fn register(builder: &mut RegistryBuilder) -> Result<(), RegistryError> {
         .register(SetSecret)?
         .register(DeleteSecret)?
         .register(ListSecrets)?
+        .register(ListSecretHosts)?
+        .register(RevokeSecretHost)?
         .register(GetEnvironment)?
         .register(UpdateEnvironment)?
         .register(ListRules)?

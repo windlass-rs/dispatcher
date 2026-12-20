@@ -6,7 +6,9 @@
 //! else from stdin. It is stored with `secret.set` (the OS keychain, keyed
 //! by the workspace id and environment) and the name is declared in the
 //! environment file with `environment.update`. `list` (`secret.list`) shows
-//! names and where each value comes from, never values.
+//! names and where each value comes from, never values. `hosts`
+//! (`secret.list_hosts`, `secret.revoke_host`) shows and forgets where each
+//! secret may be sent (ARCHITECTURE.md §9).
 
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
@@ -14,6 +16,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 use clap::{Args, Subcommand};
 use dispatcher_core::actions::{EnvironmentSummary, ListSecretsOutput, WorkspaceSummary};
+use dispatcher_core::policy::SecretHost;
 use dispatcher_protocol::Backend;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -37,7 +40,10 @@ command lines, outputs) contains it:
 
 Secrets belong to an environment (environments/<env>.toml): --env, else
 the workspace's default environment. DISPATCHER_SECRET_<NAME> in your
-shell is used when the keychain has no value, with or without a daemon.";
+shell is used when the keychain has no value, with or without a daemon.
+
+Each secret is bound to the hosts you send it to: an agent's send that
+would take it anywhere else asks you first (`dispatch secret hosts`).";
 
 #[derive(Debug, Args)]
 pub struct SecretArgs {
@@ -70,6 +76,18 @@ pub enum SecretCommand {
         dispatch secret rm token --env prod --undeclare"
     )]
     Rm(RmArgs),
+    /// Show where each secret may be sent; --revoke forgets hosts.
+    #[command(
+        after_help = "Your own sends record where each secret goes (scheme, host and port). \
+        An agent's or MCP client's send that would take a secret anywhere else asks you first, \
+        every time; answering \"allow for session\" saves the host instead.\n\n\
+        Examples:\n  \
+        dispatch secret hosts\n  \
+        dispatch secret hosts token --env prod --json\n  \
+        dispatch secret hosts token --revoke https://api.example.com\n  \
+        dispatch secret hosts --revoke                # every secret of the workspace"
+    )]
+    Hosts(HostsArgs),
 }
 
 /// Flags every `secret` subcommand takes.
@@ -114,6 +132,26 @@ pub struct ListArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct HostsArgs {
+    /// Only this secret.
+    #[arg(value_name = "NAME")]
+    pub name: Option<String>,
+    /// Forget the hosts shown (only this origin or URL, when given), so an
+    /// agent's send there asks again.
+    #[arg(long, value_name = "ORIGIN", num_args = 0..=1, default_missing_value = "")]
+    pub revoke: Option<String>,
+    /// Print the action's JSON output.
+    #[arg(long)]
+    pub json: bool,
+    /// The environment. Default: every environment.
+    #[arg(short, long, value_name = "ENV")]
+    pub env: Option<String>,
+    /// The workspace (or a directory inside it).
+    #[arg(short, long, value_name = "DIR")]
+    pub workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
 pub struct RmArgs {
     /// The secret's name.
     #[arg(value_name = "NAME")]
@@ -146,6 +184,7 @@ async fn run_async(global: &GlobalArgs, args: &SecretArgs) -> anyhow::Result<Cod
         SecretCommand::Set(a) => a.target.workspace.as_deref(),
         SecretCommand::List(a) => a.workspace.as_deref(),
         SecretCommand::Rm(a) => a.target.workspace.as_deref(),
+        SecretCommand::Hosts(a) => a.workspace.as_deref(),
     };
     let root = workspace_root(dir, &cwd)?;
     if let SecretCommand::Set(set) = &args.command {
@@ -157,6 +196,7 @@ async fn run_async(global: &GlobalArgs, args: &SecretArgs) -> anyhow::Result<Cod
         SecretCommand::Set(set) => set_secret(&*backend, &workspace, set).await,
         SecretCommand::List(list) => list_secrets(&*backend, &workspace, list).await,
         SecretCommand::Rm(rm) => remove_secret(&*backend, &workspace, rm).await,
+        SecretCommand::Hosts(hosts) => secret_hosts(&*backend, &workspace, hosts).await,
     }
 }
 
@@ -452,6 +492,65 @@ async fn remove_secret(
                 args.name
             );
         }
+    }
+    Ok(Code::OK)
+}
+
+async fn secret_hosts(
+    backend: &dyn Backend,
+    workspace: &WorkspaceSummary,
+    args: &HostsArgs,
+) -> anyhow::Result<Code> {
+    let mut input = json!({ "workspace_id": workspace.id });
+    if let Some(env) = &args.env {
+        input["env"] = json!(env);
+    }
+    if let Some(name) = &args.name {
+        input["name"] = json!(name);
+    }
+    let (action, key) = match args.revoke.as_deref() {
+        Some(origin) => {
+            if !origin.is_empty() {
+                input["origin"] = json!(origin);
+            }
+            ("secret.revoke_host", "revoked")
+        }
+        None => ("secret.list_hosts", "hosts"),
+    };
+    let output = invoke(backend, action, input)
+        .await
+        .map_err(|e| Exit::new(code_for(e.code), e.message))?;
+    if args.json {
+        println!("{}", to_json(&output, stdout_is_tty())?);
+        return Ok(Code::OK);
+    }
+    let hosts: Vec<SecretHost> = serde_json::from_value(output[key].clone())
+        .with_context(|| format!("unexpected {action} output"))?;
+    if hosts.is_empty() {
+        eprintln!(
+            "{}",
+            if args.revoke.is_some() {
+                "no hosts to forget"
+            } else {
+                "no hosts recorded yet: your own sends record where each secret goes"
+            }
+        );
+        return Ok(Code::OK);
+    }
+    let env_w = hosts.iter().map(|h| h.environment.len()).max().unwrap_or(3);
+    let name_w = hosts.iter().map(|h| h.name.len()).max().unwrap_or(4);
+    for h in &hosts {
+        println!(
+            "{:<env_w$}  {:<name_w$}  {}",
+            h.environment, h.name, h.origin
+        );
+    }
+    if args.revoke.is_some() {
+        eprintln!(
+            "forgot {} host{}: an agent's send there asks again",
+            hosts.len(),
+            if hosts.len() == 1 { "" } else { "s" }
+        );
     }
     Ok(Code::OK)
 }

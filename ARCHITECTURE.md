@@ -1617,9 +1617,59 @@ checkouts, where sharing secrets is wanted):
   prompt. Two copies the user opened themselves (worktrees) are both known,
   so agents may open either.
 - Not covered: secrets set for a workspace no Dispatcher host has opened
-  since this was added, if an agent's copy is opened (asks) and approved;
-  and an agent with file access editing a known workspace's environment
-  file (as with any shell access, #55).
+  since this was added, if an agent's copy is opened (asks) and approved.
+  An agent with file access editing a known workspace's environment file
+  (its `base_url`) is covered by the next point.
+
+**Each secret is bound to the hosts the user sent it to.** Workspace files
+are as easy for an agent to edit as for the user: pointing
+`environments/dev.toml`'s `base_url` at a host the agent controls would
+have Dispatcher interpolate the user's token into a request there, and
+sends to loopback or in `dev` are allowed without asking (§8b). So:
+
+- `SecretHosts` (core service, `policy/secret_hosts.rs`) records, per
+  workspace id, environment and secret name, the origins (scheme, host
+  and port, `url::Origin` serialization, default port left out) the
+  secret may be sent to. It is the kernel's `TrustedFingerprints` (one
+  entry per binding: scope = workspace id, name =
+  `<env>/<secret>@<origin>`, fingerprint = the origin), a JSON file the
+  user owns next to the known workspaces: `<state
+  dir>/dispatcher/secret-hosts.json` (`HostBuilder::secret_hosts_file`,
+  set by the daemon, the CLI's embedded host and the app's), re-read on
+  every call and written under an OS lock. Other hosts keep it in memory.
+  An unreadable file binds nothing.
+- `prepare_with_secret_uses` reports which workspace secrets (from the
+  secret store; not a run's captured values, not `vars` the caller passed)
+  a prepared request carries and who receives each: the request URL's
+  origin for the URL, query, headers and body, the proxy's origin for
+  `[network] proxy` credentials. Client-certificate passwords stay on this
+  machine and aren't checked. The origin is the one the transport
+  contacts: the prepared URL, after the policy's re-check, in every send
+  mode (direct, impersonated, in-page). Browser cookies are not workspace
+  secrets; their per-domain consent (§8c) covers them.
+- The user's own sends (`Ui`, `Cli`) never ask; after the transport answers
+  they record each secret's destination. The first send of a secret is
+  the migration for secrets set before bindings existed.
+- An agent's or MCP client's `request.send` (and `network.diagnose`) whose
+  secret would go to an origin not recorded for it asks the user, inside
+  the handler, after the policy's own decision and before anything is
+  sent: rule `fixed:secret-hosts`, prompt naming the secret, the new
+  origin and the origins it is bound to. It asks every time; nothing is
+  granted for the session. "Allow for session" on this prompt (its grant
+  scope says so) instead saves the host for those secrets: the handler
+  turns the session grant the broker just stored into bindings, recorded
+  as the user who answered, and revokes the grant. Agents can't add hosts
+  (`TrustedFingerprints::trust` refuses agent callers), and `secret.*`
+  writes stay denied to them. Without a broker the call fails with
+  `approval_required`; with one that can't ask, `denied` (an agent CLI
+  exits 3).
+- `secret.list_hosts` (read) and `secret.revoke_host` (write, user only)
+  show and forget bindings; the CLI is `dispatch secret hosts [NAME]
+  [--env] [--revoke [ORIGIN]] [--json]`. The app has no Settings view for
+  them yet.
+- Not covered: redirects. A server the user trusts may redirect a send that
+  carries a custom header to another host; agents' redirects are still
+  checked by the policy (§6), not by the bindings.
 
 Browser cookies (M3) go in the same store, scoped per domain (service
 `dispatcher:browser`, account `cookies/<domain>`; §8c).
@@ -4521,6 +4571,13 @@ page's latest such header:
 
 - **Cookies and tokens are credentials.** They live only in the OS keychain,
   never in workspace files or logs.
+- **A secret goes only where the user sent it.** Workspace files are as
+  writable for an agent as for the user, so a secret is bound to the
+  origins (scheme, host, port) the user's own sends took it to, kept in a
+  user-owned file outside every workspace (§5, "Secrets"). An agent's or
+  MCP client's send that would take a secret anywhere else asks the user
+  every time (`fixed:secret-hosts`), whatever the rules allow; only the
+  user's answer can save a new host.
 - **Imported credentials (M3).** A pasted cURL command or a HAR file
   usually carries a live session. `import.curl`, `request.from_curl`,
   `import.har` and `import.http` look for `Authorization`, `Proxy-Authorization` and `Cookie`

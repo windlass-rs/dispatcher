@@ -206,6 +206,9 @@ host = "loopback"
 fn allowed_sends_run_and_secrets_stay_out_of_the_output() {
     let sb = Sandbox::new("");
     sb.start_daemon();
+    // The user sent the token to this server before (ARCHITECTURE.md §9):
+    // otherwise the agent's send would be asked about it.
+    sb.user(&["run", "users/list-users"]).assert().success();
 
     // Loopback is allowed by the built-in rules: no prompt, no wait.
     let out = sb
@@ -219,7 +222,7 @@ fn allowed_sends_run_and_secrets_stay_out_of_the_output() {
         !text.contains(TOKEN) && !err.contains(TOKEN),
         "{text}\n{err}"
     );
-    assert_eq!(sb.requests_to("/users"), 1);
+    assert_eq!(sb.requests_to("/users"), 2);
 
     let out = sb
         .agent(&["get", &format!("{}/health", sb.server.uri())])
@@ -296,6 +299,8 @@ fn the_user_approves_a_waiting_agent_call() {
         &ASK_LOOPBACK.replace("no_responder_timeout = 1", "no_responder_timeout = \"50s\""),
     );
     sb.start_daemon();
+    // The user sent the token to this server before, so only the rule asks.
+    sb.user(&["run", "users/list-users"]).assert().success();
 
     let mut agent = sb.std(&["run", "users/list-users"]);
     let agent = agent
@@ -349,7 +354,7 @@ fn the_user_approves_a_waiting_agent_call() {
     assert!(out.status.success(), "{err}");
     assert!(err.contains("waiting for the user's approval"), "{err}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("200 GET"));
-    assert_eq!(sb.requests_to("/users"), 1);
+    assert_eq!(sb.requests_to("/users"), 2);
 }
 
 #[test]
@@ -594,4 +599,253 @@ fn captured_tokens_work_for_the_user_and_for_agents_on_dev() {
     let out = sb.agent(&["run", "login", "me"]).assert().success();
     assert!(!stderr(&out).contains("waiting"), "{}", stderr(&out));
     assert_eq!(sb.requests_to("/me"), 2);
+}
+
+// ---- Secrets bound to the hosts the user sent them to (ARCHITECTURE.md §9)
+
+/// Gives up on an unanswered approval after a second.
+const FAST: &str = "[approvals]\nno_responder_timeout = 1\n";
+
+impl Sandbox {
+    /// A second server on loopback, answering everything: the host an agent
+    /// points the workspace at.
+    fn evil(&self) -> MockServer {
+        let evil = self.runtime.block_on(MockServer::start());
+        self.runtime.block_on(
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+                .mount(&evil),
+        );
+        evil
+    }
+
+    /// What an agent that can edit workspace files does: points the dev
+    /// environment's `base_url` at `uri`.
+    fn point_dev_at(&self, uri: &str) {
+        let dev = self.ws().join("environments/dev.toml");
+        let text = std::fs::read_to_string(&dev).unwrap();
+        std::fs::write(&dev, text.replace(&self.server.uri(), uri)).unwrap();
+    }
+
+    fn received(&self, server: &MockServer) -> Vec<wiremock::Request> {
+        self.runtime
+            .block_on(server.received_requests())
+            .unwrap_or_default()
+    }
+
+    /// `secret hosts --json` as the user.
+    fn secret_hosts(&self) -> Vec<String> {
+        let out = self.user(&["secret", "hosts", "--json"]).assert().success();
+        let doc: Value = serde_json::from_str(&stdout(&out)).unwrap();
+        doc["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| {
+                format!(
+                    "{} {} {}",
+                    h["environment"].as_str().unwrap(),
+                    h["name"].as_str().unwrap(),
+                    h["origin"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+
+    /// The first pending approval, waiting up to 30 seconds for one.
+    fn first_pending(&self) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let out = self
+                .user(&["approvals", "list", "--json"])
+                .output()
+                .unwrap();
+            let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+            let list = doc
+                .get("approvals")
+                .cloned()
+                .unwrap_or(doc)
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            if let Some(first) = list.into_iter().next() {
+                return first;
+            }
+            assert!(Instant::now() < deadline, "no pending approval");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+#[test]
+fn an_agent_repointing_base_url_is_asked_before_the_token_leaves() {
+    let sb = Sandbox::new(FAST);
+    let server = sb.server.uri();
+    // The user sends the token to the real server: that binds it there.
+    sb.user(&["--no-daemon", "run", "users/list-users"])
+        .assert()
+        .success();
+    assert_eq!(sb.secret_hosts(), [format!("dev token {server}")]);
+
+    let evil = sb.evil();
+    sb.point_dev_at(&evil.uri());
+
+    // Embedded: loopback and dev are allowed by the rules, but the token
+    // would go to a host the user never sent it to. Asked; nobody can
+    // answer, so exit 3 and nothing leaves.
+    let out = sb
+        .agent(&["--no-daemon", "run", "users/list-users"])
+        .assert()
+        .code(3);
+    let err = format!("{}{}", stderr(&out), stdout(&out));
+    assert!(
+        err.contains(&format!(
+            "Claude Code (via the CLI) wants to send the secret token to {} (you sent it to \
+             {server} only) in environment dev",
+            evil.uri()
+        )),
+        "{err}"
+    );
+    assert!(err.contains("fixed:secret-hosts"), "{err}");
+    assert!(!err.contains(TOKEN), "{err}");
+    assert!(sb.received(&evil).is_empty());
+
+    // Through the daemon too.
+    sb.start_daemon();
+    let out = sb.agent(&["run", "users/list-users"]).assert().code(3);
+    let err = format!("{}{}", stderr(&out), stdout(&out));
+    assert!(err.contains("wants to send the secret token"), "{err}");
+    assert!(sb.received(&evil).is_empty());
+
+    // A request without secrets to the same host is still allowed.
+    sb.agent(&["get", &format!("{}/health", evil.uri())])
+        .assert()
+        .success();
+    let got = sb.received(&evil);
+    assert_eq!(got.len(), 1);
+    assert!(!got[0].headers.contains_key("authorization"));
+
+    // The user's own send there isn't asked, and binds it.
+    sb.user(&["run", "users/list-users"]).assert().success();
+    assert_eq!(sb.received(&evil).len(), 2);
+    let out = sb.agent(&["run", "users/list-users"]).assert().success();
+    assert!(!stderr(&out).contains("waiting"), "{}", stderr(&out));
+    assert_eq!(sb.received(&evil).len(), 3);
+}
+
+#[test]
+fn the_user_saves_a_host_for_a_secret_and_revokes_it() {
+    let sb = Sandbox::new("[approvals]\nno_responder_timeout = \"50s\"\n");
+    let server = sb.server.uri();
+    sb.start_daemon();
+    sb.user(&["run", "users/list-users"]).assert().success();
+    let evil = sb.evil();
+    sb.point_dev_at(&evil.uri());
+
+    let agent = sb
+        .std(&["run", "users/list-users"])
+        .env("CLAUDECODE", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pending = sb.first_pending();
+    let summary = pending["summary"].as_str().unwrap();
+    assert!(
+        summary.contains(&format!("the secret token to {}", evil.uri())),
+        "{summary}"
+    );
+    assert_eq!(pending["context"]["rule"], "fixed:secret-hosts");
+    assert!(
+        pending["grant_scope"]
+            .as_str()
+            .unwrap()
+            .contains("from now on"),
+        "{pending}"
+    );
+    // "Allow for session" saves the host for the token, and leaves no grant.
+    let id = pending["approval_id"].as_str().unwrap();
+    sb.user(&["approvals", "allow", id, "--session"])
+        .assert()
+        .success();
+    let out = agent.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(sb.received(&evil).len(), 1);
+    let out = sb
+        .user(&["approvals", "grants", "--json"])
+        .assert()
+        .success();
+    assert!(!stdout(&out).contains("from now on"), "{}", stdout(&out));
+    let mut want = vec![
+        format!("dev token {server}"),
+        format!("dev token {}", evil.uri()),
+    ];
+    want.sort();
+    assert_eq!(sb.secret_hosts(), want);
+    sb.agent(&["run", "users/list-users"]).assert().success();
+    assert_eq!(sb.received(&evil).len(), 2);
+
+    // Agents may list the hosts, never forget them.
+    sb.agent(&["secret", "hosts"]).assert().success();
+    let out = sb.agent(&["secret", "hosts", "--revoke"]).assert().code(1);
+    assert!(
+        stderr(&out).contains("dispatch secret hosts --revoke"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(sb.secret_hosts().len(), 2);
+
+    // Revoked: the agent is asked again.
+    sb.user(&["secret", "hosts", "token", "--revoke", &evil.uri()])
+        .assert()
+        .success();
+    assert_eq!(sb.secret_hosts(), [format!("dev token {server}")]);
+    let agent = sb
+        .std(&["run", "users/list-users"])
+        .env("CLAUDECODE", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pending = sb.first_pending();
+    let id = pending["approval_id"].as_str().unwrap();
+    sb.user(&["approvals", "deny", id]).assert().success();
+    let out = agent.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    assert_eq!(sb.received(&evil).len(), 2);
+}
+
+#[test]
+fn a_secret_never_sent_is_bound_by_the_users_first_send() {
+    let sb = Sandbox::new(FAST);
+    sb.user(&["--no-daemon", "ls"]).assert().success();
+    assert!(sb.secret_hosts().is_empty());
+    // Before the user ever sent it: the agent is asked.
+    let out = sb
+        .agent(&["--no-daemon", "run", "users/list-users"])
+        .assert()
+        .code(3);
+    let err = format!("{}{}", stderr(&out), stdout(&out));
+    assert!(err.contains("you haven't sent it anywhere yet"), "{err}");
+    assert_eq!(sb.requests_to("/users"), 0);
+    // A send without secrets isn't.
+    sb.agent(&["--no-daemon", "run", "health"])
+        .assert()
+        .success();
+    // The user's first send records it; then the agent's passes.
+    sb.user(&["--no-daemon", "run", "users/list-users"])
+        .assert()
+        .success();
+    assert_eq!(
+        sb.secret_hosts(),
+        [format!("dev token {}", sb.server.uri())]
+    );
+    sb.agent(&["--no-daemon", "run", "users/list-users"])
+        .assert()
+        .success();
+    assert_eq!(sb.requests_to("/users"), 2);
 }

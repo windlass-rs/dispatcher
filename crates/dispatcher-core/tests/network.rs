@@ -8,8 +8,8 @@ use std::path::Path;
 
 use dispatcher_core::network::{ClientIdentity, ProxyConfig};
 use dispatcher_core::{
-    MemorySecretStore, Method, PrepareError, Request, Scope, SecretKey, SecretStore, Workspace,
-    prepare,
+    MemorySecretStore, Method, PrepareError, Request, Scope, SecretDestination, SecretKey,
+    SecretStore, SecretUse, Workspace, prepare, prepare_with_secret_uses,
 };
 use indexmap::IndexMap;
 
@@ -202,4 +202,46 @@ fn no_environment_means_default_network() {
     let scope = Scope::from_vars(IndexMap::new());
     let p = prepare(&Request::new("t", Method::get(), "https://x.test/"), &scope).unwrap();
     assert!(p.network.is_default());
+}
+
+/// Where each workspace secret goes (what an agent's send is checked
+/// against): the request's server, or the proxy for its credentials; a
+/// client certificate's password stays on this machine.
+#[test]
+fn secret_uses_name_who_receives_each_secret() {
+    let (dir, ws) = workspace(
+        "proxy = \"http://me:{{proxy_password}}@{{proxy_host}}:8080\"\n\
+         client_pkcs12 = \"id.p12\"\nclient_pkcs12_password = \"{{p12_password}}\"\n",
+    );
+    fs::write(dir.path().join("id.p12"), b"x").unwrap();
+    let store = secrets();
+    let mut vars = IndexMap::new();
+    vars.insert("token".to_owned(), "plain".to_owned());
+    let scope = Scope::for_workspace(&ws, None, vars, &store)
+        .unwrap()
+        .with_root(dir.path());
+    let mut request = Request::new(
+        "t",
+        Method::get(),
+        "https://api.corp.test/?p={{proxy_password}}&t={{token}}",
+    );
+    request.headers = vec![dispatcher_core::KeyValue::new(
+        "X-Proxy",
+        "{{proxy_password}}",
+    )];
+    let (_, uses) = prepare_with_secret_uses(&request, &scope).unwrap();
+    assert_eq!(
+        uses,
+        [
+            SecretUse {
+                name: "proxy_password".into(),
+                destination: SecretDestination::Request,
+            },
+            SecretUse {
+                name: "proxy_password".into(),
+                destination: SecretDestination::Proxy("http://proxy.corp.test:8080".into()),
+            },
+        ]
+    );
+    assert!(!format!("{uses:?}").contains("pr0xy-Secret"));
 }

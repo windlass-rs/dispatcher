@@ -162,6 +162,8 @@ fn register_installs_services_and_actions() {
             "response.get",
             "secret.delete",
             "secret.list",
+            "secret.list_hosts",
+            "secret.revoke_host",
             "secret.set",
             "transport.list",
             "workspace.create",

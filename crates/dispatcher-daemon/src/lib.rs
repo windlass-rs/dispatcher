@@ -390,6 +390,9 @@ pub fn daemon_host_builder(handle: tokio::runtime::Handle) -> HostBuilder {
     if let Some(path) = dispatcher_host::known_workspaces_path() {
         builder = builder.known_workspaces_file(path);
     }
+    if let Some(path) = dispatcher_host::secret_hosts_path() {
+        builder = builder.secret_hosts_file(path);
+    }
     match FileAudit::open_default() {
         Ok(audit) => {
             tracing::info!(path = %audit.path().display(), "auditing agent and MCP invocations");
