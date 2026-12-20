@@ -25,7 +25,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -124,35 +123,13 @@ fn write_file(path: &Path, roots: &BTreeMap<PathBuf, String>) -> io::Result<()> 
             .collect(),
     };
     let text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    // Write then rename, so a reader never sees half a file. The
-    // temporary name is this writer's own: two writers sharing one would
-    // rename each other's file away (ENOENT).
-    static WRITES: AtomicU64 = AtomicU64::new(0);
-    let n = WRITES.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("json.{}.{n}.tmp", std::process::id()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    crate::user_file::write_atomic(path, &text)
 }
 
-/// Holds `<path>.lock` (an OS file lock) for one read-modify-write of the
-/// file, so concurrent writers (the daemon, several CLI processes) don't
-/// lose each other's entries.
+/// Holds `<path>.lock` for one read-modify-write of the file
+/// ([`crate::user_file::lock`]).
 fn lock_file(path: &Path) -> io::Result<std::fs::File> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path.with_extension("json.lock"))?;
-    file.lock()?;
-    Ok(file)
+    crate::user_file::lock(path)
 }
 
 impl KnownRoots {
