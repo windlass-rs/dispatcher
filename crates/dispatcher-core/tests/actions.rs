@@ -160,6 +160,7 @@ fn register_installs_services_and_actions() {
             "request.to_curl",
             "request.update",
             "response.get",
+            "secret.add_host",
             "secret.delete",
             "secret.list",
             "secret.list_hosts",

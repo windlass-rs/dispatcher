@@ -68,8 +68,9 @@ pub use secret::{
     ListSecretsOutput, SecretEntry, SetSecret, SetSecretInput, SetSecretOutput,
 };
 pub use secret_hosts::{
-    ListSecretHosts, ListSecretHostsInput, ListSecretHostsOutput, RevokeSecretHost,
-    RevokeSecretHostInput, RevokeSecretHostOutput, SECRET_HOSTS_RULE,
+    AddSecretHost, AddSecretHostInput, AddSecretHostOutput, ListSecretHosts, ListSecretHostsInput,
+    ListSecretHostsOutput, RevokeSecretHost, RevokeSecretHostInput, RevokeSecretHostOutput,
+    SECRET_HOSTS_RULE,
 };
 pub use send::{
     CaptureOutput, InlineRequest, ListTransports, ListTransportsInput, ListTransportsOutput,
@@ -168,6 +169,7 @@ pub fn register(builder: &mut RegistryBuilder) -> Result<(), RegistryError> {
         .register(DeleteSecret)?
         .register(ListSecrets)?
         .register(ListSecretHosts)?
+        .register(AddSecretHost)?
         .register(RevokeSecretHost)?
         .register(GetEnvironment)?
         .register(UpdateEnvironment)?

@@ -12380,6 +12380,88 @@
     "title": "Get Response"
   },
   {
+    "description": "Allow a workspace secret to be sent to an origin (scheme, host and port) from now on, as if the user had sent it there: agents' and MCP clients' sends there no longer ask about it (see secret.list_hosts). Only the user's own clients (app, CLI) may call this.",
+    "id": "secret.add_host",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Input of `secret.add_host`.",
+      "properties": {
+        "env": {
+          "description": "The environment key.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The secret's name.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "The origin (`https://api.example.com`) or a URL on it.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "description": "The workspace id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "env",
+        "name",
+        "origin"
+      ],
+      "title": "AddSecretHostInput",
+      "type": "object"
+    },
+    "long_running": false,
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Output of `secret.add_host`.",
+      "properties": {
+        "added": {
+          "description": "`false` when it was recorded already.",
+          "type": "boolean"
+        },
+        "host": {
+          "description": "The binding.",
+          "properties": {
+            "environment": {
+              "description": "The environment key.",
+              "type": "string"
+            },
+            "name": {
+              "description": "The secret's name.",
+              "type": "string"
+            },
+            "origin": {
+              "description": "Where it may be sent: scheme, host and port (the default port is\nleft out), e.g. `https://api.example.com`.",
+              "type": "string"
+            },
+            "workspace_id": {
+              "description": "The workspace id the secret belongs to.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "workspace_id",
+            "environment",
+            "name",
+            "origin"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "host",
+        "added"
+      ],
+      "title": "AddSecretHostOutput",
+      "type": "object"
+    },
+    "side_effect": "write",
+    "title": "Add Secret Host"
+  },
+  {
     "description": "Remove a secret value from the OS keychain (service dispatcher:<workspace_id>, account <environment>/<name>). Deleting a missing value succeeds. Only the user's own clients (app, CLI) may call this.",
     "id": "secret.delete",
     "input_schema": {

@@ -1658,20 +1658,26 @@ sends to loopback or in `dev` are allowed without asking (§8b). So:
 - An agent's or MCP client's `request.send` (and `network.diagnose`) whose
   secret would go to an origin not recorded for it asks the user, inside
   the handler, after the policy's own decision and before anything is
-  sent: rule `fixed:secret-hosts`, prompt naming the secret, the new
-  origin and the origins it is bound to. It asks every time; nothing is
-  granted for the session. "Allow for session" on this prompt (its grant
-  scope says so) instead saves the host for those secrets: the handler
-  turns the session grant the broker just stored into bindings, recorded
-  as the user who answered, and revokes the grant. Agents can't add hosts
+  sent: rule `fixed:secret-hosts`, one prompt per secret and origin,
+  naming the secret, the new origin and the origins it is bound to, and
+  ending "To always allow this host, run `dispatch secret hosts <name>
+  --env <env> --add <origin>`." "Allow once" covers this send. "Allow for
+  session" is the broker's ordinary session grant, scoped to (caller,
+  action, `sending secret <name> (<env>) to <origin> until Dispatcher
+  restarts (workspace <id>)`): in memory, gone when the daemon or embedded
+  host stops, never written to `secret-hosts.json`. We chose not to let a
+  session answer bind a host permanently: someone who picks "session"
+  expects it to expire. Agents can't add hosts
   (`TrustedFingerprints::trust` refuses agent callers), and `secret.*`
   writes stay denied to them. Without a broker the call fails with
   `approval_required`; with one that can't ask, `denied` (an agent CLI
   exits 3).
-- `secret.list_hosts` (read) and `secret.revoke_host` (write, user only)
-  show and forget bindings; the CLI is `dispatch secret hosts [NAME]
-  [--env] [--revoke [ORIGIN]] [--json]`. The app has no Settings view for
-  them yet.
+- A host is bound for good only by the user: their own send, or
+  `secret.add_host` (write, user only; an origin or URL, a bare host means
+  `https://`). `secret.list_hosts` (read) and `secret.revoke_host` (write,
+  user only) show and forget bindings. The CLI is `dispatch secret hosts
+  [NAME] [--env] [--add ORIGIN | --revoke [ORIGIN]] [--json]`; `--add` and
+  `--revoke` are user-only. The app has no Settings view for them yet.
 - Not covered: redirects. A server the user trusts may redirect a send that
   carries a custom header to another host; agents' redirects are still
   checked by the policy (§6), not by the bindings.
@@ -4581,8 +4587,9 @@ page's latest such header:
   origins (scheme, host, port) the user's own sends took it to, kept in a
   user-owned file outside every workspace (§5, "Secrets"). An agent's or
   MCP client's send that would take a secret anywhere else asks the user
-  every time (`fixed:secret-hosts`), whatever the rules allow; only the
-  user's answer can save a new host.
+  (`fixed:secret-hosts`), whatever the rules allow. "Allow for session"
+  there lasts until Dispatcher restarts; only the user's own send or
+  `dispatch secret hosts NAME --add ORIGIN` binds a host for good.
 - **Imported credentials (M3).** A pasted cURL command or a HAR file
   usually carries a live session. `import.curl`, `request.from_curl`,
   `import.har` and `import.http` look for `Authorization`, `Proxy-Authorization` and `Cookie`

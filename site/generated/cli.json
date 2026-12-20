@@ -4424,8 +4424,8 @@
           "subcommands": []
         },
         {
-          "about": "Show where each secret may be sent; --revoke forgets hosts",
-          "after_help": "Your own sends record where each secret goes (scheme, host and port). An agent's or MCP client's send that would take a secret anywhere else asks you first, every time; answering \"allow for session\" saves the host instead.\n\nExamples:\n  dispatch secret hosts\n  dispatch secret hosts token --env prod --json\n  dispatch secret hosts token --revoke https://api.example.com\n  dispatch secret hosts --revoke                # every secret of the workspace",
+          "about": "Show where each secret may be sent; --add or --revoke a host",
+          "after_help": "Your own sends record where each secret goes (scheme, host and port). An agent's or MCP client's send that would take a secret anywhere else asks you first; \"allow for session\" there lasts until Dispatcher restarts. --add allows a host for good.\n\nExamples:\n  dispatch secret hosts\n  dispatch secret hosts token --env prod --json\n  dispatch secret hosts token --env dev --add https://staging.example.com\n  dispatch secret hosts token --revoke https://api.example.com\n  dispatch secret hosts --revoke                # every secret of the workspace",
           "args": [
             {
               "defaults": [],
@@ -4452,6 +4452,24 @@
               "help": "Forget the hosts shown (only this origin or URL, when given), so an agent's send there asks again",
               "id": "revoke",
               "long": "revoke",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ORIGIN"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Allow NAME to be sent to this origin (or URL) from now on, as if you had sent it there. Needs NAME; --env defaults to the workspace's default environment",
+              "id": "add",
+              "long": "add",
               "long_help": null,
               "multiple": false,
               "positional": false,

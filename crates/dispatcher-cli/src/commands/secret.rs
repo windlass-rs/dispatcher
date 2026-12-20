@@ -76,14 +76,16 @@ pub enum SecretCommand {
         dispatch secret rm token --env prod --undeclare"
     )]
     Rm(RmArgs),
-    /// Show where each secret may be sent; --revoke forgets hosts.
+    /// Show where each secret may be sent; --add or --revoke a host.
     #[command(
         after_help = "Your own sends record where each secret goes (scheme, host and port). \
-        An agent's or MCP client's send that would take a secret anywhere else asks you first, \
-        every time; answering \"allow for session\" saves the host instead.\n\n\
+        An agent's or MCP client's send that would take a secret anywhere else asks you first; \
+        \"allow for session\" there lasts until Dispatcher restarts. --add allows a host for \
+        good.\n\n\
         Examples:\n  \
         dispatch secret hosts\n  \
         dispatch secret hosts token --env prod --json\n  \
+        dispatch secret hosts token --env dev --add https://staging.example.com\n  \
         dispatch secret hosts token --revoke https://api.example.com\n  \
         dispatch secret hosts --revoke                # every secret of the workspace"
     )]
@@ -140,6 +142,16 @@ pub struct HostsArgs {
     /// agent's send there asks again.
     #[arg(long, value_name = "ORIGIN", num_args = 0..=1, default_missing_value = "")]
     pub revoke: Option<String>,
+    /// Allow NAME to be sent to this origin (or URL) from now on, as if you
+    /// had sent it there. Needs NAME; --env defaults to the workspace's
+    /// default environment.
+    #[arg(
+        long,
+        value_name = "ORIGIN",
+        conflicts_with = "revoke",
+        requires = "name"
+    )]
+    pub add: Option<String>,
     /// Print the action's JSON output.
     #[arg(long)]
     pub json: bool,
@@ -501,6 +513,27 @@ async fn secret_hosts(
     workspace: &WorkspaceSummary,
     args: &HostsArgs,
 ) -> anyhow::Result<Code> {
+    if let (Some(origin), Some(name)) = (&args.add, &args.name) {
+        let (env, _) = environment(workspace, args.env.as_deref())?;
+        let output = invoke(
+            backend,
+            "secret.add_host",
+            json!({ "workspace_id": workspace.id, "env": env, "name": name, "origin": origin }),
+        )
+        .await
+        .map_err(|e| Exit::new(code_for(e.code), e.message))?;
+        if args.json {
+            println!("{}", to_json(&output, stdout_is_tty())?);
+            return Ok(Code::OK);
+        }
+        let origin = output["host"]["origin"].as_str().unwrap_or(origin.as_str());
+        if output["added"].as_bool().unwrap_or(false) {
+            eprintln!("{name} ({env}) may now be sent to {origin}");
+        } else {
+            eprintln!("{name} ({env}) may already be sent to {origin}");
+        }
+        return Ok(Code::OK);
+    }
     let mut input = json!({ "workspace_id": workspace.id });
     if let Some(env) = &args.env {
         input["env"] = json!(env);

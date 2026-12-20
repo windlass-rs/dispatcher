@@ -109,6 +109,9 @@ fn user_only(command: &Command) -> Option<String> {
             SecretCommand::Hosts(hosts) if hosts.revoke.is_some() => {
                 "dispatch secret hosts --revoke".to_owned()
             }
+            SecretCommand::Hosts(hosts) if hosts.add.is_some() => {
+                "dispatch secret hosts NAME --add ORIGIN".to_owned()
+            }
             SecretCommand::Hosts(_) => return None,
         },
         Command::Approvals(args) => match &args.command {

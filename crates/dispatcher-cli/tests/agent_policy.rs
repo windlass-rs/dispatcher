@@ -734,36 +734,40 @@ fn an_agent_repointing_base_url_is_asked_before_the_token_leaves() {
 }
 
 #[test]
-fn the_user_saves_a_host_for_a_secret_and_revokes_it() {
+fn a_session_answer_lasts_until_the_daemon_restarts_and_add_is_for_good() {
     let sb = Sandbox::new("[approvals]\nno_responder_timeout = \"50s\"\n");
     let server = sb.server.uri();
     sb.start_daemon();
     sb.user(&["run", "users/list-users"]).assert().success();
     let evil = sb.evil();
     sb.point_dev_at(&evil.uri());
+    let spawn_agent = || {
+        sb.std(&["run", "users/list-users"])
+            .env("CLAUDECODE", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
 
-    let agent = sb
-        .std(&["run", "users/list-users"])
-        .env("CLAUDECODE", "1")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let agent = spawn_agent();
     let pending = sb.first_pending();
     let summary = pending["summary"].as_str().unwrap();
     assert!(
         summary.contains(&format!("the secret token to {}", evil.uri())),
         "{summary}"
     );
-    assert_eq!(pending["context"]["rule"], "fixed:secret-hosts");
     assert!(
-        pending["grant_scope"]
-            .as_str()
-            .unwrap()
-            .contains("from now on"),
-        "{pending}"
+        summary.contains(&format!(
+            "To always allow this host, run `dispatch secret hosts token --env dev --add {}`",
+            evil.uri()
+        )),
+        "{summary}"
     );
-    // "Allow for session" saves the host for the token, and leaves no grant.
+    assert_eq!(pending["context"]["rule"], "fixed:secret-hosts");
+    let scope = pending["grant_scope"].as_str().unwrap();
+    assert!(scope.contains("until Dispatcher restarts"), "{scope}");
+    // "Allow for session": a session grant, not a binding.
     let id = pending["approval_id"].as_str().unwrap();
     sb.user(&["approvals", "allow", id, "--session"])
         .assert()
@@ -775,19 +779,70 @@ fn the_user_saves_a_host_for_a_secret_and_revokes_it() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(sb.received(&evil).len(), 1);
+    assert_eq!(sb.secret_hosts(), [format!("dev token {server}")]);
     let out = sb
         .user(&["approvals", "grants", "--json"])
         .assert()
         .success();
-    assert!(!stdout(&out).contains("from now on"), "{}", stdout(&out));
+    assert!(
+        stdout(&out).contains("until Dispatcher restarts"),
+        "{}",
+        stdout(&out)
+    );
+    // The same agent again: covered by the grant, no prompt.
+    let out = sb.agent(&["run", "users/list-users"]).assert().success();
+    assert!(!stderr(&out).contains("waiting"), "{}", stderr(&out));
+    assert_eq!(sb.received(&evil).len(), 2);
+
+    // After a restart the grant is gone: asked again (denied here).
+    sb.user(&["daemon", "restart"]).assert().success();
+    let agent = spawn_agent();
+    let pending = sb.first_pending();
+    assert_eq!(pending["context"]["rule"], "fixed:secret-hosts");
+    sb.user(&[
+        "approvals",
+        "deny",
+        pending["approval_id"].as_str().unwrap(),
+    ])
+    .assert()
+    .success();
+    assert!(!agent.wait_with_output().unwrap().status.success());
+    assert_eq!(sb.received(&evil).len(), 2);
+
+    // Only the user adds a host for good.
+    let out = sb
+        .agent(&["secret", "hosts", "token", "--add", &evil.uri()])
+        .assert()
+        .code(1);
+    assert!(
+        stderr(&out).contains("dispatch secret hosts NAME --add ORIGIN"),
+        "{}",
+        stderr(&out)
+    );
+    sb.user(&[
+        "secret",
+        "hosts",
+        "token",
+        "--env",
+        "dev",
+        "--add",
+        &evil.uri(),
+    ])
+    .assert()
+    .success();
     let mut want = vec![
         format!("dev token {server}"),
         format!("dev token {}", evil.uri()),
     ];
     want.sort();
     assert_eq!(sb.secret_hosts(), want);
+    let out = sb.agent(&["run", "users/list-users"]).assert().success();
+    assert!(!stderr(&out).contains("waiting"), "{}", stderr(&out));
+    assert_eq!(sb.received(&evil).len(), 3);
+    // It survives a restart.
+    sb.user(&["daemon", "restart"]).assert().success();
     sb.agent(&["run", "users/list-users"]).assert().success();
-    assert_eq!(sb.received(&evil).len(), 2);
+    assert_eq!(sb.received(&evil).len(), 4);
 
     // Agents may list the hosts, never forget them.
     sb.agent(&["secret", "hosts"]).assert().success();
@@ -804,19 +859,17 @@ fn the_user_saves_a_host_for_a_secret_and_revokes_it() {
         .assert()
         .success();
     assert_eq!(sb.secret_hosts(), [format!("dev token {server}")]);
-    let agent = sb
-        .std(&["run", "users/list-users"])
-        .env("CLAUDECODE", "1")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let agent = spawn_agent();
     let pending = sb.first_pending();
-    let id = pending["approval_id"].as_str().unwrap();
-    sb.user(&["approvals", "deny", id]).assert().success();
-    let out = agent.wait_with_output().unwrap();
-    assert!(!out.status.success());
-    assert_eq!(sb.received(&evil).len(), 2);
+    sb.user(&[
+        "approvals",
+        "deny",
+        pending["approval_id"].as_str().unwrap(),
+    ])
+    .assert()
+    .success();
+    assert!(!agent.wait_with_output().unwrap().status.success());
+    assert_eq!(sb.received(&evil).len(), 4);
 }
 
 #[test]

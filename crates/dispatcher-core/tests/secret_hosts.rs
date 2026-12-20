@@ -359,3 +359,44 @@ fn only_the_user_lists_and_revokes() {
         "https://api.example.com",
     );
 }
+
+#[test]
+fn only_the_user_adds_a_host_for_good() {
+    let fx = fixture(None);
+    let input = json!({ "workspace_id": WS_ID, "env": "dev", "name": "token",
+                        "origin": "http://127.0.0.1:9/any/path" });
+    // Agents may not (secret.* writes are the user's).
+    let e = fx
+        .call(&mcp(), "secret.add_host", input.clone())
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Denied);
+    assert!(fx.hosts().is_empty());
+    let out = fx.call(&ui(), "secret.add_host", input.clone()).unwrap();
+    assert_eq!(out["added"], true);
+    assert_eq!(out["host"]["origin"], "http://127.0.0.1:9");
+    assert_eq!(
+        fx.call(&ui(), "secret.add_host", input).unwrap()["added"],
+        false
+    );
+    assert_eq!(fx.hosts(), [host("http://127.0.0.1:9")]);
+    // The agent's send there isn't asked any more.
+    fx.send(&mcp(), json!({ "id": "me" })).unwrap();
+    assert_eq!(fx.sent(), ["http://127.0.0.1:9/me"]);
+    // A bare host means https; anything else isn't an origin.
+    let out = fx
+        .call(
+            &ui(),
+            "secret.add_host",
+            json!({ "workspace_id": WS_ID, "env": "dev", "name": "token", "origin": "api.example.com" }),
+        )
+        .unwrap();
+    assert_eq!(out["host"]["origin"], "https://api.example.com");
+    let e = fx
+        .call(
+            &ui(),
+            "secret.add_host",
+            json!({ "workspace_id": WS_ID, "env": "dev", "name": "token", "origin": "ftp://x.example" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidInput);
+}

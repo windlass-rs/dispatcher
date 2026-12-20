@@ -12,8 +12,10 @@
 //!
 //! - The user's own sends record their destinations: the first send of a
 //!   secret migrates it. They never ask.
-//! - Only the user records: an agent's send that the user approved with
-//!   "allow for session" records the host too (the user answered).
+//! - Only the user records: their own sends, and `secret.add_host`
+//!   (`dispatch secret hosts NAME --env ENV --add ORIGIN`). Approving an
+//!   agent's send records nothing: "allow for session" there is an
+//!   in-memory session grant, gone when the daemon restarts.
 //! - The record is the kernel's [`TrustedFingerprints`], a JSON file the
 //!   user owns next to the known workspaces, outside every workspace:
 //!   scope = workspace id, name = `<environment>/<secret>@<origin>`,

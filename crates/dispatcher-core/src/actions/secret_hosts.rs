@@ -1,7 +1,7 @@
 //! Where workspace secrets may be sent ([`SecretHosts`], ARCHITECTURE.md §5
 //! "Secrets" and §9): the check `request.send` and `network.diagnose` run
 //! on an agent's send, the record a user's send makes, and the
-//! `secret.list_hosts` / `secret.revoke_host` actions.
+//! `secret.list_hosts` / `secret.add_host` / `secret.revoke_host` actions.
 
 use futures::future::{BoxFuture, FutureExt};
 use schemars::JsonSchema;
@@ -73,10 +73,12 @@ pub(super) fn record_user_send(cx: &ActionContext, sent: &[SecretHost]) {
     }
 }
 
-/// Before an agent's or MCP client's send: asks the user, every time, when
-/// a secret would go somewhere the user never sent it. Nothing is
-/// remembered for the session; "allow for session" (shown as saving the
-/// host) records the host for those secrets in the user's file instead.
+/// Before an agent's or MCP client's send: asks the user before a secret
+/// goes somewhere the user never sent it, one prompt per secret and origin.
+/// "Allow for session" is the broker's own session grant, keyed by the
+/// workspace, environment, secret and origin: in memory, for this caller,
+/// gone when the daemon (or embedded host) stops. Nothing is written to the
+/// bindings file: only the user's own sends and `secret.add_host` do that.
 /// Without a broker, fails with `approval_required`; with one that can't
 /// ask anybody, `denied` (an agent CLI exits 3).
 pub(super) async fn guard_agent_send(
@@ -96,134 +98,92 @@ pub(super) async fn guard_agent_send(
         .iter()
         .filter(|h| !hosts.is_bound(&h.workspace_id, &h.environment, &h.name, &h.origin))
         .collect();
-    if unbound.is_empty() {
-        return Ok(());
-    }
-    let prompt = prompt(caller, &hosts, &unbound, target);
-    let key = grant_key(&unbound);
-    let ask = AskRequest {
-        prompt: prompt.clone(),
-        scope: GrantScope::Key(key.clone()),
-        context: Some(ApprovalContext {
-            rule: SECRET_HOSTS_RULE.to_owned(),
-            reason: REASON.to_owned(),
-            target: target.cloned().map(Into::into),
-        }),
-    };
-    let Some(broker) = cx.services().get::<ApprovalBroker>() else {
-        return Err(ActionError::approval_required(prompt.clone())
-            .with_details(json!({ "prompt": prompt, "rule": SECRET_HOSTS_RULE })));
-    };
+    let broker = cx.services().get::<ApprovalBroker>();
     let action = cx.action().as_str().to_owned();
     let invocation = cx.invocation_id();
-    let call = AskFor {
-        caller,
-        action: &action,
-        input,
-        invocation: Some(&invocation),
-    };
-    broker
-        .ask_for(cx.event_sink(), call, ask, cx.cancellation())
-        .await?;
-    // "Allow for session" left a grant under `key`: the user wants these
-    // hosts saved. Turn it into bindings and drop the grant, so nothing is
-    // remembered for the session.
-    if let Some(user) = take_grant(&broker, caller, &action, &key) {
-        for host in unbound.iter().filter(|h| h.origin != UNKNOWN) {
-            if let Err(e) = hosts.bind(&user, host) {
-                tracing::warn!(error = %e, "cannot save the host the user allowed for a secret");
-            }
-        }
+    for host in unbound {
+        let prompt = prompt(caller, &hosts, host, target);
+        let Some(broker) = &broker else {
+            return Err(ActionError::approval_required(prompt.clone())
+                .with_details(json!({ "prompt": prompt, "rule": SECRET_HOSTS_RULE })));
+        };
+        let ask = AskRequest {
+            prompt,
+            // A destination without an origin is never remembered.
+            scope: if host.origin == UNKNOWN {
+                GrantScope::Never
+            } else {
+                GrantScope::Key(grant_key(host))
+            },
+            context: Some(ApprovalContext {
+                rule: SECRET_HOSTS_RULE.to_owned(),
+                reason: REASON.to_owned(),
+                target: target.cloned().map(Into::into),
+            }),
+        };
+        let call = AskFor {
+            caller,
+            action: &action,
+            input,
+            invocation: Some(&invocation),
+        };
+        broker
+            .ask_for(cx.event_sink(), call, ask, cx.cancellation())
+            .await?;
     }
     Ok(())
 }
 
-/// Removes the session grants of `caller` for `action` under `key`; returns
-/// who answered, if there was one.
-fn take_grant(broker: &ApprovalBroker, caller: &Caller, action: &str, key: &str) -> Option<Caller> {
-    let mut answered = None;
-    for grant in broker.grants() {
-        if grant.caller == *caller && grant.action == action && grant.scope.as_deref() == Some(key)
-        {
-            broker.revoke(&grant.grant_id);
-            answered = Some(grant.granted_by);
-        }
-    }
-    answered.filter(Caller::acts_for_user)
-}
-
-fn names(hosts: &[&SecretHost]) -> Vec<String> {
-    let mut names: Vec<String> = hosts.iter().map(|h| h.name.clone()).collect();
-    names.dedup();
-    names
-}
-
-fn origins(hosts: &[&SecretHost]) -> Vec<String> {
-    let mut origins: Vec<String> = hosts.iter().map(|h| h.origin.clone()).collect();
-    origins.sort();
-    origins.dedup();
-    origins
-}
-
-/// What "allow for session" covers here: saving the hosts.
-fn grant_key(unbound: &[&SecretHost]) -> String {
-    let env = unbound.first().map_or("", |h| h.environment.as_str());
-    let workspace = unbound.first().map_or("", |h| h.workspace_id.as_str());
+/// What "allow for session" covers: this secret to this origin, until the
+/// daemon restarts.
+fn grant_key(host: &SecretHost) -> String {
     sanitize(
         &format!(
-            "sending {} ({env}) to {} from now on, saved until `dispatch secret hosts --revoke` \
-             (workspace {workspace})",
-            names(unbound).join(", "),
-            origins(unbound).join(", ")
+            "sending secret {} ({}) to {} until Dispatcher restarts (workspace {})",
+            host.name, host.environment, host.origin, host.workspace_id
         ),
         500,
     )
 }
 
 /// `MCP client "c" wants to send the secret token to https://evil.example
-/// (you sent it to https://api.example.com only), in environment dev
-/// (workspace "Shop"). Asked by fixed:secret-hosts: ...`
+/// (you sent it to https://api.example.com only) in environment dev
+/// (workspace "Shop"). Asked by fixed:secret-hosts: .... To always allow
+/// this host, run `dispatch secret hosts token --env dev --add ...`.`
 fn prompt(
     caller: &Caller,
     hosts: &SecretHosts,
-    unbound: &[&SecretHost],
+    host: &SecretHost,
     target: Option<&RequestTarget>,
 ) -> String {
-    let parts: Vec<String> = unbound
-        .iter()
-        .map(|h| {
-            let before = hosts.origins(&h.workspace_id, &h.environment, &h.name);
-            let was = if before.is_empty() {
-                "you haven't sent it anywhere yet".to_owned()
-            } else {
-                format!("you sent it to {} only", before.join(", "))
-            };
-            format!("{} to {} ({was})", h.name, h.origin)
-        })
-        .collect();
-    let secrets = if unbound.len() == 1 {
-        "the secret"
+    let before = hosts.origins(&host.workspace_id, &host.environment, &host.name);
+    let was = if before.is_empty() {
+        "you haven't sent it anywhere yet".to_owned()
     } else {
-        "the secrets"
+        format!("you sent it to {} only", before.join(", "))
     };
-    let env = unbound.first().map_or("", |h| h.environment.as_str());
     let workspace = target
         .and_then(|t| t.workspace.as_deref())
         .map(|w| format!(" (workspace {w:?})"))
         .unwrap_or_default();
     sanitize(
         &format!(
-            "{} wants to send {secrets} {} in environment {env}{workspace}. Asked by \
-             {SECRET_HOSTS_RULE}: {REASON}. Allow for session saves the host for {}.",
+            "{} wants to send the secret {} to {} ({was}) in environment {}{workspace}. Asked \
+             by {SECRET_HOSTS_RULE}: {REASON}. To always allow this host, run `dispatch secret \
+             hosts {} --env {} --add {}`.",
             caller_label(caller),
-            parts.join("; "),
-            if unbound.len() == 1 { "it" } else { "them" }
+            host.name,
+            host.origin,
+            host.environment,
+            host.name,
+            host.environment,
+            host.origin,
         ),
         900,
     )
 }
 
-// ---- secret.list_hosts / secret.revoke_host --------------------------------
+// ---- secret.list_hosts / secret.add_host / secret.revoke_host -------------
 
 /// Input of `secret.list_hosts`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -359,14 +319,104 @@ there or allows it. Filters by environment, secret name and origin. Only the use
                         input.name.as_deref(),
                     ) && origin.as_deref().is_none_or(|o| h.origin == o)
                 })
-                .map_err(|e| match e {
-                    windlass_core::trusted::TrustError::NotTheUser => {
-                        ActionError::denied(e.to_string())
-                    }
-                    windlass_core::trusted::TrustError::Io(_) => ActionError::failed(e.to_string()),
-                })?;
+                .map_err(trust_error)?;
             Ok(RevokeSecretHostOutput { revoked })
         }
         .boxed()
+    }
+}
+
+/// Input of `secret.add_host`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddSecretHostInput {
+    /// The workspace id.
+    pub workspace_id: String,
+    /// The environment key.
+    pub env: String,
+    /// The secret's name.
+    pub name: String,
+    /// The origin (`https://api.example.com`) or a URL on it.
+    pub origin: String,
+}
+
+/// Output of `secret.add_host`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AddSecretHostOutput {
+    /// The binding.
+    pub host: SecretHost,
+    /// `false` when it was recorded already.
+    pub added: bool,
+}
+
+/// `secret.add_host`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AddSecretHost;
+
+impl Action for AddSecretHost {
+    const ID: &'static str = "secret.add_host";
+    const TITLE: &'static str = "Add Secret Host";
+    const DESCRIPTION: &'static str = "Allow a workspace secret to be sent to an origin \
+(scheme, host and port) from now on, as if the user had sent it there: agents' and MCP \
+clients' sends there no longer ask about it (see secret.list_hosts). Only the user's own \
+clients (app, CLI) may call this.";
+    const SIDE_EFFECT: SideEffect = SideEffect::Write;
+    type Input = AddSecretHostInput;
+    type Output = AddSecretHostOutput;
+
+    fn run(
+        &self,
+        cx: ActionContext,
+        input: AddSecretHostInput,
+    ) -> BoxFuture<'static, Result<AddSecretHostOutput, ActionError>> {
+        async move {
+            let hosts = cx.service::<SecretHosts>()?;
+            let field_error = |path: &str, message: String| {
+                ActionError::invalid_input(message.clone())
+                    .with_details(json!([{ "path": path, "message": message }]))
+            };
+            for (path, value) in [
+                ("/workspace_id", &input.workspace_id),
+                ("/env", &input.env),
+                ("/name", &input.name),
+            ] {
+                if value.trim().is_empty() {
+                    return Err(field_error(path, "must not be empty".to_owned()));
+                }
+            }
+            let raw = input.origin.trim();
+            let url = if raw.contains("://") {
+                raw.to_owned()
+            } else {
+                format!("https://{raw}")
+            };
+            let origin = origin_of(&url)
+                .filter(|o| o.starts_with("http://") || o.starts_with("https://"))
+                .ok_or_else(|| {
+                    field_error(
+                        "/origin",
+                        format!(
+                            "{:?} is not an http(s) origin: write it like https://api.example.com",
+                            input.origin
+                        ),
+                    )
+                })?;
+            let host = SecretHost {
+                workspace_id: input.workspace_id,
+                environment: input.env,
+                name: input.name,
+                origin,
+            };
+            let added = hosts.bind(cx.caller(), &host).map_err(trust_error)?;
+            Ok(AddSecretHostOutput { host, added })
+        }
+        .boxed()
+    }
+}
+
+fn trust_error(e: windlass_core::trusted::TrustError) -> ActionError {
+    match e {
+        windlass_core::trusted::TrustError::NotTheUser => ActionError::denied(e.to_string()),
+        windlass_core::trusted::TrustError::Io(_) => ActionError::failed(e.to_string()),
     }
 }
