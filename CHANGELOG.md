@@ -9,6 +9,35 @@ pull requests (Conventional Commits); see `docs/releasing.md`.
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/windlass-rs/dispatcher/compare/v0.1.2...v0.1.3) - 2026-12-20
+
+### Added
+
+- Export action schemas and generate reference docs for any app ([#114](https://github.com/windlass-rs/dispatcher/pull/114))
+- The Windlass app mesh: discovery, one approvals inbox and an optional single MCP entry ([#117](https://github.com/windlass-rs/dispatcher/pull/117))
+
+### Fixed
+
+- **app:** Drop a stale MCP snippet when a newer load started ([#93](https://github.com/windlass-rs/dispatcher/pull/93))
+- Quieter first run on Linux without a keychain ([#110](https://github.com/windlass-rs/dispatcher/pull/110))
+
+### Changed
+
+- Make app policies declarative on the kernel engine ([#112](https://github.com/windlass-rs/dispatcher/pull/112))
+- **app:** Extract the app shell into windlass-ui ([#94](https://github.com/windlass-rs/dispatcher/pull/94))
+- Move the desktop app's daemon connection, settings and helpers into the kernel ([#118](https://github.com/windlass-rs/dispatcher/pull/118))
+- Extract the action kernel into windlass-core ([#91](https://github.com/windlass-rs/dispatcher/pull/91))
+- **mcp:** Make the MCP server and client configurable per product ([#88](https://github.com/windlass-rs/dispatcher/pull/88))
+- Parameterize the daemon and protocol by an AppIdentity ([#89](https://github.com/windlass-rs/dispatcher/pull/89))
+- Move the protocol, daemon and MCP layers into windlass crates ([#97](https://github.com/windlass-rs/dispatcher/pull/97))
+- Move secret stores, file audit and CLI helpers into the kernel ([#99](https://github.com/windlass-rs/dispatcher/pull/99))
+- Move the policy engine into windlass-core ([#100](https://github.com/windlass-rs/dispatcher/pull/100))
+- Move approval actions, CLI daemon wiring and MCP config into the kernel ([#102](https://github.com/windlass-rs/dispatcher/pull/102))
+
+### Documentation
+
+- Lead with the agent-safe pitch and add a security model page ([#86](https://github.com/windlass-rs/dispatcher/pull/86))
+
 ## [0.1.2](https://github.com/keanuharrell/dispatcher/compare/v0.1.1...v0.1.2) - 2026-12-13
 
 ### Added
