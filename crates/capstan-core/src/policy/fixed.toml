@@ -54,3 +54,19 @@ action = "resource.delete"
 prod = true
 decision = "deny"
 note = "agents never delete on a prod context: run `capstan delete` yourself"
+
+# A command runs with the container's rights, and a forward reaches what
+# the pod serves: neither in a namespace agents may not change.
+[[rule]]
+id = "protected-access"
+verb = ["exec", "forward"]
+protected = true
+decision = "deny"
+note = "the namespace is protected: agents never run commands in its pods or forward ports to them"
+
+[[rule]]
+id = "prod-exec"
+action = "pod.exec"
+prod = true
+decision = "deny"
+note = "agents never run commands on a prod context: run `capstan exec` yourself"

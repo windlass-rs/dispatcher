@@ -132,6 +132,9 @@ duckdb = { version = "1.20001.0", features = ["bundled"] }
 # (`earliest`); YAML through the parser kube itself uses.
 kube = { version = "5.3", default-features = false, features = ["client", "rustls-tls", "aws-lc-rs"] }
 k8s-openapi = { version = "0.29", default-features = false, features = ["std", "earliest"] }
+# The fake Kubernetes API's exec and port-forward streams (capstan-core,
+# feature `fake-api`): the version kube's `ws` feature uses.
+tokio-tungstenite = { version = "0.30", default-features = false }
 serde-saphyr = { version = "2.2", default-features = false, features = ["serialize", "deserialize"] }
 
 # GPUI is pre-1.0 and breaks between minors, so it is pinned exactly

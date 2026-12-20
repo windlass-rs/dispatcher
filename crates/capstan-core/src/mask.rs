@@ -94,17 +94,28 @@ fn mask_env(value: &mut Value) {
     }
 }
 
+/// Whether a variable or flag name says it holds a credential
+/// (`DB_PASSWORD`, `--api-token`, `AWS_SECRET_ACCESS_KEY`, ...).
+pub fn is_credential_name(name: &str) -> bool {
+    let name = name.trim_start_matches('-');
+    if name.is_empty() {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase().replace('-', "_");
+    is_sensitive_key(&lower)
+        || ["private_key", "access_key", "passwd", "credential"]
+            .iter()
+            .any(|s| lower.contains(s))
+}
+
 fn mask_env_var(var: &mut Value) {
     let Some(map) = var.as_object_mut() else {
         return;
     };
-    let sensitive = map.get("name").and_then(Value::as_str).is_some_and(|n| {
-        let lower = n.to_ascii_lowercase();
-        is_sensitive_key(n)
-            || ["private_key", "access_key", "passwd", "credential"]
-                .iter()
-                .any(|s| lower.contains(s))
-    });
+    let sensitive = map
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(is_credential_name);
     if sensitive && let Some(v @ Value::String(_)) = map.get_mut("value") {
         *v = Value::String(MASK.to_owned());
     }
@@ -136,6 +147,119 @@ pub fn mask_pair(before: Option<&mut Value>, after: &mut Value) {
     mask(after);
 }
 
+/// `text` (a command's output) with every one of `values` masked, and
+/// the value of each credential-looking `NAME=value` (or `NAME: value`)
+/// line; with how many values were masked. `values` come longest first
+/// ([`crate::exec::secret_values`]).
+pub fn mask_text(text: &str, values: &[String]) -> (String, usize) {
+    let mut count = 0;
+    let mut out = text.to_owned();
+    for value in values {
+        let n = out.matches(value.as_str()).count();
+        if n > 0 {
+            count += n;
+            out = out.replace(value.as_str(), MASK);
+        }
+    }
+    let mut lines = Vec::new();
+    for line in out.split_inclusive('\n') {
+        let (body, end) = match line.strip_suffix('\n') {
+            Some(b) => (b, "\n"),
+            None => (line, ""),
+        };
+        let split = body
+            .find('=')
+            .map(|at| (at, 1))
+            .or_else(|| body.find(": ").map(|at| (at, 2)));
+        if let Some((at, len)) = split {
+            let key = body[..at].split_whitespace().last().unwrap_or_default();
+            let value = body[at + len..].trim();
+            if is_credential_name(key) && !value.is_empty() && value != MASK {
+                count += 1;
+                lines.push(format!("{}{MASK}{end}", &body[..at + len]));
+                continue;
+            }
+        }
+        lines.push(line.to_owned());
+    }
+    (lines.concat(), count)
+}
+
+/// A command's arguments as approvals and the audit log show them: the
+/// value of a credential-looking `NAME=value` or `--password=value`, the
+/// argument after a credential-looking flag (`--token VALUE`) or header
+/// name (`Authorization: Bearer VALUE`, the scheme kept), and the same
+/// inside a shell script argument (`sh -c "..."`), masked.
+pub fn redact_command(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut mask_next = false;
+    for arg in args {
+        // A word of a script may carry its quotes.
+        let bare = arg.trim_matches(|c| c == '"' || c == '\'');
+        if mask_next && !arg.starts_with('-') {
+            if is_auth_scheme(bare) {
+                out.push(arg.clone());
+            } else {
+                out.push(arg.replacen(bare, MASK, 1));
+                mask_next = false;
+            }
+            continue;
+        }
+        mask_next = false;
+        if arg.contains(char::is_whitespace) {
+            // A script: its words, masked the same way.
+            let words: Vec<String> = arg.split_whitespace().map(str::to_owned).collect();
+            let masked = redact_command(&words);
+            out.push(if masked == words {
+                arg.clone()
+            } else {
+                masked.join(" ")
+            });
+            continue;
+        }
+        if let Some((key, value)) = bare.split_once('=') {
+            if is_credential_name(key) && !value.is_empty() {
+                out.push(arg.replacen(bare, &format!("{key}={MASK}"), 1));
+                continue;
+            }
+        } else {
+            // `--token VALUE`, `Authorization: ...`, `Bearer VALUE`.
+            let names_one = (arg.starts_with('-') || bare.ends_with(':'))
+                && is_credential_name(bare.trim_end_matches(':'));
+            let scheme = ["bearer", "basic"]
+                .iter()
+                .any(|s| bare.eq_ignore_ascii_case(s));
+            mask_next = names_one || scheme;
+        }
+        out.push(arg.clone());
+    }
+    out
+}
+
+/// An HTTP authorization scheme, kept in front of the value it carries.
+fn is_auth_scheme(word: &str) -> bool {
+    ["bearer", "basic", "digest", "token"]
+        .iter()
+        .any(|s| word.eq_ignore_ascii_case(s))
+}
+
+/// Arguments as one line, quoted where a shell would need it.
+pub fn command_line(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            let plain = !a.is_empty()
+                && a.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_./=:,@%+•".contains(c));
+            if plain {
+                a.clone()
+            } else {
+                format!("'{}'", a.replace('\'', r"'\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The actions whose `manifest` input is masked in approvals and audit.
 const MANIFEST_ACTIONS: &[&str] = &["resource.apply", "resource.diff"];
 
@@ -145,6 +269,28 @@ const MANIFEST_ACTIONS: &[&str] = &["resource.apply", "resource.diff"];
 /// a Secret).
 pub fn redact_input(action: &str, input: &Value) -> Value {
     let mut out = redact_action_input(action, input);
+    if action == "pod.exec" {
+        // stdin is never kept: only how long it was.
+        if let Some(stdin) = out.get_mut("stdin")
+            && let Some(text) = stdin.as_str()
+        {
+            *stdin = Value::String(format!("{MASK} ({} bytes)", text.len()));
+        }
+        if let Some(command) = out.get_mut("command")
+            && let Some(args) = command.as_array()
+        {
+            let args: Vec<String> = args
+                .iter()
+                .map(|a| a.as_str().map_or_else(|| a.to_string(), str::to_owned))
+                .collect();
+            *command = Value::Array(
+                redact_command(&args)
+                    .into_iter()
+                    .map(Value::String)
+                    .collect(),
+            );
+        }
+    }
     if MANIFEST_ACTIONS.contains(&action)
         && let Some(manifest) = out.get_mut("manifest")
         && let Some(text) = manifest.as_str()
@@ -221,6 +367,73 @@ mod tests {
             json!({ "a": MASK, "b": MASK_CHANGED, "c": MASK_CHANGED })
         );
         assert_eq!(before["data"], json!({ "a": MASK, "b": MASK }));
+    }
+
+    #[test]
+    fn command_output_and_arguments() {
+        let values = vec!["secret-token".to_owned(), "hunter2".to_owned()];
+        let (text, n) = mask_text(
+            "HOSTNAME=api\nAPI_TOKEN=secret-token\nLOG_LEVEL=info\nexport DB_PASSWORD=x9\n\
+             saw hunter2 twice: hunter2\npassword: open sesame\n",
+            &values,
+        );
+        assert_eq!(
+            text,
+            "HOSTNAME=api\nAPI_TOKEN=••••\nLOG_LEVEL=info\nexport DB_PASSWORD=••••\n\
+             saw •••• twice: ••••\npassword: ••••\n"
+        );
+        assert_eq!(n, 5);
+
+        let args: Vec<String> = [
+            "psql",
+            "--password=hunter2",
+            "--token",
+            "abc",
+            "-c",
+            "select 1",
+            "DB_PASSWORD=x",
+            "sh -c 'curl -H x --api-key k'",
+            "plain",
+            "sh -c 'wget --header \"Authorization: Bearer s3cr3t\" x'",
+            "-H",
+            "X-Api-Token: abc",
+            "Bearer",
+            "xyz",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        assert_eq!(
+            redact_command(&args),
+            [
+                "psql",
+                "--password=••••",
+                "--token",
+                "••••",
+                "-c",
+                "select 1",
+                "DB_PASSWORD=••••",
+                "sh -c 'curl -H x --api-key ••••'",
+                "plain",
+                "sh -c 'wget --header \"Authorization: Bearer ••••\" x'",
+                "-H",
+                "X-Api-Token: ••••",
+                "Bearer",
+                "••••",
+            ]
+        );
+        let input =
+            json!({ "context": "dev", "name": "api", "command": ["cat"], "stdin": "the secret" });
+        let out = redact_input("pod.exec", &input);
+        assert_eq!(out["stdin"], "•••• (10 bytes)");
+        assert_eq!(
+            command_line(&args[..4]),
+            "psql --password=hunter2 --token abc"
+        );
+        assert_eq!(
+            command_line(&["echo".into(), "it's here".into()]),
+            r"echo 'it'\''s here'"
+        );
     }
 
     #[test]

@@ -1,10 +1,10 @@
 # Capstan: a Kubernetes console agents can't hurt prod with
 
-Status: **wave 1 built (December 2026).** The third app on the Windlass
-kernel, after Dispatcher and Quarry (`docs/plans/windlass.md`). This file
-holds the product brief (copied from the product-3 research of
-2026-12-20, its sources kept and numbered `[n]` as there), what wave 1
-built and decided, and the waves ahead. Kernel friction found on the way:
+Status: **waves 1 and 2 built (December 2026).** The third app on the
+Windlass kernel, after Dispatcher and Quarry (`docs/plans/windlass.md`).
+This file holds the product brief (copied from the product-3 research of
+2026-12-20, its sources kept and numbered `[n]` as there), what waves 1
+and 2 built and decided, and the waves ahead. Kernel friction found on the way:
 `docs/plans/capstan-friction.md`.
 
 Why Capstan was picked over the other candidates (a dev-services manager,
@@ -131,11 +131,124 @@ gated and tested against a fake API and a real (kind) cluster.
 - **Generated docs.** `docs/generated/capstan/` (`capstan docs export`,
   in `scripts/generated-docs.sh`), with `capstan.toml`'s schema.
 
-**Not in wave 1** (wave 2): `pod.exec` (non-interactive) and
-`port.forward` as daemon jobs counted in `DaemonApp::busy`, and the
-brief's `port.forward` back in the MCP core group. Also later: saved views,
-a GPUI app (wave 3), Helm (read-only at most), and the daemon picking up a
-`KUBECONFIG` that differs from the one it started with (friction C3).
+**Not in wave 1** (wave 2, below): `pod.exec` (non-interactive) and
+`port.forward` kept running by the daemon, and the brief's `port.forward`
+back in the MCP core group. Also later: saved views, a GPUI app (wave 3),
+Helm (read-only at most), and the daemon picking up a `KUBECONFIG` that
+differs from the one it started with (friction C3).
+
+## Wave 2, as built
+
+Branch `capstan/wave-2`: commands in pods, port forwards, and an agent's
+first five minutes.
+
+- **`pod.exec` (External).** A command in a container, non-interactive,
+  through kube's exec stream (`kube` feature `ws`; the `v5.channel.k8s.io`
+  protocol, so stdin can be closed). Input: `name` (a pod, or one running
+  pod of a workload or Service: `deployment/api`, `svc/api`; ready pods
+  first, then by name), `container` (default: the pod's
+  `kubectl.kubernetes.io/default-container`, else its first), `command`
+  (argv, no shell unless you run one), `stdin` (text), `timeout` (30 s by
+  default, at most 10 min). Output: stdout, stderr, the exit code, the
+  container used, `truncated` (each stream is cut at 64 KiB; the rest is
+  drained and dropped), `timed_out` (the output before it is kept; the
+  stream is closed, the command may run on), `masked`. A command that
+  never ran (no such executable) fails with the runtime's message.
+- **Output masking.** Before it returns, every value of every Secret the
+  pod references (`env.valueFrom.secretKeyRef`, `envFrom.secretRef`,
+  `secret` and projected volumes; the ones Capstan may read, decoded, line
+  by line too, 4 characters or more) is replaced with `••••`, and so is
+  the value of every credential-looking `NAME=value` / `NAME: value` line
+  (`mask::mask_text`). For every caller, like `resource.get`; `capstan
+  reveal` stays the way to see a value. In approvals and the audit log
+  (`Capstan::redact_input`): `stdin` is never kept, only its length
+  (`•••• (18 bytes)`), and the command's credential-looking arguments are
+  masked (`--password=••••`, `--token ••••`, `DB_PASSWORD=••••`, the same
+  inside an `sh -c` script; `mask::redact_command`). The approval target
+  is the context, namespace, `pod/<name>` (or the workload), and the
+  change line `` `ls -la /app` in container api, with 18 bytes of stdin ``.
+- **Interactive `exec -it`: later.** `capstan exec -it` says to use
+  `kubectl exec -it` for now. It needs a raw terminal (no crate for it in
+  the tree) and is user-only by design; agents never get one.
+- **Port forwards: `port.forward` (External), `port.list` (Read),
+  `port.stop` (Write).** A forward binds `127.0.0.1` only (any free port by
+  default, or `local_port`) and opens kube's port-forward stream per
+  connection. Targets: a pod (`port`, default its first declared container
+  port), a Service (`svc/api`: `port` is the Service's own, default its
+  first, mapped through `targetPort`, by number or by the pod's port name,
+  to one of its running pods) or a workload. The output is the forward's
+  record (`ForwardInfo`: id, context, namespace, target, port, pod,
+  pod_port, local_port, `address`, `url`, prod, started_by, connections,
+  active, last_used, last_error, idle_timeout) plus `reused` and a `note`
+  saying how it ends. Asking again for the same target and port returns
+  the running forward (`reused: true`), so agents don't pile them up. At
+  most 20 run at once.
+- **Lifetime.** A forward is a task in the process that started it (a
+  registry service, `forward::Forwards`), not a kernel job: a job is an
+  invocation that ends with a result, and `port.forward` must return its
+  URL at once. It stops on `port.stop` (by id, or `all`), when its pod is
+  gone or no longer running (checked every 3 s), or after `idle_timeout`
+  without a connection (30 min by default, at most 24 h); `port.list
+  --stopped` shows the last 20 with why. In the daemon, running forwards
+  keep it busy (no idle exit, no replacement by a newer build): Capstan
+  installs the kernel's new `BackgroundWork` service, which `RegistryApp`
+  reports as `DaemonApp::busy` (`port forward service/api on kind-dev at
+  127.0.0.1:54321`). `capstan forward` uses the daemon (starting it), so
+  the forward outlives the command; with `--no-daemon` it runs in the
+  command until Ctrl-C.
+- **Mesh hook.** `port.list` is a Read with a typed output
+  (`PortListOutput` of `ForwardInfo`, in `docs/generated/capstan/`): any
+  app on the mesh can call it on Capstan's daemon to find a forward's
+  `url` (Dispatcher's "forward as an environment" later). No other app
+  changed.
+- **Policy rows** (all as data; the policy table now has 16 calls):
+
+  | rule | what | decision |
+  |---|---|---|
+  | `fixed:protected-access` | `pod.exec` or `port.forward` in a protected namespace | deny |
+  | `fixed:prod-exec` | `pod.exec` on prod | deny (the user can run `capstan exec`) |
+  | `builtin:exec` | `pod.exec` elsewhere | ask every time, showing the (masked) command |
+  | `builtin:prod-forward` | `port.forward` on prod | ask every time |
+  | `builtin:forward` | `port.forward` elsewhere | ask; session grant per context, namespace and target (`kind-dev/default:forward:service/api`) |
+  | `builtin:port-stop` | `port.stop` | allow (it closes a local port) |
+  | `builtin:reads` | `port.list` (and the other reads) | allow |
+
+  The user's own commands run everything, as before. New verbs for rules:
+  `exec`, `forward`.
+- **MCP.** Core (7): `context.list`, `resource.list`, `resource.get`,
+  `log.read`, `resource.apply` (`dry_run: true` is the diff),
+  `port.forward`, `port.stop`. `ops` (8): `pod.exec`, `resource.delete`,
+  `workload.scale`, `workload.restart`, `rollout.undo`, `resource.diff`,
+  `event.list`, `port.list`. `resource.diff` moved to `ops`, as the brief
+  planned.
+- **CLI.** `capstan exec NAME [-c C] [-i] [--timeout T] -- CMD...` (exits
+  with the command's code), `capstan forward NAME [[LOCAL:]PORT]
+  [--idle-timeout T]` (prints the URL), `capstan forwards [--stopped]`,
+  `capstan forwards stop ID|--all`, and `capstan help agents`: a short
+  guide for coding agents in the style of Dispatcher's
+  (`crates/capstan-cli/src/agents-guide.txt`: what is free, what asks,
+  dry-run first, how prod works, what is never allowed, exit codes).
+  `capstan setup` is the kernel's standard one (harness detection, `mcp
+  config --apply`); its last line points agents at `capstan help agents`.
+- **Kernel.** `windlass_core::action::BackgroundWork` (work outside jobs
+  that keeps a daemon busy; `RegistryApp::busy` reads it) and
+  `FileAudit::for_product::<P>` (friction C6). Dispatcher and Quarry
+  don't install the one and don't call the other: their outputs,
+  snapshots and policy tables are unchanged.
+- **Tests.** The fake API speaks kube's WebSocket protocols
+  (`fake/stream.rs`: `exec` with `echo`, `cat`, `env` with Secret
+  references resolved, `hostname`, `seq`, `sleep`, `exit`, `fail`;
+  `portforward` answering one HTTP request per connection, refusing
+  undeclared ports), so the default suite drives kube's real client:
+  masking, exit codes, stdin and its audit line, size and time bounds,
+  forwards to a Service's named port, reuse, `port.stop`, a deleted pod and
+  the idle timeout ending a forward (`tests/pods.rs`); the policy table and
+  its grant keys and prompts; end to end, an agent's exec waiting for
+  `approvals allow` with a masked prompt, a prod exec denied, and a
+  forward that outlives `capstan forward`, keeps a 1-second-idle daemon
+  alive, and lets it exit once stopped. The kind suite adds nginx: `exec`
+  (`echo`, `env` masked, stderr and exit 4, stdin, a timeout) and an HTTP
+  GET through a forward to `svc/web` (port 8080 → named port `http`).
 
 ## Product brief: Capstan
 

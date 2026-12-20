@@ -11,7 +11,9 @@
 //! - [`config`]: `capstan.toml`, the user's prod tags and protected
 //!   namespaces, bound to where each context points.
 //! - [`actions`]: `context.*`, `resource.*`, `log.read`, `event.list`,
-//!   `workload.*`, `rollout.undo`.
+//!   `workload.*`, `rollout.undo`; [`pod_actions`]: `pod.exec` and
+//!   `port.forward`, `port.list`, `port.stop`.
+//! - [`forward`]: the running port forwards, which keep the daemon busy.
 //! - [`policy`]: who may run what without asking, as rule data.
 //! - [`mask`]: Secret values, masked for every caller.
 //! - [`registry`]: everything assembled; the CLI, the daemon and the tests
@@ -25,12 +27,16 @@ pub mod actions;
 pub mod clusters;
 pub mod config;
 pub mod diff;
+pub mod exec;
 #[cfg(feature = "fake-api")]
 pub mod fake;
+pub mod forward;
 pub mod kinds;
 pub mod manifest;
 pub mod mask;
 pub mod ops;
+pub mod pod_actions;
+pub mod pods;
 pub mod policy;
 pub mod table;
 
@@ -39,7 +45,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use windlass_core::Product;
-use windlass_core::action::{AuditSink, RegistryError, register_approval_actions};
+use windlass_core::action::{AuditSink, BackgroundWork, RegistryError, register_approval_actions};
 use windlass_core::policy::register_policy_actions;
 use windlass_protocol::AppIdentity;
 
@@ -111,6 +117,11 @@ pub fn registry(options: Options) -> Result<Arc<Registry>, RegistryError> {
         .approvals(options.broker)
         .service(options.config);
     builder.insert_service_arc(options.clusters);
+    // Port forwards run in this process; in the daemon they keep it busy.
+    let forwards = Arc::new(forward::Forwards::default());
+    let busy = Arc::clone(&forwards);
+    builder = builder.service(BackgroundWork::new(move || busy.busy()));
+    builder.insert_service_arc(forwards);
     if let Some(audit) = options.audit {
         builder = builder.shared_audit(audit);
     }

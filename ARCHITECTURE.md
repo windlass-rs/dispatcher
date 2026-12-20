@@ -66,8 +66,8 @@ crates/
   quarry-core/          spike (docs/plans/windlass.md): Quarry, a database client (SQLite, Postgres, MySQL/MariaDB via sqlx) as actions on the windlass-core registry, with its own `Product`, policy and audit. Depends only on windlass-core. Not released.
   quarry-daemon/        spike: Quarry's AppIdentity (`QUARRY`, socket quarry.sock), its daemon's registry (interactive approvals) and its McpProducts. Not released.
   quarry-cli/           spike (docs/plans/windlass.md): the `quarry` binary: its domain commands plus windlass-cli's standard ones (`daemon`, `approvals`, `mcp`, `actions`, `call`, `setup`, `completions`). Not released.
-  capstan-core/         Capstan (docs/plans/capstan.md), a Kubernetes console agents can't hurt prod with: kubeconfig contexts and a kube-rs client per context, capstan.toml (prod tags bound to a context's fingerprint, protected namespaces), Secret masking, the `context.*`/`resource.*`/`log.read`/`event.list`/`workload.*`/`rollout.undo` actions, its policy as rule data, and a fake Kubernetes API for tests (feature `fake-api`). Depends on windlass-core and windlass-protocol. Not released.
-  capstan-cli/          the `capstan` binary: its domain commands (`contexts`, `get`, `logs`, `apply`, ...) plus windlass-cli's standard ones (daemon, approvals, mcp, setup, ...), and its MCP preset (6 core tools, MCP HTTP on 7380). No daemon crate: the daemon is the kernel's. Not released.
+  capstan-core/         Capstan (docs/plans/capstan.md), a Kubernetes console agents can't hurt prod with: kubeconfig contexts and a kube-rs client per context, capstan.toml (prod tags bound to a context's fingerprint, protected namespaces), Secret masking (objects, and a command's output), the `context.*`/`resource.*`/`log.read`/`event.list`/`workload.*`/`rollout.undo`/`pod.exec`/`port.*` actions, the running port forwards (`forward::Forwards`, the daemon's `BackgroundWork`), its policy as rule data, and a fake Kubernetes API for tests (feature `fake-api`, with kube's exec and port-forward WebSocket protocols). Depends on windlass-core and windlass-protocol. Not released.
+  capstan-cli/          the `capstan` binary: its domain commands (`contexts`, `get`, `logs`, `apply`, `exec`, `forward`, ...) plus windlass-cli's standard ones (daemon, approvals, mcp, setup, ...), `help agents`, and its MCP preset (7 core tools, MCP HTTP on 7380). No daemon crate: the daemon is the kernel's. Not released.
   quarry-app/           Quarry's desktop app (`quarry-app`, GPUI on windlass-ui): connection tree, SQL editor, results grid, saved queries, approvals. Daemon first, embedded fallback; every change is a Quarry action. Not released.
   # later
   dispatcher-plugin-api M5: WIT + wasmtime host
@@ -5220,7 +5220,9 @@ client, Quarry; the third app is Capstan, a Kubernetes console
     `error:` line to "the daemon exited before it was ready".
   - *Standard daemon:* `windlass_daemon::RegistryApp` (a `DaemonApp` over a
     registry; with `mcp-http`, `with_mcp_http` binds the endpoint before
-    the socket and pins the daemon) and `windlass_cli::daemon::run_foreground`
+    the socket and pins the daemon; its `busy` is the registry's
+    `BackgroundWork` service, if the app installed one: work that runs
+    outside jobs, like Capstan's port forwards) and `windlass_cli::daemon::run_foreground`
     (runtime, logging, the replaceable rule, `--idle-timeout`, the exit
     gate, MCP over HTTP turning the idle timeout off).
   - *MCP stdio proxy:* `windlass_cli::mcp::{connect, serve_stdio}` (feature
@@ -5445,3 +5447,23 @@ client, Quarry; the third app is Capstan, a Kubernetes console
   - *Non-domain lines:* `capstan-cli`'s `main.rs` glue (the `AppRuntime`,
     the registry options, the docs config) is about 90 lines; the rest of
     the CLI is its domain commands and their output.
+- **Capstan wave 2 (as built; `docs/plans/capstan.md`).** `pod.exec`
+  (non-interactive, bounded in size and time, output masked with the
+  values of the Secrets the pod references; stdin never in the audit log)
+  and port forwards (`port.forward`, `port.list`, `port.stop`; loopback
+  only).
+  - *Forwards are not jobs.* A job is an invocation that ends with a
+    result; `port.forward` returns its URL at once and the forward runs on
+    as a task held by the registry's `Forwards` service until `port.stop`,
+    its pod going away or its idle timeout. What keeps the daemon alive is
+    a new kernel service, `windlass_core::action::BackgroundWork` (a probe
+    returning one phrase per piece of work), which `RegistryApp` reports
+    as `DaemonApp::busy`: no idle exit and no replacement while a forward
+    runs. Apps that install none are unchanged.
+  - *Audit masking by product:* `FileAudit::for_product::<P>(path)` builds
+    a log that masks as `P::redact_input` does (Capstan's masks exec's
+    stdin and credential-looking arguments). `FileAudit::open` keeps the
+    kernel's default, so Dispatcher's and Quarry's logs are unchanged.
+  - *Discovery for the mesh:* `port.list` is the typed hook other apps
+    call on Capstan's daemon (`ForwardInfo.url`); nothing else changed in
+    them. Friction C9–C11 in `docs/plans/capstan-friction.md`.

@@ -48,6 +48,37 @@ decision = "ask"
 allow_session = false
 note = "deleting several objects at once asks every time"
 
+# A command can do anything the container can: no session grant.
+[[rule]]
+id = "exec"
+action = "pod.exec"
+decision = "ask"
+allow_session = false
+note = "a command in a container asks every time, showing the command"
+
+[[rule]]
+id = "prod-forward"
+action = "port.forward"
+prod = true
+decision = "ask"
+allow_session = false
+note = "a forward to a prod context asks every time"
+
+# "Allow for session" covers the same target (`svc/api`) in the same
+# context and namespace.
+[[rule]]
+id = "forward"
+action = "port.forward"
+decision = "ask"
+note = "a forward asks; the session grant covers the same target"
+
+# Stopping a forward only closes a local listener.
+[[rule]]
+id = "port-stop"
+action = "port.stop"
+decision = "allow"
+note = "stopping a port forward closes a local port"
+
 # "Allow for session" covers the same context and verb.
 [[rule]]
 id = "changes"

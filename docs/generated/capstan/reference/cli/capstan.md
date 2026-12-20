@@ -32,6 +32,10 @@ capstan <COMMAND> [OPTIONS]
 | [`capstan undo`](/reference/cli/undo/) | Roll a Deployment back to its previous revision. |
 | [`capstan tag`](/reference/cli/tag/) | Tag a context (`prod` makes it prod; no tags on a prod-looking context marks it as not prod), and protect namespaces. For you only. |
 | [`capstan reveal`](/reference/cli/reveal/) | Show a Secret's values. For you only. |
+| [`capstan exec`](/reference/cli/exec/) | Run a command in a pod's container, non-interactively: its output (Secret values masked) and exit code. |
+| [`capstan forward`](/reference/cli/forward/) | Forward a local port (127.0.0.1) to a pod, Service or workload. It runs in the daemon until `capstan forwards stop`, its pod goes away, or it is idle. |
+| [`capstan forwards`](/reference/cli/forwards/) | List the running port forwards, or stop one. |
+| [`capstan help`](/reference/cli/help/) | Help for a command, or a topic: `capstan help agents` |
 | [`capstan actions`](/reference/cli/actions/) | List every action (`capstan call` invokes one), or export their schemas. |
 | [`capstan call`](/reference/cli/call/) | Invoke any action with JSON input and print its JSON output. |
 | [`capstan daemon`](/reference/cli/daemon/) | Start, stop and inspect the background daemon, where agents' calls wait for your approval. |

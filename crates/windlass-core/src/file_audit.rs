@@ -200,6 +200,16 @@ impl FileAudit {
         }
     }
 
+    /// A log at `path` that masks inputs as `P`'s approvals do
+    /// ([`Product::redact_input`](crate::Product::redact_input)), with the
+    /// other defaults. Prefer it to [`builder`](Self::builder) for a
+    /// product's audit log: a product that masks free text in its inputs
+    /// (a manifest's Secret values, a command's stdin) gets the same
+    /// masking in its log without having to remember it.
+    pub fn for_product<P: crate::Product>(path: impl Into<PathBuf>) -> FileAuditBuilder {
+        Self::builder(path).redact(P::redact_input)
+    }
+
     /// [`builder`](Self::builder) with the defaults, opened.
     pub fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
         Self::builder(path).open()
@@ -409,6 +419,41 @@ mod tests {
         assert_eq!(got[0]["input"]["id"], "masked by the product");
         assert_eq!(got[1]["input"]["sql"], "select ?");
         assert_eq!(got[1]["input"]["id"], "x");
+    }
+
+    /// A product whose inputs hold free text the key rules can't see.
+    #[derive(Debug)]
+    enum Shell {}
+
+    impl crate::Product for Shell {
+        type Event = crate::events::Event;
+        const NO_RESPONDER_MESSAGE: &'static str = "nobody can answer approvals here";
+        const APPROVAL_HINT: &'static str = "answer approvals in the shell app";
+        const NO_RESPONDER_REASON: &'static str = "no shell window is open";
+        const NO_RESPONDER_ADVICE: &'static str = "Ask the user to open the shell app.";
+        const SECRET_ENV_PREFIX: &'static str = "SHELL_SECRET_";
+        fn redact_input(action: &str, input: &Value) -> Value {
+            let mut out = redact_action_input(action, input);
+            if let Some(stdin) = out.get_mut("stdin") {
+                *stdin = json!(REDACTED);
+            }
+            out
+        }
+    }
+
+    #[test]
+    fn a_products_log_masks_as_its_approvals_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        let audit = FileAudit::for_product::<Shell>(&path).open().unwrap();
+        let mut r = record(cli(), "pod.exec");
+        r.input["stdin"] = json!("the secret input");
+        audit.record(&r);
+        audit.flush();
+        let got = lines(&path);
+        assert_eq!(got[0]["input"]["stdin"], REDACTED);
+        assert_eq!(got[0]["input"]["password"], REDACTED);
+        assert_eq!(got[0]["input"]["id"], "x");
     }
 
     fn texts(path: &Path) -> Vec<String> {

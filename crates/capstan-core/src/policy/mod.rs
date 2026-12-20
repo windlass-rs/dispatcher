@@ -16,12 +16,18 @@
 //! | `fixed:tag` | `context.tag` (prod tags, protected namespaces) | deny |
 //! | `fixed:protected` | any change in a protected namespace (not a dry run) | deny |
 //! | `fixed:prod-delete` | `resource.delete` on a prod context | deny |
+//! | `fixed:protected-access` | `pod.exec` or `port.forward` in a protected namespace | deny |
+//! | `fixed:prod-exec` | `pod.exec` on a prod context | deny |
 //! | `builtin:unknown-context` | a context that isn't in the kubeconfig | allow (the action fails) |
 //! | `builtin:dry-run` | `resource.apply` with `dry_run` | allow |
 //! | `builtin:prod-logs` | `log.read` on a prod context | ask; a session grant covers that context and namespace |
-//! | `builtin:reads` | every read (`context.list`, `resource.list`, `resource.get`, `resource.diff`, `event.list`, `log.read`) | allow |
+//! | `builtin:reads` | every read (`context.list`, `resource.list`, `resource.get`, `resource.diff`, `event.list`, `log.read`, `port.list`) | allow |
 //! | `builtin:prod-changes` | any change on a prod context | ask, every time, with the diff |
 //! | `builtin:bulk-delete` | `resource.delete` matching more than one object | ask, every time |
+//! | `builtin:exec` | `pod.exec` | ask, every time, with the command |
+//! | `builtin:prod-forward` | `port.forward` on a prod context | ask, every time |
+//! | `builtin:forward` | `port.forward` | ask; a session grant covers that target in that context and namespace |
+//! | `builtin:port-stop` | `port.stop` (a local listener) | allow |
 //! | `builtin:changes` | `resource.apply`, `resource.delete`, `workload.scale`, `workload.restart`, `rollout.undo` | ask; a session grant covers that context and verb |
 //! | `builtin:ask` | anything else | ask |
 //!
@@ -78,6 +84,8 @@ pub enum Verb {
     Undo,
     Reveal,
     Tag,
+    Exec,
+    Forward,
 }
 
 impl Verb {
@@ -95,6 +103,8 @@ impl Verb {
         Self::Undo,
         Self::Reveal,
         Self::Tag,
+        Self::Exec,
+        Self::Forward,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -112,6 +122,8 @@ impl Verb {
             Self::Undo => "undo",
             Self::Reveal => "reveal",
             Self::Tag => "tag",
+            Self::Exec => "exec",
+            Self::Forward => "forward",
         }
     }
 
@@ -138,6 +150,8 @@ impl Verb {
             "workload.scale" => Self::Scale,
             "workload.restart" => Self::Restart,
             "rollout.undo" => Self::Undo,
+            "pod.exec" => Self::Exec,
+            "port.forward" => Self::Forward,
             _ => return None,
         })
     }
@@ -234,6 +248,8 @@ impl KubeTarget {
             Verb::Logs => "read the logs of",
             Verb::Undo => "roll back",
             Verb::Reveal => "reveal",
+            Verb::Exec => "run a command in",
+            Verb::Forward => "forward a local port to",
             Verb::Apply if self.dry_run => "dry-run apply",
             v => v.as_str(),
         };
@@ -255,6 +271,8 @@ pub const RESOLVED: &[&str] = &[
     "workload.scale",
     "workload.restart",
     "rollout.undo",
+    "pod.exec",
+    "port.forward",
 ];
 
 /// The longest diff an approval carries.
@@ -405,8 +423,17 @@ pub async fn resolve(
             }
         }
         _ => {
+            let name = text(input, "name");
+            // `deployment/api`, `svc/api`: a kind and a name.
+            let named = name
+                .filter(|_| matches!(verb, Verb::Logs | Verb::Exec | Verb::Forward))
+                .and_then(|n| n.split_once('/'));
             let kind_name = match verb {
-                Verb::Logs => Some("Pod".to_owned()),
+                Verb::Logs | Verb::Exec | Verb::Forward => Some(
+                    named
+                        .and_then(|(k, _)| crate::kinds::builtin(k))
+                        .map_or_else(|| "Pod".to_owned(), |k| k.kind().to_owned()),
+                ),
                 Verb::Events => Some("Event".to_owned()),
                 Verb::Reveal => Some("Secret".to_owned()),
                 Verb::Undo => Some("Deployment".to_owned()),
@@ -418,7 +445,6 @@ pub async fn resolve(
                 .map(|k| k.kind().to_owned())
                 .or(kind_name.clone());
             let cluster_scoped = builtin.as_ref().is_some_and(|k| !k.namespaced);
-            let name = text(input, "name");
             if let Some(kind) = &kind {
                 target.kinds.push(kind.clone());
             }
@@ -429,13 +455,20 @@ pub async fn resolve(
             }
             let kind_lower = kind.clone().unwrap_or_default().to_ascii_lowercase();
             target.object = match (name, text(input, "selector")) {
-                (Some(name), _) if verb == Verb::Logs && name.contains('/') => {
-                    Some(name.to_owned())
-                }
+                (Some(_), _) if named.is_some() => Some(format!(
+                    "{kind_lower}/{}",
+                    named.map(|(_, n)| n).unwrap_or_default()
+                )),
                 (Some(name), _) => Some(format!("{kind_lower}/{name}")),
                 (None, Some(selector)) => Some(format!("{kind_lower} matching {selector}")),
                 (None, None) => None,
             };
+            if verb == Verb::Exec {
+                target.change = Some(exec_change(input));
+            }
+            if verb == Verb::Forward {
+                target.change = Some(forward_change(input));
+            }
             if matches!(
                 verb,
                 Verb::Delete | Verb::Scale | Verb::Restart | Verb::Undo
@@ -449,6 +482,48 @@ pub async fn resolve(
         .iter()
         .any(|ns| is_protected(&protected_list, ns));
     Ok(target)
+}
+
+/// `` `ls -la /app` in container api `` (credential-looking arguments
+/// masked).
+fn exec_change(input: &Value) -> String {
+    let args: Vec<String> = input
+        .get("command")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let line = crate::mask::command_line(&crate::mask::redact_command(&args));
+    let line = crate::text::one_line(&line, 300);
+    let container = text(input, "container")
+        .map(|c| format!(" in container {c}"))
+        .unwrap_or_default();
+    let stdin = input
+        .get("stdin")
+        .and_then(Value::as_str)
+        .map(|s| format!(", with {} bytes of stdin", s.len()))
+        .unwrap_or_default();
+    format!("`{line}`{container}{stdin}")
+}
+
+/// `127.0.0.1:8080 → port 80`.
+fn forward_change(input: &Value) -> String {
+    let local = input
+        .get("local_port")
+        .and_then(Value::as_u64)
+        .filter(|p| *p != 0)
+        .map_or_else(
+            || "127.0.0.1 (any port)".to_owned(),
+            |p| format!("127.0.0.1:{p}"),
+        );
+    let port = input
+        .get("port")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "its first port".to_owned(), |p| format!("port {p}"));
+    format!("{local} → {port}")
 }
 
 async fn preview_apply(
@@ -625,6 +700,24 @@ impl PolicyHooks<CapstanRule> for Words {
                 "context {ctx} is prod{prod_why}: agents never delete there; the user can run \
                  `capstan delete` themselves"
             ),
+            "fixed:prod-exec" => format!(
+                "context {ctx} is prod{prod_why}: agents never run commands in its pods; the user \
+                 can run `capstan exec` themselves"
+            ),
+            "builtin:exec" => {
+                "a command in a container can do anything the container can: it asks every time"
+                    .to_owned()
+            }
+            "builtin:prod-forward" => {
+                format!("context {ctx} is prod{prod_why}: every forward asks, every time")
+            }
+            "fixed:protected-access" => {
+                let protected = t.map(|t| t.namespaces.join(", ")).unwrap_or_default();
+                format!(
+                    "namespace {protected} is protected on {ctx}: agents never run commands in \
+                     its pods or forward ports to them"
+                )
+            }
             "fixed:protected" => {
                 let protected = t.map(|t| t.namespaces.join(", ")).unwrap_or_default();
                 format!(
@@ -636,11 +729,17 @@ impl PolicyHooks<CapstanRule> for Words {
         }
     }
 
-    /// Logs: the same context and namespace. Changes: the same context and
-    /// verb.
+    /// Logs: the same context and namespace. Forwards: the same target.
+    /// Changes: the same context and verb.
     fn grant_key(&self, call: &Call<'_, KubeTarget>) -> Option<String> {
         let t = call.target?;
         match t.verb {
+            Verb::Forward => Some(format!(
+                "{}/{}:forward:{}",
+                t.context,
+                t.namespaces.first().map_or("", String::as_str),
+                t.object.as_deref().unwrap_or_default()
+            )),
             Verb::Logs => Some(format!(
                 "{}/{}:logs",
                 t.context,
@@ -708,7 +807,9 @@ mod tests {
                 "fixed:reveal",
                 "fixed:tag",
                 "fixed:protected",
-                "fixed:prod-delete"
+                "fixed:prod-delete",
+                "fixed:protected-access",
+                "fixed:prod-exec"
             ]
         );
         assert_eq!(
@@ -720,6 +821,10 @@ mod tests {
                 "builtin:reads",
                 "builtin:prod-changes",
                 "builtin:bulk-delete",
+                "builtin:exec",
+                "builtin:prod-forward",
+                "builtin:forward",
+                "builtin:port-stop",
                 "builtin:changes",
                 "builtin:ask"
             ]
@@ -729,7 +834,7 @@ mod tests {
     #[test]
     fn bad_conditions_are_refused() {
         for bad in [
-            "[[rule]]\nverb = \"exec\"\ndecision = \"ask\"",
+            "[[rule]]\nverb = \"explode\"\ndecision = \"ask\"",
             "[[rule]]\ntags = []\ndecision = \"ask\"",
             "[[rule]]\nhost = \"x\"\ndecision = \"ask\"",
         ] {

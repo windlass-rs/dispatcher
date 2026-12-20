@@ -21,8 +21,12 @@ Every action, as agents and MCP clients see it. Run one with `capstan call ACTIO
 | [`context.tag`](/reference/actions/context/tag/) | `write` | Tag Context |
 | [`event.list`](/reference/actions/event/list/) | `read` | List Events |
 | [`log.read`](/reference/actions/log/read/) | `read` | Read Logs |
+| [`pod.exec`](/reference/actions/pod/exec/) | `external` | Exec in Pod |
 | [`policy.rules`](/reference/actions/policy/rules/) | `read` | List Approval Rules |
 | [`policy.test`](/reference/actions/policy/test/) | `read` | Test Approval Rules |
+| [`port.forward`](/reference/actions/port/forward/) | `external` | Forward Port |
+| [`port.list`](/reference/actions/port/list/) | `read` | List Port Forwards |
+| [`port.stop`](/reference/actions/port/stop/) | `write` | Stop Port Forward |
 | [`resource.apply`](/reference/actions/resource/apply/) | `write` | Apply Manifest |
 | [`resource.delete`](/reference/actions/resource/delete/) | `write` | Delete Resource |
 | [`resource.diff`](/reference/actions/resource/diff/) | `read` | Diff Manifest |

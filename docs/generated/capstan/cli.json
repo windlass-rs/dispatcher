@@ -1,6 +1,6 @@
 {
   "about": "The Kubernetes console your coding agent can't hurt prod with",
-  "after_help": null,
+  "after_help": "Coding agents: `capstan help agents` prints a short guide.",
   "args": [
     {
       "defaults": [],
@@ -966,6 +966,267 @@
       "long_about": null,
       "name": "reveal",
       "path": "capstan reveal",
+      "subcommands": []
+    },
+    {
+      "about": "Run a command in a pod's container, non-interactively: its output (Secret values masked) and exit code",
+      "after_help": "Examples:\n  capstan exec api-7d9f -- ls -la /app\n  capstan exec deployment/api -c app -- sh -c 'ps aux | grep node'\n  echo 'select 1;' | capstan exec svc/db -i -- psql -U app\n\nAgents: asks the user every time; never on a prod context or in a protected namespace.",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "A pod, or one running pod of a workload or Service (deployment/api, svc/api)",
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The container (default: the pod's default, else its first)",
+          "id": "container",
+          "long": "container",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "c",
+          "takes_value": true,
+          "value_names": [
+            "CONTAINER"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Pass this command's stdin to it",
+          "id": "stdin",
+          "long": "stdin",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "i",
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "How long it may run: 30s (default), at most 10m",
+          "id": "timeout",
+          "long": "timeout",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TIMEOUT"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The command and its arguments, after `--`",
+          "id": "command",
+          "long": null,
+          "long_help": null,
+          "multiple": true,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "COMMAND"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "exec",
+      "path": "capstan exec",
+      "subcommands": []
+    },
+    {
+      "about": "Forward a local port (127.0.0.1) to a pod, Service or workload. It runs in the daemon until `capstan forwards stop`, its pod goes away, or it is idle",
+      "after_help": "Examples:\n  capstan forward svc/api              # the Service's first port, any local port\n  capstan forward svc/api 8080:80      # 127.0.0.1:8080 → the Service's port 80\n  capstan forward api-7d9f 5432 --idle-timeout 2h\n  capstan forwards                     # what runs\n  capstan forwards stop ID\n\nAgents: asks the user (a session grant covers the same target; on prod, every time); never in a protected namespace.",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "A pod, or a Service or workload (svc/api, deployment/api)",
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "[LOCAL:]PORT: the port (a Service's own), and the local one (default: any free one)",
+          "id": "ports",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "[LOCAL:]PORT"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Stop after this long without a connection: 30m (default), at most 24h",
+          "id": "idle_timeout",
+          "long": "idle-timeout",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "IDLE_TIMEOUT"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "forward",
+      "path": "capstan forward",
+      "subcommands": []
+    },
+    {
+      "about": "List the running port forwards, or stop one",
+      "after_help": "Examples:\n  capstan forwards\n  capstan forwards --stopped\n  capstan forwards stop 1a2b3c4d\n  capstan forwards stop --all",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Also the recently stopped ones, and why",
+          "id": "stopped",
+          "long": "stopped",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
+      "long_about": null,
+      "name": "forwards",
+      "path": "capstan forwards",
+      "subcommands": [
+        {
+          "about": "Stop a forward by id (or every one)",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": null,
+              "id": "id",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ID"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": null,
+              "id": "all",
+              "long": "all",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            }
+          ],
+          "long_about": null,
+          "name": "stop",
+          "path": "capstan forwards stop",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "Help for a command, or a topic: `capstan help agents`",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "`agents`, or a command (`help forward`)",
+          "id": "topic",
+          "long": null,
+          "long_help": null,
+          "multiple": true,
+          "positional": true,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TOPIC"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "help",
+      "path": "capstan help",
       "subcommands": []
     },
     {

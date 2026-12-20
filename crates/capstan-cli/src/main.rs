@@ -18,9 +18,10 @@ use std::sync::{Arc, LazyLock};
 use capstan_core::{CAPSTAN, Capstan, Clusters, ConfigStore, Options, Registry};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
+use windlass_cli::backend::{BusyDaemon, open_backend_at};
 use windlass_cli::commands::{self, AppRuntime, GlobalArgs, StandardCommand};
+use windlass_cli::spawn::SpawnOptions;
 use windlass_cli::{CliApp, Code, Exit};
-use windlass_core::Product;
 use windlass_core::action::{ApprovalBroker, Invocation};
 use windlass_core::file_audit::FileAudit;
 use windlass_docs::FileSchema;
@@ -38,8 +39,9 @@ struct CapstanApp;
 impl CapstanApp {
     fn registry(broker: ApprovalBroker<Capstan>) -> anyhow::Result<Arc<Registry>> {
         let audit = windlass_cli::audit::open(|| {
-            FileAudit::builder(CAPSTAN.audit_log_path()?)
-                .redact(Capstan::redact_input)
+            // Masked as approvals are: manifests' Secret values, exec's
+            // stdin and credential-looking arguments.
+            FileAudit::for_product::<Capstan>(CAPSTAN.audit_log_path()?)
                 .open()
                 .ok()
         });
@@ -85,17 +87,22 @@ impl AppRuntime for CapstanApp {
         Some(
             "Then: `capstan contexts` to see which contexts are prod (`capstan tag CONTEXT prod` \
              to mark one), and `capstan daemon start` with `capstan approvals watch` to answer \
-             agents' changes."
+             agents' changes. Agents learn the rest from `capstan help agents`."
                 .into(),
         )
     }
 }
 
+/// `capstan help agents`: how a coding agent uses Capstan.
+const AGENTS_GUIDE: &str = include_str!("agents-guide.txt");
+
 #[derive(Debug, Parser)]
 #[command(
     name = "capstan",
     version,
-    about = "The Kubernetes console your coding agent can't hurt prod with"
+    about = "The Kubernetes console your coding agent can't hurt prod with",
+    after_help = "Coding agents: `capstan help agents` prints a short guide.",
+    disable_help_subcommand = true
 )]
 struct Cli {
     #[command(flatten)]
@@ -254,12 +261,81 @@ enum Command {
         #[arg(long)]
         key: Option<String>,
     },
+    /// Run a command in a pod's container, non-interactively: its output
+    /// (Secret values masked) and exit code.
+    #[command(
+        after_help = "Examples:\n  capstan exec api-7d9f -- ls -la /app\n  capstan exec deployment/api -c app -- sh -c 'ps aux | grep node'\n  echo 'select 1;' | capstan exec svc/db -i -- psql -U app\n\nAgents: asks the user every time; never on a prod context or in a protected namespace."
+    )]
+    Exec {
+        /// A pod, or one running pod of a workload or Service
+        /// (deployment/api, svc/api).
+        name: String,
+        /// The container (default: the pod's default, else its first).
+        #[arg(short, long)]
+        container: Option<String>,
+        /// Pass this command's stdin to it.
+        #[arg(short = 'i', long)]
+        stdin: bool,
+        /// An interactive terminal: not in Capstan yet.
+        #[arg(short = 't', long, hide = true)]
+        tty: bool,
+        /// How long it may run: 30s (default), at most 10m.
+        #[arg(long)]
+        timeout: Option<String>,
+        /// The command and its arguments, after `--`.
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<String>,
+    },
+    /// Forward a local port (127.0.0.1) to a pod, Service or workload. It
+    /// runs in the daemon until `capstan forwards stop`, its pod goes
+    /// away, or it is idle.
+    #[command(
+        after_help = "Examples:\n  capstan forward svc/api              # the Service's first port, any local port\n  capstan forward svc/api 8080:80      # 127.0.0.1:8080 → the Service's port 80\n  capstan forward api-7d9f 5432 --idle-timeout 2h\n  capstan forwards                     # what runs\n  capstan forwards stop ID\n\nAgents: asks the user (a session grant covers the same target; on prod, every time); never in a protected namespace."
+    )]
+    Forward {
+        /// A pod, or a Service or workload (svc/api, deployment/api).
+        name: String,
+        /// [LOCAL:]PORT: the port (a Service's own), and the local one
+        /// (default: any free one).
+        #[arg(value_name = "[LOCAL:]PORT")]
+        ports: Option<String>,
+        /// Stop after this long without a connection: 30m (default), at
+        /// most 24h.
+        #[arg(long)]
+        idle_timeout: Option<String>,
+    },
+    /// List the running port forwards, or stop one.
+    #[command(
+        after_help = "Examples:\n  capstan forwards\n  capstan forwards --stopped\n  capstan forwards stop 1a2b3c4d\n  capstan forwards stop --all"
+    )]
+    Forwards {
+        /// Also the recently stopped ones, and why.
+        #[arg(long)]
+        stopped: bool,
+        #[command(subcommand)]
+        command: Option<ForwardsCommand>,
+    },
+    /// Help for a command, or a topic: `capstan help agents`.
+    Help {
+        /// `agents`, or a command (`help forward`).
+        topic: Vec<String>,
+    },
     /// The reference docs (`docs export --out DIR`): opt-in, from
     /// `windlass-docs`.
     #[command(hide = true)]
     Docs(windlass_docs::command::DocsArgs),
     #[command(flatten)]
     Standard(StandardCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum ForwardsCommand {
+    /// Stop a forward by id (or every one).
+    Stop {
+        id: Option<String>,
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -322,6 +398,7 @@ fn run(cli: &Cli) -> anyhow::Result<Code> {
         Command::Docs(args) => {
             return windlass_docs::command::run::<_, Cli>(&CapstanApp, &docs(), args);
         }
+        Command::Help { topic } => return help(topic),
         Command::Contexts { check } => ("context.list", json!({ "check": check })),
         Command::Get {
             kind,
@@ -440,23 +517,166 @@ fn run(cli: &Cli) -> anyhow::Result<Code> {
                 with(on(cli)?, json!({ "name": name, "key": key })),
             )
         }
+        Command::Exec {
+            name,
+            container,
+            stdin,
+            tty,
+            timeout,
+            command,
+        } => {
+            if *tty {
+                return Err(Exit::new(
+                    Code::USAGE,
+                    "interactive terminals aren't in Capstan yet: use `kubectl exec -it` for a \
+                     shell (agents never get one)",
+                )
+                .into());
+            }
+            let stdin = if *stdin {
+                let mut text = String::new();
+                std::io::stdin()
+                    .read_to_string(&mut text)
+                    .map_err(|e| Exit::new(Code::USAGE, format!("stdin: {e}")))?;
+                Some(text)
+            } else {
+                None
+            };
+            let input = json!({
+                "name": name, "container": container, "command": command, "stdin": stdin,
+                "timeout": timeout,
+            });
+            ("pod.exec", with(on(cli)?, input))
+        }
+        Command::Forward {
+            name,
+            ports,
+            idle_timeout,
+        } => {
+            let (local, port) = match ports.as_deref().map(parse_ports).transpose()? {
+                Some((local, port)) => (local, Some(port)),
+                None => (None, None),
+            };
+            let input = json!({
+                "name": name, "port": port, "local_port": local, "idle_timeout": idle_timeout,
+            });
+            ("port.forward", with(on(cli)?, input))
+        }
+        Command::Forwards {
+            stopped,
+            command: None,
+        } => (
+            "port.list",
+            json!({ "context": cli.context, "stopped": stopped }),
+        ),
+        Command::Forwards {
+            command: Some(ForwardsCommand::Stop { id, all }),
+            ..
+        } => {
+            if id.is_none() && !all {
+                return Err(Exit::new(
+                    Code::USAGE,
+                    "name the forward (`capstan forwards` lists them), or --all",
+                )
+                .into());
+            }
+            ("port.stop", json!({ "id": id, "all": all }))
+        }
     };
     // Optional arguments the user left out are absent, not `null`.
     let mut input = input;
     if let Value::Object(map) = &mut input {
         map.retain(|_, v| !v.is_null());
     }
+    // A forward outlives the command: it runs in the daemon (started if
+    // needed), unless `--no-daemon` keeps it here until Ctrl-C.
+    let mut global = cli.global.clone();
+    let forward = action == "port.forward";
+    if forward && !global.no_daemon {
+        global.daemon = true;
+    }
+    // Forwards live in the daemon: their commands keep using it even when
+    // it is an older build that can't be replaced while they run.
+    let keep = matches!(action, "port.forward" | "port.list" | "port.stop");
     let runtime = tokio::runtime::Runtime::new()?;
-    let out = runtime.block_on(async {
-        let backend = commands::open(&CapstanApp, &cli.global, None).await?;
+    let (out, held_here) = runtime.block_on(async {
+        let backend = if keep {
+            let socket = global.socket_path(&APP)?;
+            let spawn = SpawnOptions {
+                verbose: global.verbose,
+                ..SpawnOptions::default()
+            };
+            open_backend_at::<Capstan>(
+                &APP,
+                global.mode(),
+                &socket,
+                &spawn,
+                BusyDaemon::Keep,
+                None,
+                || commands::embedded(&CapstanApp, None),
+            )
+            .await?
+        } else {
+            commands::open(&CapstanApp, &global, None).await?
+        };
         let call = Invocation::new(action, input, APP.caller());
-        anyhow::Ok(backend.backend.invoke(call).await.map_err(Exit::from)?)
+        let out = backend.backend.invoke(call).await.map_err(Exit::from)?;
+        anyhow::Ok((out, !backend.kind.is_daemon()))
     })?;
     if cli.global.json {
         println!("{}", serde_json::to_string_pretty(&out)?);
     } else {
         output::print(action, &out);
     }
+    if forward && held_here {
+        eprintln!("forwarding in this process (--no-daemon): Ctrl-C stops it");
+        runtime.block_on(tokio::signal::ctrl_c())?;
+        return Ok(Code::INTERRUPTED);
+    }
+    if action == "pod.exec" {
+        return Ok(match out["exit_code"].as_i64() {
+            Some(0) => Code::OK,
+            Some(code) => Code(u8::try_from(code).unwrap_or(1).max(1)),
+            // Timed out.
+            None => Code::FAILED,
+        });
+    }
+    Ok(Code::OK)
+}
+
+/// `8080:80` (local 8080, port 80) or `80`.
+fn parse_ports(text: &str) -> anyhow::Result<(Option<u16>, u16)> {
+    let bad = || {
+        Exit::new(
+            Code::USAGE,
+            format!("{text:?}: expected PORT or LOCAL:PORT, like 8080:80"),
+        )
+    };
+    let port = |p: &str| p.trim().parse::<u16>().map_err(|_| bad());
+    Ok(match text.split_once(':') {
+        Some((local, remote)) => (Some(port(local)?), port(remote)?),
+        None => (None, port(text)?),
+    })
+}
+
+/// `capstan help agents`, or a command's help.
+fn help(topic: &[String]) -> anyhow::Result<Code> {
+    if topic.len() == 1 && topic[0] == "agents" {
+        print!("{AGENTS_GUIDE}");
+        return Ok(Code::OK);
+    }
+    let mut command = commands::command::<Cli>(&CapstanApp);
+    for word in topic {
+        command = command.find_subcommand(word).cloned().ok_or_else(|| {
+            Exit::new(
+                Code::USAGE,
+                format!(
+                    "no command or topic {word:?}: try `capstan help agents` or `capstan --help`"
+                ),
+            )
+        })?;
+    }
+    command.print_long_help()?;
     Ok(Code::OK)
 }
 

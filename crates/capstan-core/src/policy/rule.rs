@@ -35,7 +35,8 @@ windlass_core::policy_rule! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub kind: Option<OneOrMany>,
         /// Verbs: `contexts`, `list`, `get`, `logs`, `events`, `diff`,
-        /// `apply`, `delete`, `scale`, `restart`, `undo`, `reveal`, `tag`.
+        /// `apply`, `delete`, `scale`, `restart`, `undo`, `reveal`, `tag`,
+        /// `exec`, `forward`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub verb: Option<OneOrMany>,
         /// Whether the call is a dry run (`resource.apply` with `dry_run`).

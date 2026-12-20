@@ -1339,6 +1339,134 @@
       "title": "Read Logs"
     },
     {
+      "description": "Runs a command in a pod's container, non-interactively (no shell unless you run one), and returns its stdout, stderr and exit code, each stream at most 64 KiB, Secret values masked. Agents: asks the user every time; never on a prod context or in a protected namespace.",
+      "id": "pod.exec",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Where every call but `context.list` happens.",
+        "properties": {
+          "command": {
+            "description": "The program and its arguments, run directly (no shell): `[\"ls\",\n\"-la\", \"/app\"]`; for a pipeline, `[\"sh\", \"-c\", \"ps aux | grep\nnode\"]`.",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "container": {
+            "description": "The container (default: the pod's default one, else its first).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "context": {
+            "description": "The kubeconfig context (`capstan contexts` lists them). Always\nnamed: there is no default context.",
+            "type": "string"
+          },
+          "name": {
+            "description": "A pod, or one running pod of a workload or Service:\n`deployment/api`, `svc/api`.",
+            "type": "string"
+          },
+          "namespace": {
+            "description": "The namespace. Default: the context's, else `default`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stdin": {
+            "description": "Text for the command's stdin (never kept in the audit log).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeout": {
+            "description": "How long it may run: `30s` (default), at most `10m`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "context",
+          "name",
+          "command"
+        ],
+        "title": "ExecInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "command": {
+            "description": "The command line (credential-looking arguments masked).",
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "context": {
+            "type": "string"
+          },
+          "exit_code": {
+            "description": "Its exit code; absent when it timed out.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "masked": {
+            "description": "How many Secret values (or credential-looking values) were masked.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "pod": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          },
+          "stdout": {
+            "description": "What it printed (Secret values masked), at most 64 KiB.",
+            "type": "string"
+          },
+          "timed_out": {
+            "description": "It ran out of time (the output is what came before).",
+            "type": "boolean"
+          },
+          "truncated": {
+            "description": "A stream was cut at 64 KiB.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "context",
+          "namespace",
+          "pod",
+          "container",
+          "command",
+          "stdout",
+          "stderr",
+          "truncated",
+          "timed_out",
+          "masked"
+        ],
+        "title": "ExecOutput",
+        "type": "object"
+      },
+      "side_effect": "external",
+      "title": "Exec in Pod"
+    },
+    {
       "description": "The approval rules in the order they are checked (fixed, the user's policy.toml, built-in): the first that matches an agent's call decides.",
       "id": "policy.rules",
       "input_schema": {
@@ -1576,6 +1704,690 @@
       },
       "side_effect": "read",
       "title": "Test Approval Rules"
+    },
+    {
+      "description": "Forwards a local port on 127.0.0.1 to a pod, a Service (`svc/api`) or a workload, and returns its URL; it keeps running (in the daemon) until `port.stop`, its pod goes away, or 30 minutes without a connection. Agents: asks the user (on prod, every time); never in a protected namespace.",
+      "id": "port.forward",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Where every call but `context.list` happens.",
+        "properties": {
+          "context": {
+            "description": "The kubeconfig context (`capstan contexts` lists them). Always\nnamed: there is no default context.",
+            "type": "string"
+          },
+          "idle_timeout": {
+            "description": "It stops after this long without a connection: `30m` (default),\nat most `24h`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "local_port": {
+            "description": "The local port on 127.0.0.1 (default: any free one).",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "A pod, a Service (`svc/api`: one of its running pods) or a\nworkload (`deployment/api`).",
+            "type": "string"
+          },
+          "namespace": {
+            "description": "The namespace. Default: the context's, else `default`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "description": "The port: a Service's own port (default: its first), or the pod's\n(default: its first declared container port).",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "context",
+          "name"
+        ],
+        "title": "ForwardInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "One forward, running or stopped. The typed record other apps discover\nthrough `port.list` (Dispatcher could use `url` as an environment's\nbase URL).",
+        "properties": {
+          "active": {
+            "description": "Connections open now.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "address": {
+            "description": "`127.0.0.1:54321`.",
+            "type": "string"
+          },
+          "connections": {
+            "description": "Connections so far.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "context": {
+            "type": "string"
+          },
+          "id": {
+            "description": "What `port.stop` takes.",
+            "type": "string"
+          },
+          "idle_timeout_secs": {
+            "description": "It stops after this long without a connection.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_error": {
+            "description": "The last connection's error (`connection refused`, ...).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_used_ms": {
+            "description": "The last connection's end (or the start), Unix milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "local_port": {
+            "description": "Always on 127.0.0.1.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "note": {
+            "description": "What happens next, in words.",
+            "type": "string"
+          },
+          "pod": {
+            "description": "The pod the connections go to.",
+            "type": "string"
+          },
+          "pod_port": {
+            "description": "Its port.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "port": {
+            "description": "The port asked for (a Service's own port, for a Service).",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prod": {
+            "description": "The context is prod.",
+            "type": "boolean"
+          },
+          "reused": {
+            "description": "The same forward was already running: this is it.",
+            "type": "boolean"
+          },
+          "started_by": {
+            "description": "Who started it (`Claude Code`, `you`).",
+            "type": "string"
+          },
+          "started_ms": {
+            "description": "Unix milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stopped": {
+            "description": "Why it stopped; absent while it runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stopped_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "target": {
+            "description": "What was asked for: `service/api`, `deployment/api`, `pod/api-7d9f`.",
+            "type": "string"
+          },
+          "url": {
+            "description": "`http://127.0.0.1:54321`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "context",
+          "namespace",
+          "target",
+          "port",
+          "pod",
+          "pod_port",
+          "local_port",
+          "address",
+          "url",
+          "prod",
+          "started_by",
+          "started_ms",
+          "idle_timeout_secs",
+          "connections",
+          "active",
+          "last_used_ms",
+          "reused",
+          "note"
+        ],
+        "title": "ForwardOutput",
+        "type": "object"
+      },
+      "side_effect": "external",
+      "title": "Forward Port"
+    },
+    {
+      "description": "Lists the running port forwards (id, context, target, local URL, connections), for people, agents and other apps.",
+      "id": "port.list",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "context": {
+            "description": "Only this context's forwards.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stopped": {
+            "default": false,
+            "description": "Also the recently stopped ones, and why they stopped.",
+            "type": "boolean"
+          }
+        },
+        "title": "PortListInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "forwards": {
+            "description": "The running forwards, oldest first.",
+            "items": {
+              "description": "One forward, running or stopped. The typed record other apps discover\nthrough `port.list` (Dispatcher could use `url` as an environment's\nbase URL).",
+              "properties": {
+                "active": {
+                  "description": "Connections open now.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "address": {
+                  "description": "`127.0.0.1:54321`.",
+                  "type": "string"
+                },
+                "connections": {
+                  "description": "Connections so far.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "context": {
+                  "type": "string"
+                },
+                "id": {
+                  "description": "What `port.stop` takes.",
+                  "type": "string"
+                },
+                "idle_timeout_secs": {
+                  "description": "It stops after this long without a connection.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "last_error": {
+                  "description": "The last connection's error (`connection refused`, ...).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "last_used_ms": {
+                  "description": "The last connection's end (or the start), Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "local_port": {
+                  "description": "Always on 127.0.0.1.",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "pod": {
+                  "description": "The pod the connections go to.",
+                  "type": "string"
+                },
+                "pod_port": {
+                  "description": "Its port.",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "The port asked for (a Service's own port, for a Service).",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "prod": {
+                  "description": "The context is prod.",
+                  "type": "boolean"
+                },
+                "started_by": {
+                  "description": "Who started it (`Claude Code`, `you`).",
+                  "type": "string"
+                },
+                "started_ms": {
+                  "description": "Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "stopped": {
+                  "description": "Why it stopped; absent while it runs.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "stopped_ms": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "target": {
+                  "description": "What was asked for: `service/api`, `deployment/api`, `pod/api-7d9f`.",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "`http://127.0.0.1:54321`.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "context",
+                "namespace",
+                "target",
+                "port",
+                "pod",
+                "pod_port",
+                "local_port",
+                "address",
+                "url",
+                "prod",
+                "started_by",
+                "started_ms",
+                "idle_timeout_secs",
+                "connections",
+                "active",
+                "last_used_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "stopped": {
+            "description": "With `stopped`: the last ones that stopped, newest first.",
+            "items": {
+              "description": "One forward, running or stopped. The typed record other apps discover\nthrough `port.list` (Dispatcher could use `url` as an environment's\nbase URL).",
+              "properties": {
+                "active": {
+                  "description": "Connections open now.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "address": {
+                  "description": "`127.0.0.1:54321`.",
+                  "type": "string"
+                },
+                "connections": {
+                  "description": "Connections so far.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "context": {
+                  "type": "string"
+                },
+                "id": {
+                  "description": "What `port.stop` takes.",
+                  "type": "string"
+                },
+                "idle_timeout_secs": {
+                  "description": "It stops after this long without a connection.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "last_error": {
+                  "description": "The last connection's error (`connection refused`, ...).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "last_used_ms": {
+                  "description": "The last connection's end (or the start), Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "local_port": {
+                  "description": "Always on 127.0.0.1.",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "pod": {
+                  "description": "The pod the connections go to.",
+                  "type": "string"
+                },
+                "pod_port": {
+                  "description": "Its port.",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "The port asked for (a Service's own port, for a Service).",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "prod": {
+                  "description": "The context is prod.",
+                  "type": "boolean"
+                },
+                "started_by": {
+                  "description": "Who started it (`Claude Code`, `you`).",
+                  "type": "string"
+                },
+                "started_ms": {
+                  "description": "Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "stopped": {
+                  "description": "Why it stopped; absent while it runs.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "stopped_ms": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "target": {
+                  "description": "What was asked for: `service/api`, `deployment/api`, `pod/api-7d9f`.",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "`http://127.0.0.1:54321`.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "context",
+                "namespace",
+                "target",
+                "port",
+                "pod",
+                "pod_port",
+                "local_port",
+                "address",
+                "url",
+                "prod",
+                "started_by",
+                "started_ms",
+                "idle_timeout_secs",
+                "connections",
+                "active",
+                "last_used_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "forwards"
+        ],
+        "title": "PortListOutput",
+        "type": "object"
+      },
+      "side_effect": "read",
+      "title": "List Port Forwards"
+    },
+    {
+      "description": "Stops a port forward by id (or `all`), closing its local port.",
+      "id": "port.stop",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "all": {
+            "default": false,
+            "description": "Every forward instead.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The forward (`port.list` shows ids).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "title": "PortStopInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "stopped": {
+            "items": {
+              "description": "One forward, running or stopped. The typed record other apps discover\nthrough `port.list` (Dispatcher could use `url` as an environment's\nbase URL).",
+              "properties": {
+                "active": {
+                  "description": "Connections open now.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "address": {
+                  "description": "`127.0.0.1:54321`.",
+                  "type": "string"
+                },
+                "connections": {
+                  "description": "Connections so far.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "context": {
+                  "type": "string"
+                },
+                "id": {
+                  "description": "What `port.stop` takes.",
+                  "type": "string"
+                },
+                "idle_timeout_secs": {
+                  "description": "It stops after this long without a connection.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "last_error": {
+                  "description": "The last connection's error (`connection refused`, ...).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "last_used_ms": {
+                  "description": "The last connection's end (or the start), Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "local_port": {
+                  "description": "Always on 127.0.0.1.",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "pod": {
+                  "description": "The pod the connections go to.",
+                  "type": "string"
+                },
+                "pod_port": {
+                  "description": "Its port.",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "port": {
+                  "description": "The port asked for (a Service's own port, for a Service).",
+                  "format": "uint16",
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "prod": {
+                  "description": "The context is prod.",
+                  "type": "boolean"
+                },
+                "started_by": {
+                  "description": "Who started it (`Claude Code`, `you`).",
+                  "type": "string"
+                },
+                "started_ms": {
+                  "description": "Unix milliseconds.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "stopped": {
+                  "description": "Why it stopped; absent while it runs.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "stopped_ms": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "target": {
+                  "description": "What was asked for: `service/api`, `deployment/api`, `pod/api-7d9f`.",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "`http://127.0.0.1:54321`.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "context",
+                "namespace",
+                "target",
+                "port",
+                "pod",
+                "pod_port",
+                "local_port",
+                "address",
+                "url",
+                "prod",
+                "started_by",
+                "started_ms",
+                "idle_timeout_secs",
+                "connections",
+                "active",
+                "last_used_ms"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "stopped"
+        ],
+        "title": "PortStopOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Stop Port Forward"
     },
     {
       "description": "Server-side applies a manifest (YAML or JSON); call it with `dry_run: true` first, which returns the diff against the live objects, changes nothing and needs no approval. A real apply (field manager capstan) asks the user, showing that diff; on a prod context it asks every time, and protected namespaces (kube-system...) are refused.",

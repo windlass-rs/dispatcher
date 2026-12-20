@@ -10,22 +10,38 @@ use windlass_mcp::{GroupSet, HiddenActions, McpProduct, Text, ToolCatalog, ToolG
 pub const INSTRUCTIONS: &str = "Capstan is the user's Kubernetes console. Every tool names its \
 kubeconfig context: list them with context.list (prod contexts are marked). Reads are free: \
 resource.list (compact tables), resource.get (Secret values are always masked), log.read (asks \
-first on prod). Before changing anything, call resource.apply with dry_run: true (or \
-resource.diff) and show the diff; a real resource.apply waits for the user's approval in \
-`capstan approvals watch`, and on prod it asks every time. Agents never delete on prod, never \
-change protected namespaces (kube-system...) and never see Secret values. More tools \
-(resource.delete, workload.scale, workload.restart, rollout.undo, event.list): `capstan mcp \
---tools core,ops`.";
+first on prod). Before changing anything, call resource.apply with dry_run: true and show the \
+diff; a real resource.apply waits for the user's approval in `capstan approvals watch`, and on \
+prod it asks every time. port.forward returns a local URL (127.0.0.1) to a pod or Service and \
+runs until port.stop; asking again for the same target returns the running one. Agents never \
+delete or exec on prod, never change, exec or forward in protected namespaces (kube-system...) \
+and never see Secret values. More tools (pod.exec, resource.delete, workload.scale, \
+workload.restart, rollout.undo, resource.diff, event.list, port.list): `capstan mcp --tools \
+core,ops`.";
 
-/// The core group: what an agent needs to look and to change, safely.
-pub const CORE: [&str; 6] = [
+/// The core group: what an agent needs to look, to change safely, and to
+/// reach a service.
+pub const CORE: [&str; 7] = [
     "context.list",
     "resource.list",
     "resource.get",
     "log.read",
+    // With `dry_run: true`, the diff (what `resource.diff` does).
     "resource.apply",
-    // In place of `port.forward` until wave 2.
+    "port.forward",
+    "port.stop",
+];
+
+/// `--tools ops`: the other changes, commands in pods, and the rest.
+pub const OPS: [&str; 8] = [
+    "pod.exec",
+    "resource.delete",
+    "workload.scale",
+    "workload.restart",
+    "rollout.undo",
     "resource.diff",
+    "event.list",
+    "port.list",
 ];
 
 pub fn product() -> Arc<McpProduct> {
@@ -40,13 +56,7 @@ pub fn product() -> Arc<McpProduct> {
         tools: ToolCatalog {
             groups: vec![
                 ToolGroupDef::new("core").ids(CORE),
-                ToolGroupDef::new("ops").ids([
-                    "resource.delete",
-                    "workload.scale",
-                    "workload.restart",
-                    "rollout.undo",
-                    "event.list",
-                ]),
+                ToolGroupDef::new("ops").ids(OPS),
             ],
             fallback: 1,
             default: GroupSet::of(0),

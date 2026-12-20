@@ -90,6 +90,16 @@ fn calls(ns: &str) -> Vec<(&'static str, &'static str, Value)> {
             json!({ "namespace": ns, "name": "db" }),
         ),
         ("tag", "context.tag", json!({ "tags": [] })),
+        (
+            "exec",
+            "pod.exec",
+            json!({ "namespace": ns, "name": "api-2-a", "command": ["echo", "hi"] }),
+        ),
+        (
+            "forward",
+            "port.forward",
+            json!({ "namespace": ns, "name": "api-2-a", "port": 8080 }),
+        ),
     ]
 }
 
@@ -112,6 +122,8 @@ async fn the_policy_table() {
                     let config = std::fs::read_to_string(&k.config).unwrap();
                     let mut cell = k.outcome(caller, action, input.clone()).await;
                     std::fs::write(&k.config, config).unwrap();
+                    // A forward the call started keeps running: stop it.
+                    k.ok("port.stop", json!({ "all": true })).await;
                     // Whether "Allow for session" is offered.
                     if cell == "ask" {
                         k.seed();
@@ -244,6 +256,99 @@ async fn protected_namespaces_bulk_and_grants() {
             && prompt.contains("update deployment/api: +1 −1 lines"),
         "{prompt}"
     );
+
+    // Exec: every time, showing the command (masked); never on prod or
+    // in a protected namespace.
+    let exec = |context: &str, ns: &str| {
+        json!({ "context": context, "namespace": ns, "name": "deployment/api", "container": "api",
+            "command": ["sh", "-c", "psql --password=hunter2 -c 'select 1'"], "stdin": "x" })
+    };
+    let out = k
+        .ok("policy.test", test("pod.exec", exec("kind-dev", "default")))
+        .await;
+    assert_eq!(
+        (out["rule"].clone(), out["grant"].clone()),
+        (json!("builtin:exec"), json!("never")),
+        "{out}"
+    );
+    let prompt = out["prompt"].as_str().unwrap();
+    assert!(
+        prompt
+            .contains("wants to run a command in deployment/api in namespace default on kind-dev")
+            && prompt.contains("--password=••••")
+            && prompt.contains("in container api, with 1 bytes of stdin")
+            && !prompt.contains("hunter2"),
+        "{prompt}"
+    );
+    let out = k
+        .ok(
+            "policy.test",
+            test("pod.exec", exec("kind-dev", "payments")),
+        )
+        .await;
+    assert_eq!(out["rule"], "fixed:protected-access", "{out}");
+    assert!(
+        out["reason"].as_str().unwrap().contains("payments"),
+        "{out}"
+    );
+    let out = k
+        .ok("policy.test", test("pod.exec", exec("shop", "default")))
+        .await;
+    assert_eq!(out["rule"], "fixed:prod-exec", "{out}");
+    assert!(
+        out["reason"].as_str().unwrap().contains("capstan exec"),
+        "{out}"
+    );
+
+    // Forwards: a session grant per target; on prod every time.
+    let forward = |context: &str| json!({ "context": context, "name": "svc/web", "port": 80, "local_port": 8080 });
+    let out = k
+        .ok("policy.test", test("port.forward", forward("kind-dev")))
+        .await;
+    assert_eq!(
+        (out["rule"].clone(), out["grant"].clone()),
+        (
+            json!("builtin:forward"),
+            json!("kind-dev/default:forward:service/web")
+        ),
+        "{out}"
+    );
+    assert!(
+        out["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("wants to forward a local port to service/web in namespace default on kind-dev (127.0.0.1:"),
+        "{out}"
+    );
+    assert!(
+        out["prompt"]
+            .as_str()
+            .unwrap()
+            .ends_with(": 127.0.0.1:8080 → port 80"),
+        "{out}"
+    );
+    let out = k
+        .ok("policy.test", test("port.forward", forward("shop")))
+        .await;
+    assert_eq!(
+        (out["rule"].clone(), out["grant"].clone()),
+        (json!("builtin:prod-forward"), json!("never")),
+        "{out}"
+    );
+    // Listing and stopping forwards is free.
+    for (action, rule) in [
+        ("port.list", "builtin:reads"),
+        ("port.stop", "builtin:port-stop"),
+    ] {
+        let out = k
+            .ok("policy.test", test(action, json!({ "all": true })))
+            .await;
+        assert_eq!(
+            (out["rule"].as_str(), out["decision"].as_str()),
+            (Some(rule), Some("allow")),
+            "{out}"
+        );
+    }
 
     // A user rule loosens nothing fixed: deny prod deletes still holds.
     let dir = tempfile::tempdir().unwrap();

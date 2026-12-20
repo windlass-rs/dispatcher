@@ -88,6 +88,28 @@ fn manifest(ns: &str, replicas: u32, image: &str) -> String {
     )
 }
 
+/// nginx behind a Service, with the Secret's password in its environment.
+fn nginx(ns: &str) -> String {
+    format!(
+        "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n  namespace: {ns}\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app: web\n  template:\n    metadata:\n      labels:\n        app: web\n    spec:\n      containers:\n      - name: nginx\n        image: nginx:1.27-alpine\n        ports:\n        - name: http\n          containerPort: 80\n        env:\n        - name: DB_PASSWORD\n          valueFrom:\n            secretKeyRef:\n              name: db\n              key: password\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  namespace: {ns}\nspec:\n  selector:\n    app: web\n  ports:\n  - port: 8080\n    targetPort: http\n"
+    )
+}
+
+/// An HTTP GET through a local address: the response's text.
+async fn http_get(address: String) -> std::io::Result<String> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(&address)?;
+        stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+        let mut text = String::new();
+        stream.read_to_string(&mut text)?;
+        Ok(text)
+    })
+    .await
+    .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a cluster: set CAPSTAN_TEST_KUBECONFIG"]
 async fn against_a_real_cluster() {
@@ -118,6 +140,7 @@ async fn against_a_real_cluster() {
     };
     let result = std::panic::AssertUnwindSafe(run(&c)).catch_unwind().await;
     // Clean up whatever happened.
+    let _ = c.call(user(), "port.stop", json!({ "all": true })).await;
     let _ = c
         .call(
             user(),
@@ -245,6 +268,78 @@ async fn run(c: &Cluster) {
     )
     .await;
 
+    // Exec and a port forward, on nginx.
+    c.ok("resource.apply", json!({ "manifest": nginx(&c.ns) }))
+        .await;
+    c.eventually(
+        "pod.exec",
+        json!({ "name": "deployment/web", "command": ["echo", "hello from capstan"] }),
+        |v| v["exit_code"] == 0,
+    )
+    .await;
+    let out = c
+        .ok(
+            "pod.exec",
+            json!({ "name": "deployment/web", "command": ["sh", "-c", "env; echo oops >&2; exit 4"] }),
+        )
+        .await;
+    let text = out.to_string();
+    assert_eq!(out["exit_code"], 4, "{out}");
+    assert_eq!(out["stderr"], "oops\n", "{out}");
+    assert!(
+        !text.contains("hunter2") && out["stdout"].as_str().unwrap().contains("DB_PASSWORD=••••"),
+        "{out}"
+    );
+    let out = c
+        .ok(
+            "pod.exec",
+            json!({ "name": "deployment/web", "command": ["cat"], "stdin": "piped\n" }),
+        )
+        .await;
+    assert_eq!(out["stdout"], "piped\n", "{out}");
+    let out = c
+        .ok(
+            "pod.exec",
+            json!({ "name": "deployment/web", "command": ["sleep", "30"], "timeout": "2s" }),
+        )
+        .await;
+    assert_eq!(out["timed_out"], true, "{out}");
+    let err = c
+        .call(
+            mcp(),
+            "pod.exec",
+            json!({ "name": "deployment/web", "command": ["ls"] }),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("approval"), "{err:?}");
+
+    let forward = c.ok("port.forward", json!({ "name": "svc/web" })).await;
+    assert_eq!(
+        (forward["port"].as_u64(), forward["pod_port"].as_u64()),
+        (Some(8080), Some(80)),
+        "{forward}"
+    );
+    let address = forward["address"].as_str().unwrap().to_owned();
+    for _ in 0..2 {
+        let page = http_get(address.clone()).await.unwrap();
+        assert!(
+            page.starts_with("HTTP/1.1 200 OK") && page.contains("Welcome to nginx"),
+            "{page}"
+        );
+    }
+    let list = c.ok("port.list", json!({})).await;
+    assert_eq!(list["forwards"][0]["connections"], 2, "{list}");
+    c.ok("port.stop", json!({ "id": forward["id"] })).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while http_get(address.clone()).await.is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "the forward's port is still open"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
     // The policy, on a real cluster: protected namespaces and prod.
     let err = c
         .call(
@@ -266,6 +361,15 @@ async fn run(c: &Cluster) {
             mcp(),
             "resource.delete",
             json!({ "kind": "cm", "name": "cfg" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("prod"), "{err:?}");
+    let err = c
+        .call(
+            mcp(),
+            "pod.exec",
+            json!({ "name": "deployment/web", "command": ["ls"] }),
         )
         .await
         .unwrap_err();
