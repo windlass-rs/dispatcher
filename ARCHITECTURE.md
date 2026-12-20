@@ -66,6 +66,8 @@ crates/
   quarry-core/          spike (docs/plans/windlass.md): Quarry, a database client (SQLite, Postgres, MySQL/MariaDB via sqlx) as actions on the windlass-core registry, with its own `Product`, policy and audit. Depends only on windlass-core. Not released.
   quarry-daemon/        spike: Quarry's AppIdentity (`QUARRY`, socket quarry.sock), its daemon's registry (interactive approvals) and its McpProducts. Not released.
   quarry-cli/           spike (docs/plans/windlass.md): the `quarry` binary: its domain commands plus windlass-cli's standard ones (`daemon`, `approvals`, `mcp`, `actions`, `call`, `setup`, `completions`). Not released.
+  capstan-core/         Capstan (docs/plans/capstan.md), a Kubernetes console agents can't hurt prod with: kubeconfig contexts and a kube-rs client per context, capstan.toml (prod tags bound to a context's fingerprint, protected namespaces), Secret masking, the `context.*`/`resource.*`/`log.read`/`event.list`/`workload.*`/`rollout.undo` actions, its policy as rule data, and a fake Kubernetes API for tests (feature `fake-api`). Depends on windlass-core and windlass-protocol. Not released.
+  capstan-cli/          the `capstan` binary: its domain commands (`contexts`, `get`, `logs`, `apply`, ...) plus windlass-cli's standard ones (daemon, approvals, mcp, setup, ...), and its MCP preset (6 core tools, MCP HTTP on 7380). No daemon crate: the daemon is the kernel's. Not released.
   quarry-app/           Quarry's desktop app (`quarry-app`, GPUI on windlass-ui): connection tree, SQL editor, results grid, saved queries, approvals. Daemon first, embedded fallback; every change is a Quarry action. Not released.
   # later
   dispatcher-plugin-api M5: WIT + wasmtime host
@@ -97,9 +99,12 @@ core ─> windlass-core
 windlass-daemon ─> windlass-protocol, windlass-core (+ windlass-mcp: feature mcp-http)
 windlass-mcp ───> windlass-protocol, windlass-core
 windlass-cli ───> windlass-daemon, windlass-protocol, windlass-core (+ windlass-mcp: features mcp, clap)
-windlass-docs ──> windlass-cli, windlass-core (opt-in; notes, quarry-cli, dispatcher-cli use it)
+windlass-docs ──> windlass-cli, windlass-core (opt-in; notes, quarry-cli, capstan-cli, dispatcher-cli use it)
 windlass-keychain ─> windlass-core
 windlass-protocol ─> windlass-core
+
+capstan-cli ─> capstan-core, windlass-cli (clap), windlass-docs, windlass-mcp, windlass-core
+capstan-core ─> windlass-core, windlass-protocol (kube, k8s-openapi; never dispatcher-* or quarry-*)
 ```
 
 - `windlass-core` depends on no other workspace crate, has no UI or network
@@ -4967,7 +4972,8 @@ Reasons for the shape:
 **Decision (December 2026):** the product-neutral machinery of Dispatcher is
 extracted into a kernel, **Windlass** (crates `windlass-*`), so more
 local-first, agent-ready apps can be built on it. The first is a database
-client, Quarry. Plan and waves: `docs/plans/windlass.md`.
+client, Quarry; the third app is Capstan, a Kubernetes console
+(`docs/plans/capstan.md`). Plan and waves: `docs/plans/windlass.md`.
 
 - **What the kernel is:** the action registry with approvals, audit, jobs,
   redaction and events; secrets; entitlements; comment-preserving TOML
@@ -5367,3 +5373,29 @@ client, Quarry. Plan and waves: `docs/plans/windlass.md`.
     generated reference among them.
   - *Cross-app policy* is designed, not built (docs/plans/windlass.md,
     "Cross-app policy").
+- **Capstan, the third app (wave 1, as built; `docs/plans/capstan.md`).**
+  A Kubernetes console built on the kernel as it stood, to test the
+  "a new app is its domain" claim with a domain that has a real prod.
+  - *What it needed from the kernel:* nothing new to start. The standard
+    commands (`AppRuntime`), `RegistryApp` and the mesh (`with_mesh`), MCP
+    groups and hidden actions, `policy_rule!` with ten conditions,
+    `EnginePolicy` with hooks (prompt, reason, grant keys), per-call
+    resolvers, `approved_target`, `FileAudit` with the product's
+    `redact_input`, `windlass-docs`. No workspace and no known roots:
+    Capstan's state is the kubeconfig plus the user's `capstan.toml`, so
+    calls name a context instead.
+  - *One kernel addition:* the approvals console prints a target's
+    `detail` string (multi-line, escaped, at most 60 lines) under the
+    prompt (`windlass_cli::console::detail_lines`), so a prod apply shows
+    its diff where the user answers. A convention, not a type change:
+    `ApprovalContext` and the wire are unchanged, and Dispatcher's and
+    Quarry's targets have no `detail`, so their prompts are byte-identical.
+  - *What it worked around* (friction C2–C8 in
+    `docs/plans/capstan-friction.md`): an async resolver written by hand
+    (`ResolveFn` is sync), the daemon's kubeconfig being the one of the
+    environment that started it, MCP tool descriptions being the first
+    sentence only, user-only actions checked in the handler too, the e2e
+    sandbox copied from Notes.
+  - *Non-domain lines:* `capstan-cli`'s `main.rs` glue (the `AppRuntime`,
+    the registry options, the docs config) is about 90 lines; the rest of
+    the CLI is its domain commands and their output.
