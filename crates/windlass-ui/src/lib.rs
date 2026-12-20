@@ -21,9 +21,11 @@
 //!   outdated), else an embedded registry; switchable at runtime.
 //! - [`runtime`]: the tokio side of a GPUI app ([`RuntimeBackend`] runs a
 //!   backend's calls on a runtime it owns).
-//! - [`settings`]: the settings frame: where actions run (daemon or
-//!   embedded, with the switch), the product's paths, and the app's own
-//!   sections.
+//! - [`top_bar`]: the top bar (wordmark, context pills, search field,
+//!   approvals pill, settings button).
+//! - [`settings`]: the settings frame (a nav of sections, rows, path rows),
+//!   with the kernel's sections: where actions run (daemon or embedded,
+//!   with the switch), the product's paths, then the app's own.
 //!
 //! The app reaches its backend through an [`ActionClient`].
 
@@ -45,6 +47,7 @@ pub mod settings;
 pub mod status;
 pub mod table;
 pub mod theme;
+pub mod top_bar;
 pub mod ui;
 
 pub use connection::AppConnection;

@@ -6,7 +6,7 @@
 //!   [`Tone`] ("2/2 ready", "Failed", "Pending").
 //! - [`count`]: a mono count ([`TEXT_3`](theme::TEXT_3), or the accent
 //!   when it asks for attention).
-//! - [`kbd`]: a key hint (`⌘K`).
+//! - [`kbd`]: a key hint (`⌘K`); [`kbd_on_accent`] on an accent button.
 //! - [`status_dot`]: the 7 px dot alone (tables, lists, the status bar).
 //!
 //! Each returns a `Div`, so a caller can still add an id, a tooltip or a
@@ -154,4 +154,11 @@ pub fn kbd(keys: impl Into<SharedString>) -> Div {
         .text_caption()
         .whitespace_nowrap()
         .child(keys.into())
+}
+
+/// [`kbd`] on an accent button (Allow once): darker, on the accent.
+pub fn kbd_on_accent(keys: impl Into<SharedString>) -> Div {
+    kbd(keys)
+        .border_color(theme::ACCENT_FG.alpha(0.35))
+        .text_color(theme::ACCENT_FG.alpha(0.7))
 }
