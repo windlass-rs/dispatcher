@@ -591,11 +591,11 @@ and every piece is opt-in.
     "display_name": "Quarry",
     "version": "0.0.1",
     "protocol_version": 1,
-    "socket": "/Users/me/Library/Application Support/quarry/daemon.sock",
+    "socket": "/Users/me/Library/Application Support/quarry/quarry.sock",
     "pid": 4242,
     "started_ms": 1766150000000,
     "exe": "/opt/homebrew/bin/quarry",
-    "mcp": ["/opt/homebrew/bin/quarry", "--socket", "/Users/me/Library/Application Support/quarry/daemon.sock", "mcp"]
+    "mcp": ["/opt/homebrew/bin/quarry", "--socket", "/Users/me/Library/Application Support/quarry/quarry.sock", "mcp"]
   }
   ```
 
