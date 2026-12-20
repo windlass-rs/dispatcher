@@ -155,7 +155,8 @@ pub enum Command {
         after_help = "Examples:\n  \
         dispatch secret set token\n  \
         dispatch secret list\n  \
-        dispatch secret rm token --env prod"
+        dispatch secret rm token --env prod\n  \
+        dispatch secret hosts"
     )]
     Secret(SecretArgs),
     /// The Chrome extension bridge: cookies, capture, in-page sends.

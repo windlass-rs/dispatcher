@@ -453,20 +453,31 @@ impl<'a> Scope<'a> {
     /// Resolves a variable name (not a `$` dynamic value). `Ok(None)` means
     /// no layer has it.
     pub fn resolve(&self, name: &str) -> Result<Option<Resolved>, SecretError> {
+        Ok(self.resolve_stored(name)?.map(|(resolved, _)| resolved))
+    }
+
+    /// [`resolve`](Self::resolve), and whether the value is a workspace
+    /// secret from the secret store (not a run's captured secret).
+    fn resolve_stored(&self, name: &str) -> Result<Option<(Resolved, bool)>, SecretError> {
         for candidate in self.layers.candidates(name) {
             match candidate {
                 Candidate::Plain { value, layer } => {
-                    return Ok(Some(Resolved::Plain {
-                        value: value.to_owned(),
-                        layer,
-                    }));
+                    return Ok(Some((
+                        Resolved::Plain {
+                            value: value.to_owned(),
+                            layer,
+                        },
+                        false,
+                    )));
                 }
-                Candidate::RunSecret(secret) => return Ok(Some(Resolved::Secret(secret.clone()))),
+                Candidate::RunSecret(secret) => {
+                    return Ok(Some((Resolved::Secret(secret.clone()), false)));
+                }
                 Candidate::DeclaredSecret => {
                     if let Some(layer) = &self.secrets {
                         let key = SecretKey::new(&layer.workspace_id, &layer.environment, name);
                         if let Some(secret) = layer.store.get(&key)? {
-                            return Ok(Some(Resolved::Secret(secret)));
+                            return Ok(Some((Resolved::Secret(secret), true)));
                         }
                     }
                 }
@@ -566,6 +577,41 @@ const FORM: &str = "application/x-www-form-urlencoded";
 /// - The environment's `[network]` table is rendered into
 ///   [`PreparedRequest::network`] (see [`NetworkConfig`]).
 pub fn prepare(request: &Request, scope: &Scope<'_>) -> Result<PreparedRequest, PrepareError> {
+    prepare_with_secret_uses(request, scope).map(|(prepared, _)| prepared)
+}
+
+/// Where a workspace secret went in a prepared request
+/// ([`prepare_with_secret_uses`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SecretDestination {
+    /// The request itself (URL, query, headers or body): the server at the
+    /// request URL's origin receives it.
+    Request,
+    /// The environment's `[network] proxy`: the proxy at this origin
+    /// (`scheme://host[:port]` of the rendered proxy URL, `http://` when it
+    /// has none, as the transport reads it) receives it.
+    Proxy(String),
+}
+
+/// A workspace secret (from the secret store, not a run's captured value)
+/// that a prepared request carries.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SecretUse {
+    /// The secret's name.
+    pub name: String,
+    /// Who receives it.
+    pub destination: SecretDestination,
+}
+
+/// [`prepare`], plus the workspace secrets the request carries and where
+/// each one goes, deduplicated and sorted: what `request.send` checks an
+/// agent's send against ([`crate::policy::SecretHosts`]). Secrets used only
+/// on this machine (a client certificate's password, file paths) are left
+/// out.
+pub fn prepare_with_secret_uses(
+    request: &Request,
+    scope: &Scope<'_>,
+) -> Result<(PreparedRequest, Vec<SecretUse>), PrepareError> {
     let mut ctx = Context::new(scope);
 
     let url = ctx.render("url", &request.url)?;
@@ -599,6 +645,33 @@ pub fn prepare(request: &Request, scope: &Scope<'_>) -> Result<PreparedRequest, 
     };
 
     let network = ctx.render_network(&scope.network)?;
+    let mut uses: Vec<SecretUse> = Vec::new();
+    for (name, field) in std::mem::take(&mut ctx.stored) {
+        let destination = if field == "network.proxy" {
+            match &network.proxy {
+                Some(proxy) => {
+                    let proxy = proxy.trim();
+                    let url = if proxy.contains("://") {
+                        proxy.to_owned()
+                    } else {
+                        format!("http://{proxy}")
+                    };
+                    // The origin only: the URL may hold the secret itself.
+                    SecretDestination::Proxy(
+                        crate::policy::origin_of(&url).unwrap_or_else(|| "(unknown)".to_owned()),
+                    )
+                }
+                None => continue,
+            }
+        } else if field.starts_with("network.") {
+            continue;
+        } else {
+            SecretDestination::Request
+        };
+        uses.push(SecretUse { name, destination });
+    }
+    uses.sort();
+    uses.dedup();
 
     if !ctx.missing.is_empty() {
         return Err(PrepareError::MissingVariables(ctx.missing));
@@ -622,7 +695,7 @@ pub fn prepare(request: &Request, scope: &Scope<'_>) -> Result<PreparedRequest, 
         });
     }
 
-    Ok(PreparedRequest {
+    let prepared = PreparedRequest {
         method: request.method.clone(),
         url,
         headers,
@@ -635,7 +708,8 @@ pub fn prepare(request: &Request, scope: &Scope<'_>) -> Result<PreparedRequest, 
         secret_values: ctx.secrets,
         redirect_guard: None,
         network,
-    })
+    };
+    Ok((prepared, uses))
 }
 
 fn build_url(raw: &str, query: &[(String, String)]) -> Result<String, String> {
@@ -848,6 +922,10 @@ struct Context<'s, 'a> {
     cache: HashMap<String, Option<String>>,
     missing: Vec<String>,
     secrets: Vec<String>,
+    /// Names resolved from the secret store, by segment key.
+    stored_names: std::collections::HashSet<String>,
+    /// (name, field) for each use of a stored secret.
+    stored: Vec<(String, String)>,
 }
 
 impl<'s, 'a> Context<'s, 'a> {
@@ -857,6 +935,8 @@ impl<'s, 'a> Context<'s, 'a> {
             cache: HashMap::new(),
             missing: Vec::new(),
             secrets: Vec::new(),
+            stored_names: std::collections::HashSet::new(),
+            stored: Vec::new(),
         }
     }
 
@@ -927,7 +1007,11 @@ impl<'s, 'a> Context<'s, 'a> {
             match segment {
                 Segment::Literal { text, .. } => out.push_str(&text),
                 Segment::Variable { name, .. } => {
-                    if let Some(value) = self.lookup(name, false)? {
+                    let value = self.lookup(name.clone(), false)?;
+                    if self.stored_names.contains(&name) {
+                        self.stored.push((name, field.to_owned()));
+                    }
+                    if let Some(value) = value {
                         out.push_str(&value);
                     }
                 }
@@ -949,7 +1033,15 @@ impl<'s, 'a> Context<'s, 'a> {
         let resolved = if dynamic {
             self.scope.resolve_dynamic(&key[1..])?
         } else {
-            self.scope.resolve(&key)?
+            match self.scope.resolve_stored(&key)? {
+                Some((resolved, stored)) => {
+                    if stored {
+                        self.stored_names.insert(key.clone());
+                    }
+                    Some(resolved)
+                }
+                None => None,
+            }
         };
         let value = match resolved {
             Some(Resolved::Secret(secret)) => {

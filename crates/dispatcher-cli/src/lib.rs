@@ -106,6 +106,13 @@ fn user_only(command: &Command) -> Option<String> {
             SecretCommand::Set(_) => "dispatch secret set NAME".to_owned(),
             SecretCommand::Rm(_) => "dispatch secret rm NAME".to_owned(),
             SecretCommand::List(_) => return None,
+            SecretCommand::Hosts(hosts) if hosts.revoke.is_some() => {
+                "dispatch secret hosts --revoke".to_owned()
+            }
+            SecretCommand::Hosts(hosts) if hosts.add.is_some() => {
+                "dispatch secret hosts NAME --add ORIGIN".to_owned()
+            }
+            SecretCommand::Hosts(_) => return None,
         },
         Command::Approvals(args) => match &args.command {
             Some(ApprovalsCommand::Allow { .. }) => "dispatch approvals allow ID".to_owned(),

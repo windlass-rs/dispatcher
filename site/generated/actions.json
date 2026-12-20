@@ -12380,6 +12380,88 @@
     "title": "Get Response"
   },
   {
+    "description": "Allow a workspace secret to be sent to an origin (scheme, host and port) from now on, as if the user had sent it there: agents' and MCP clients' sends there no longer ask about it (see secret.list_hosts). Only the user's own clients (app, CLI) may call this.",
+    "id": "secret.add_host",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Input of `secret.add_host`.",
+      "properties": {
+        "env": {
+          "description": "The environment key.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The secret's name.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "The origin (`https://api.example.com`) or a URL on it.",
+          "type": "string"
+        },
+        "workspace_id": {
+          "description": "The workspace id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "env",
+        "name",
+        "origin"
+      ],
+      "title": "AddSecretHostInput",
+      "type": "object"
+    },
+    "long_running": false,
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Output of `secret.add_host`.",
+      "properties": {
+        "added": {
+          "description": "`false` when it was recorded already.",
+          "type": "boolean"
+        },
+        "host": {
+          "description": "The binding.",
+          "properties": {
+            "environment": {
+              "description": "The environment key.",
+              "type": "string"
+            },
+            "name": {
+              "description": "The secret's name.",
+              "type": "string"
+            },
+            "origin": {
+              "description": "Where it may be sent: scheme, host and port (the default port is\nleft out), e.g. `https://api.example.com`.",
+              "type": "string"
+            },
+            "workspace_id": {
+              "description": "The workspace id the secret belongs to.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "workspace_id",
+            "environment",
+            "name",
+            "origin"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "host",
+        "added"
+      ],
+      "title": "AddSecretHostOutput",
+      "type": "object"
+    },
+    "side_effect": "write",
+    "title": "Add Secret Host"
+  },
+  {
     "description": "Remove a secret value from the OS keychain (service dispatcher:<workspace_id>, account <environment>/<name>). Deleting a missing value succeeds. Only the user's own clients (app, CLI) may call this.",
     "id": "secret.delete",
     "input_schema": {
@@ -12517,6 +12599,173 @@
     },
     "side_effect": "read",
     "title": "List Secrets"
+  },
+  {
+    "description": "List where each workspace secret may be sent: the origins (scheme, host and port) the user sent it to. A send by an agent or MCP client that would take a secret anywhere else asks the user first, every time. Never returns values.",
+    "id": "secret.list_hosts",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Input of `secret.list_hosts`.",
+      "properties": {
+        "env": {
+          "description": "Only this environment.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Only this secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "description": "Only this workspace's secrets (its id). Default: every workspace.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "ListSecretHostsInput",
+      "type": "object"
+    },
+    "long_running": false,
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Output of `secret.list_hosts`.",
+      "properties": {
+        "hosts": {
+          "description": "Where each secret may be sent, sorted by workspace, environment, name\nand origin.",
+          "items": {
+            "description": "One recorded destination of a secret.",
+            "properties": {
+              "environment": {
+                "description": "The environment key.",
+                "type": "string"
+              },
+              "name": {
+                "description": "The secret's name.",
+                "type": "string"
+              },
+              "origin": {
+                "description": "Where it may be sent: scheme, host and port (the default port is\nleft out), e.g. `https://api.example.com`.",
+                "type": "string"
+              },
+              "workspace_id": {
+                "description": "The workspace id the secret belongs to.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "workspace_id",
+              "environment",
+              "name",
+              "origin"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hosts"
+      ],
+      "title": "ListSecretHostsOutput",
+      "type": "object"
+    },
+    "side_effect": "read",
+    "title": "List Secret Hosts"
+  },
+  {
+    "description": "Forget origins a workspace secret may be sent to (see secret.list_hosts): an agent's or MCP client's send there asks again, until the user sends it there or allows it. Filters by environment, secret name and origin. Only the user's own clients (app, CLI) may call this.",
+    "id": "secret.revoke_host",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Input of `secret.revoke_host`.",
+      "properties": {
+        "env": {
+          "description": "Only this environment. Default: every environment.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Only this secret. Default: every secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "description": "Only this origin (`https://api.example.com`) or URL. Default: every\norigin.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "description": "The workspace id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id"
+      ],
+      "title": "RevokeSecretHostInput",
+      "type": "object"
+    },
+    "long_running": false,
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Output of `secret.revoke_host`.",
+      "properties": {
+        "revoked": {
+          "description": "The bindings removed.",
+          "items": {
+            "description": "One recorded destination of a secret.",
+            "properties": {
+              "environment": {
+                "description": "The environment key.",
+                "type": "string"
+              },
+              "name": {
+                "description": "The secret's name.",
+                "type": "string"
+              },
+              "origin": {
+                "description": "Where it may be sent: scheme, host and port (the default port is\nleft out), e.g. `https://api.example.com`.",
+                "type": "string"
+              },
+              "workspace_id": {
+                "description": "The workspace id the secret belongs to.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "workspace_id",
+              "environment",
+              "name",
+              "origin"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "revoked"
+      ],
+      "title": "RevokeSecretHostOutput",
+      "type": "object"
+    },
+    "side_effect": "write",
+    "title": "Revoke Secret Host"
   },
   {
     "description": "Store a secret value in the OS keychain (service dispatcher:<workspace_id>, account <environment>/<name>). Provider API keys use workspace_id \"providers\", environment \"api-key\", name \"anthropic\" or \"openai\". The value is never returned or logged. Only the user's own clients (app, CLI) may call this.",

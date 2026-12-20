@@ -23,6 +23,7 @@ use super::patch::RequestPatch;
 use super::request::refresh;
 use super::resolve;
 use super::response::{BodyEncoding, text_body};
+use super::secret_hosts::{destinations, guard_agent_send, record_user_send};
 use crate::action::{
     Action, ActionContext, ActionError, ApprovalBroker, Caller, GrantScope, ProgressUpdate,
     SideEffect,
@@ -30,7 +31,7 @@ use crate::action::{
 use crate::events::Event;
 use crate::expect::{Capture, CheckResult, Expect, ExpectReport, ResponseFacts, evaluate};
 use crate::id::RequestId;
-use crate::interpolate::{PrepareError, Scope, ScopeError, prepare};
+use crate::interpolate::{PrepareError, Scope, ScopeError, prepare_with_secret_uses};
 use crate::mask::{MaskedResponse, SecretMasker, redact_message};
 use crate::model::{Body, CookieSource, KeyValue, Method, Request, RequestSettings, SendMode};
 use crate::policy::{
@@ -293,6 +294,8 @@ Secret values and cookies are masked as •••• in everything returned.";
         input: SendRequestInput,
     ) -> BoxFuture<'static, Result<SendRequestOutput, ActionError>> {
         async move {
+            // For an approval about where its secrets go.
+            let input_json = serde_json::to_value(&input).unwrap_or_default();
             let secrets = cx.secret_store()?;
             let transports = cx.service::<Transports>()?;
             let responses = cx.service::<ResponseStore>()?;
@@ -405,9 +408,17 @@ Secret values and cookies are masked as •••• in everything returned.";
             let uses_session =
                 request.cookies == CookieSource::Browser || request.mode == SendMode::InPage;
             let guard = recheck_policy(&cx, &sending.0, sending.1.as_deref(), uses_session)?;
-            let mut prepared = prepare(&request, &scope).map_err(prepare_error)?;
+            let (mut prepared, uses) =
+                prepare_with_secret_uses(&request, &scope).map_err(prepare_error)?;
+            let environment = scope.environment().map(str::to_owned);
             drop(scope);
             prepared.redirect_guard = guard;
+            // Where the workspace secrets go: an agent's send is asked about
+            // any destination the user never sent them to (ARCHITECTURE.md
+            // §9); the user's own send records it below.
+            let secret_hosts =
+                destinations(&workspace_id, environment.as_deref(), &prepared.url, &uses);
+            guard_agent_send(&cx, &input_json, &secret_hosts, Some(&sending.0)).await?;
 
             let transport = transports
                 .get(prepared.mode)
@@ -441,6 +452,7 @@ Secret values and cookies are masked as •••• in everything returned.";
                 .await;
             let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             let response = result.map_err(|e| transport_error(&prepared, e))?;
+            record_user_send(&cx, &secret_hosts);
             cx.progress(ProgressUpdate::message("receiving"));
 
             // Secrets the server echoes back are masked before the response

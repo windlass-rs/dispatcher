@@ -16494,3 +16494,19 @@ details: null
 === invoke (no responder) {"kind":"agent_cli","harness":"claude-code"} request.delete {"id":"literal","workspace":"0b8f1c2e-1111-4222-8333-944455556666"}
 error Denied: this action needs your approval, but nobody can answer approvals in embedded mode: approve it in the Dispatcher app or with `dispatch approvals` (both require the daemon: `dispatch daemon start`)
 details: {"action":"request.delete","prompt":"Claude Code (via the CLI) wants to run request.delete (Delete Request, write). Asked by builtin:ask: no rule allows it."}
+
+=== invoke (no broker, secret hosts) {"kind":"mcp","client":"claude-code"} request.send {"env":"dev","id":"with-token"}
+error ApprovalRequired: MCP client "claude-code" wants to send the secret api_token to http://127.0.0.1:9 (you haven't sent it anywhere yet) in environment dev (workspace "Shop API"). Asked by fixed:secret-hosts: agents may send a secret only to hosts you sent it to yourself. To always allow this host, run `dispatch secret hosts api_token --env dev --add http://127.0.0.1:9`.
+details: {"prompt":"MCP client \"claude-code\" wants to send the secret api_token to http://127.0.0.1:9 (you haven't sent it anywhere yet) in environment dev (workspace \"Shop API\"). Asked by fixed:secret-hosts: agents may send a secret only to hosts you sent it to yourself. To always allow this host, run `dispatch secret hosts api_token --env dev --add http://127.0.0.1:9`.","rule":"fixed:secret-hosts"}
+
+=== invoke (no broker, secret hosts) {"kind":"agent_cli","harness":"claude-code"} request.send {"env":"dev","id":"with-token"}
+error ApprovalRequired: Claude Code (via the CLI) wants to send the secret api_token to http://127.0.0.1:9 (you haven't sent it anywhere yet) in environment dev (workspace "Shop API"). Asked by fixed:secret-hosts: agents may send a secret only to hosts you sent it to yourself. To always allow this host, run `dispatch secret hosts api_token --env dev --add http://127.0.0.1:9`.
+details: {"prompt":"Claude Code (via the CLI) wants to send the secret api_token to http://127.0.0.1:9 (you haven't sent it anywhere yet) in environment dev (workspace \"Shop API\"). Asked by fixed:secret-hosts: agents may send a secret only to hosts you sent it to yourself. To always allow this host, run `dispatch secret hosts api_token --env dev --add http://127.0.0.1:9`.","rule":"fixed:secret-hosts"}
+
+=== invoke (no responder, secret hosts) {"kind":"mcp","client":"claude-code"} request.send {"env":"dev","id":"with-token"}
+error Denied: this action needs your approval, but nobody can answer approvals in embedded mode: approve it in the Dispatcher app or with `dispatch approvals` (both require the daemon: `dispatch daemon start`)
+details: {"action":"request.send","prompt":"MCP client \"claude-code\" wants to send the secret api_token to http://127.0.0.1:9 (you haven't sent it anywhere yet) in environment dev (workspace \"Shop API\"). Asked by fixed:secret-hosts: agents may send a secret only to hosts you sent it to yourself. To always allow this host, run `dispatch secret hosts api_token --env dev --add http://127.0.0.1:9`."}
+
+=== invoke (no responder, secret hosts) {"kind":"agent_cli","harness":"claude-code"} request.send {"env":"dev","id":"with-token"}
+error Denied: this action needs your approval, but nobody can answer approvals in embedded mode: approve it in the Dispatcher app or with `dispatch approvals` (both require the daemon: `dispatch daemon start`)
+details: {"action":"request.send","prompt":"Claude Code (via the CLI) wants to send the secret api_token to http://127.0.0.1:9 (you haven't sent it anywhere yet) in environment dev (workspace \"Shop API\"). Asked by fixed:secret-hosts: agents may send a secret only to hosts you sent it to yourself. To always allow this host, run `dispatch secret hosts api_token --env dev --add http://127.0.0.1:9`."}

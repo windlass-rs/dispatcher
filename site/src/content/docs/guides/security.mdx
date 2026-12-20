@@ -75,6 +75,16 @@ workspace's id to read its secrets.
   command when it runs under an agent, telling the agent to ask you instead.
 - **When they are used.** `{{token}}` in a URL, header or body is resolved at send time,
   inside Dispatcher.
+- **Where they may go.** Each secret is bound to the hosts (scheme, host and port) your
+  own sends took it to, recorded in a file you own outside every workspace. An agent can
+  edit workspace files, say point `base_url` at a server of its own, so when an agent's
+  or MCP client's send would take a secret to any other host, Dispatcher asks you first,
+  whatever your rules allow. The prompt names the secret, the new host and the hosts it
+  was sent to. "Allow for session" there lasts until Dispatcher restarts and is never
+  saved. To allow a host for good, run `dispatch secret hosts NAME --env ENV --add HOST`
+  (the prompt shows the exact command); agents can never add one. `dispatch secret
+  hosts` lists the bindings, and `dispatch secret hosts NAME --revoke [HOST]` forgets
+  them. A secret you haven't sent yourself yet is bound by your first send of it.
 - **What comes back.** Before a response is stored, every secret value used by the
   request (and every synced browser cookie) is masked as `••••` in the URL, redirect
   hops, headers and text body: raw, percent-encoded, form-encoded, JSON-escaped and
@@ -139,7 +149,9 @@ Dispatcher is a guard rail for agents you already chose to run, not a sandbox.
   match too often). Binary bodies are kept byte for byte. A server that transforms a
   secret in another way (hashes it, slices it) can still reveal parts of it.
 - **The approval is only as good as the answer.** "Allow for session" means what it
-  says: later calls in that scope run without asking.
+  says: later calls in that scope run without asking, until Dispatcher restarts. That
+  includes a prompt about where a secret goes: the host is allowed for that agent until
+  the restart, not saved.
 - **It is pre-1.0 software** from one maintainer, and it has not had an external
   audit. The tests cover these rules, but
   treat it accordingly. Reports are welcome: see

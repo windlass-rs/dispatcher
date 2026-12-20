@@ -139,6 +139,9 @@ pub fn embedded_host_with(approvals: ApprovalMode) -> anyhow::Result<Host> {
     if let Some(path) = dispatcher_host::known_workspaces_path() {
         builder = builder.known_workspaces_file(path);
     }
+    if let Some(path) = dispatcher_host::secret_hosts_path() {
+        builder = builder.secret_hosts_file(path);
+    }
     if let Some(choice) = secrets_from_env()? {
         builder = builder.secrets(choice);
     }
