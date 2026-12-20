@@ -84,7 +84,9 @@ pub fn notify(
         NoticeKind::Warning => Notification::warning(message),
         NoticeKind::Error => Notification::error(message),
     };
-    window.push_notification(note, cx);
+    with_root(window, cx, move |window, cx| {
+        window.push_notification(note, cx)
+    });
 }
 
 /// Opens `view` in a borderless dialog (the command palette, say) and focuses
@@ -103,7 +105,7 @@ pub fn open_view_dialog_sized(
     cx: &mut App,
 ) {
     let focus_on_mount = Rc::new(Cell::new(true));
-    window.open_dialog(cx, move |dialog, _, _| {
+    open_dialog(window, cx, move |dialog, _, _| {
         let view = view.clone();
         let focus = focus.clone();
         let focus_on_mount = focus_on_mount.clone();
@@ -124,9 +126,50 @@ pub fn open_view_dialog_sized(
     });
 }
 
-/// Closes the top dialog.
+/// Closes the top dialog (nothing in a window without a [`Root`]).
 pub fn close_dialog(window: &mut Window, cx: &mut App) {
-    window.close_dialog(cx);
+    if has_root(window) {
+        window.close_dialog(cx);
+    }
+}
+
+/// Whether `window`'s root view is gpui-component's [`Root`] (see
+/// [`root`]), which dialogs and notifications need.
+pub fn has_root(window: &Window) -> bool {
+    matches!(window.root::<Root>(), Some(Some(_)))
+}
+
+/// Runs `f` once `window` has its [`Root`]: now, or, while the window is
+/// still being built (inside `open_window`'s closure), right after. A
+/// window whose root is another view gets nothing: gpui-component would
+/// panic there.
+fn with_root(window: &mut Window, cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    match window.root::<Root>() {
+        Some(Some(_)) => f(window, cx),
+        // The root view isn't set yet: try again once it is.
+        None => window.defer(cx, move |window, cx| {
+            if has_root(window) {
+                f(window, cx);
+            }
+        }),
+        Some(None) => {}
+    }
+}
+
+/// `WindowExt::open_dialog` through [`with_root`].
+fn open_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(
+        gpui_component::dialog::Dialog,
+        &mut Window,
+        &mut App,
+    ) -> gpui_component::dialog::Dialog
+    + 'static,
+) {
+    with_root(window, cx, move |window, cx| {
+        window.open_dialog(cx, build);
+    });
 }
 
 /// Called with the JSON dialog's text when the user presses Run.
@@ -143,7 +186,7 @@ pub fn open_json_dialog(
     cx: &mut App,
 ) {
     let focus_on_mount = Rc::new(Cell::new(true));
-    window.open_dialog(cx, move |dialog, window, cx| {
+    open_dialog(window, cx, move |dialog, window, cx| {
         if focus_on_mount.replace(false) {
             let focus = gpui::Focusable::focus_handle(editor.read(cx), cx);
             window.defer(cx, move |window, cx| focus.focus(window, cx));
@@ -261,7 +304,7 @@ pub fn open_secret_dialog(
     cx: &mut App,
 ) {
     let focus_on_mount = Rc::new(Cell::new(true));
-    window.open_dialog(cx, move |dialog, window, cx| {
+    open_dialog(window, cx, move |dialog, window, cx| {
         if focus_on_mount.replace(false) {
             let focus = gpui::Focusable::focus_handle(input.read(cx), cx);
             window.defer(cx, move |window, cx| focus.focus(window, cx));
@@ -332,7 +375,7 @@ pub fn open_text_dialog(
     cx: &mut App,
 ) {
     let focus_on_mount = Rc::new(Cell::new(true));
-    window.open_dialog(cx, move |dialog, window, cx| {
+    open_dialog(window, cx, move |dialog, window, cx| {
         if focus_on_mount.replace(false) {
             let focus = gpui::Focusable::focus_handle(input.read(cx), cx);
             window.defer(cx, move |window, cx| focus.focus(window, cx));
@@ -401,7 +444,7 @@ pub fn open_confirm_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_dialog(cx, move |dialog, _, cx| {
+    open_dialog(window, cx, move |dialog, _, cx| {
         let on_confirm = on_confirm.clone();
         dialog
             .title(title.clone())
@@ -447,7 +490,7 @@ pub fn open_diff_confirm_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_dialog(cx, move |dialog, _, cx| {
+    open_dialog(window, cx, move |dialog, _, cx| {
         let on_confirm = on_confirm.clone();
         dialog
             .title(title.clone())
@@ -604,4 +647,50 @@ pub fn binding_label(
         })
         .collect();
     (!strokes.is_empty()).then(|| strokes.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{IntoElement, Render, TestAppContext, div};
+
+    use super::*;
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn open_blank_dialog(window: &mut Window, cx: &mut App) {
+        let view = cx.new(|_| Blank);
+        let focus = cx.focus_handle();
+        open_view_dialog(view.into(), focus, window, cx);
+    }
+
+    /// Opened while the window is built (before its `Root` is set), the
+    /// dialog shows once it is; a window without a `Root` gets none and
+    /// no panic.
+    #[gpui::test]
+    fn dialogs_wait_for_the_root_and_skip_windows_without_one(cx: &mut TestAppContext) {
+        cx.update(init);
+        let (_root, vcx) = cx.add_window_view(|window, cx| {
+            open_blank_dialog(window, cx);
+            notify(window, NoticeKind::Info, "built", cx);
+            let blank = cx.new(|_| Blank);
+            Root::new(blank, window, cx)
+        });
+        vcx.run_until_parked();
+        assert!(vcx.update(|window, cx| window.has_active_dialog(cx)));
+
+        let (_plain, vcx) = cx.add_window_view(|_, _| Blank);
+        vcx.update(|window, cx| {
+            assert!(!has_root(window));
+            open_blank_dialog(window, cx);
+            notify(window, NoticeKind::Info, "ignored", cx);
+            close_dialog(window, cx);
+        });
+        vcx.run_until_parked();
+    }
 }
