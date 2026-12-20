@@ -887,6 +887,9 @@ impl Outcome {
                 if !out.captures.is_empty() {
                     v["captures"] = json!(out.captures);
                 }
+                if let Some(forward) = &out.forward {
+                    v["forward"] = json!(forward);
+                }
             }
             Err(e) => v["error"] = json!(e),
         }

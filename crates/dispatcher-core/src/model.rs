@@ -338,7 +338,20 @@ pub struct Environment {
     /// proxy, extra trusted CAs, client certificate (`[network]`).
     #[serde(default, skip_serializing_if = "NetworkSettings::is_empty")]
     pub network: NetworkSettings,
+    /// Variables whose value is a cluster service reached through a Capstan
+    /// port forward, by name: `base_url = { capstan = "svc/api", context =
+    /// "kind-dev", namespace = "shop", port = 8080 }`. `{{base_url}}` must
+    /// begin a request's URL; when sending, Dispatcher gets a forward from
+    /// Capstan (which may ask the user) and sends to it, while approvals,
+    /// rules and secret bindings see the service
+    /// (`capstan://kind-dev/shop/service/api:8080`), not the local port.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub forwards: IndexMap<String, ServiceRef>,
 }
+
+/// A cluster service, as an environment's `[forwards]` name it
+/// (Capstan's contract type).
+pub use capstan_api::ServiceRef;
 
 /// An environment's `[network]` table: what corporate networks need
 /// (ARCHITECTURE.md §6, "Networks at work"). Every key is optional; an

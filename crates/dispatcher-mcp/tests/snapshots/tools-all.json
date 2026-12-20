@@ -2222,6 +2222,34 @@
         "environments": {
           "additionalProperties": {
             "properties": {
+              "forwards": {
+                "additionalProperties": {
+                  "properties": {
+                    "capstan": {
+                      "type": "string"
+                    },
+                    "context": {
+                      "type": "string"
+                    },
+                    "namespace": {
+                      "type": "string"
+                    },
+                    "port": {
+                      "maximum": 65535,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "capstan",
+                    "context",
+                    "namespace",
+                    "port"
+                  ],
+                  "type": "object"
+                },
+                "description": "Variables whose value is a cluster service reached through a Capstan port forward, by name: `base_url = { capstan = \"svc/api\", context = \"kind-dev\", namespace = \"shop\", port = 8080 }`. `{{base_url}}` must begin a request's URL; when sending, Dispatcher gets a forward from Capstan (which may ask the user) and sends to it, while approvals, rules and secret bindings see the service (`capstan://kind-dev/shop/service/api:8080`), not the local port.",
+                "type": "object"
+              },
               "name": {
                 "description": "Display name; the key is shown when absent.",
                 "type": "string"

@@ -100,8 +100,13 @@ are masked.";
                 drop(scope);
                 // An agent is asked before a secret goes somewhere the user
                 // never sent it (ARCHITECTURE.md §9), as for request.send.
-                let needed =
-                    destinations(handle.id(), environment.as_deref(), &prepared.url, &uses);
+                let needed = destinations(
+                    handle.id(),
+                    environment.as_deref(),
+                    &prepared.url,
+                    None,
+                    &uses,
+                );
                 guard_agent_send(&cx, &input_json, &needed, None).await?;
                 (prepared, environment)
             } else {

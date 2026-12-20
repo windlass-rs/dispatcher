@@ -30,6 +30,7 @@ use crate::action::{
 };
 use crate::events::Event;
 use crate::expect::{Capture, CheckResult, Expect, ExpectReport, ResponseFacts, evaluate};
+use crate::forward::{Forward, Forwarders, ServiceRef};
 use crate::id::RequestId;
 use crate::interpolate::{PrepareError, Scope, ScopeError, prepare_with_secret_uses};
 use crate::mask::{MaskedResponse, SecretMasker, redact_message};
@@ -246,6 +247,25 @@ pub struct SendRequestOutput {
     /// {{variables}}.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub captures: Vec<CaptureOutput>,
+    /// The URL began with an environment's `[forwards]` service: the send
+    /// went through this Capstan port forward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward: Option<ForwardUsed>,
+}
+
+/// The Capstan port forward a send went through.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ForwardUsed {
+    /// The service, as approvals, rules and secret bindings name it:
+    /// `capstan://kind-dev/shop/service/api:8080`.
+    pub service: String,
+    /// Capstan's forward id (`capstan forwards`).
+    pub id: String,
+    /// Where it listens: `127.0.0.1:54321`.
+    pub address: String,
+    /// Capstan counts the service's context as prod.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prod: bool,
 }
 
 /// One captured value in `request.send`'s output.
@@ -407,7 +427,18 @@ Secret values and cookies are masked as •••• in everything returned.";
             };
             let uses_session =
                 request.cookies == CookieSource::Browser || request.mode == SendMode::InPage;
+            // A URL that begins with an environment's `[forwards]` service:
+            // prepared for a forward on loopback whose port is known only
+            // once Capstan has one (below).
+            let forward = scope
+                .url_forward(&request.url)
+                .map_err(|e| prepare_error(PrepareError::ForwardPlacement(e)))?;
             let guard = recheck_policy(&cx, &sending.0, sending.1.as_deref(), uses_session)?;
+            let mut scope = scope;
+            if let Some((name, service)) = &forward {
+                check_forward(&request, service)?;
+                scope = scope.with_forward_url(name, FORWARD_PLACEHOLDER);
+            }
             let (mut prepared, uses) =
                 prepare_with_secret_uses(&request, &scope).map_err(prepare_error)?;
             let environment = scope.environment().map(str::to_owned);
@@ -415,10 +446,27 @@ Secret values and cookies are masked as •••• in everything returned.";
             prepared.redirect_guard = guard;
             // Where the workspace secrets go: an agent's send is asked about
             // any destination the user never sent them to (ARCHITECTURE.md
-            // §9); the user's own send records it below.
-            let secret_hosts =
-                destinations(&workspace_id, environment.as_deref(), &prepared.url, &uses);
+            // §9); the user's own send records it below. Through a forward,
+            // that is the service, not the local port.
+            let service = forward.as_ref().map(|(_, service)| service.identity());
+            let secret_hosts = destinations(
+                &workspace_id,
+                environment.as_deref(),
+                &prepared.url,
+                service.as_deref(),
+                &uses,
+            );
             guard_agent_send(&cx, &input_json, &secret_hosts, Some(&sending.0)).await?;
+            // Only once Dispatcher would send: Capstan's forward (which
+            // Capstan's own policy may ask the user about).
+            let forward = match (forward, service) {
+                (Some((_, target)), Some(service)) => {
+                    let opened = open_forward(&cx, &target).await?;
+                    point_at_forward(&mut prepared, &opened.address)?;
+                    Some((service, opened))
+                }
+                _ => None,
+            };
 
             let transport = transports
                 .get(prepared.mode)
@@ -576,10 +624,89 @@ Secret values and cookies are masked as •••• in everything returned.";
                 secrets_masked,
                 assertions,
                 captures,
+                forward: forward.map(|(service, opened)| ForwardUsed {
+                    service,
+                    id: opened.id,
+                    address: opened.address,
+                    prod: opened.prod,
+                }),
             })
         }
         .boxed()
     }
+}
+
+/// What a `[forwards]` variable renders as until the forward's port is
+/// known ([`point_at_forward`]).
+const FORWARD_PLACEHOLDER: &str = "http://127.0.0.1:0";
+
+/// A forward carries plain HTTP from this computer: only direct sends
+/// without the browser session use one, to a service named in full.
+fn check_forward(request: &Request, service: &ServiceRef) -> Result<(), ActionError> {
+    if request.mode != SendMode::Direct || request.cookies != CookieSource::None {
+        return Err(ActionError::invalid_input(format!(
+            "the URL goes to {} through a Capstan port forward: send it in direct mode, \
+             without browser cookies",
+            service.identity()
+        )));
+    }
+    service
+        .check()
+        .map_err(|e| ActionError::invalid_input(format!("[forwards] in the environment: {e}")))
+}
+
+/// A forward to `service` from the host's [`Forwarder`].
+///
+/// [`Forwarder`]: crate::forward::Forwarder
+async fn open_forward(cx: &ActionContext, service: &ServiceRef) -> Result<Forward, ActionError> {
+    let forwarder = cx.services().get::<Forwarders>().ok_or_else(|| {
+        ActionError::unsupported(format!(
+            "the URL goes to {} through Capstan, and this Dispatcher can't reach Capstan",
+            service.identity()
+        ))
+    })?;
+    cx.progress(ProgressUpdate::message(
+        "getting a port forward from Capstan",
+    ));
+    forwarder
+        .forward(service, cx.caller().acts_for_user())
+        .await
+}
+
+/// Sends `prepared` (made with [`FORWARD_PLACEHOLDER`]) to the forward at
+/// `address`: its host and port, through no proxy, following redirects
+/// within the forward as within the service.
+fn point_at_forward(prepared: &mut PreparedRequest, address: &str) -> Result<(), ActionError> {
+    let local: std::net::SocketAddr = address
+        .parse()
+        .map_err(|_| ActionError::failed(format!("Capstan's forward address {address:?}")))?;
+    let mut url = url::Url::parse(&prepared.url)
+        .map_err(|e| ActionError::internal(format!("the prepared URL: {e}")))?;
+    url.set_ip_host(local.ip())
+        .and_then(|()| url.set_port(Some(local.port())))
+        .map_err(|()| ActionError::internal("the prepared URL takes no host"))?;
+    prepared.url = url.into();
+    // A forward listens on loopback: no proxy, whatever the environment's
+    // `[network]` says.
+    prepared.network.proxy = crate::network::ProxyConfig::Off;
+    prepared.redirect_guard = prepared
+        .redirect_guard
+        .take()
+        .map(|guard| same_forward_ok(guard, address));
+    Ok(())
+}
+
+/// `guard`, except that a hop to the forward at `address` (the same
+/// service) is followed: it was approved already.
+fn same_forward_ok(guard: RedirectGuard, address: &str) -> RedirectGuard {
+    let origin = format!("http://{address}");
+    RedirectGuard::new(move |method, url| {
+        if crate::policy::origin_of(url).as_deref() == Some(origin.as_str()) {
+            Ok(())
+        } else {
+            guard.check(method, url)
+        }
+    })
 }
 
 /// A captured value for output: at most 200 characters.
@@ -944,6 +1071,10 @@ pub(super) fn prepare_error(err: PrepareError) -> ActionError {
             .with_details(json!({ "field": format!("network.{field}") })),
         PrepareError::UnsupportedDynamic(_) => ActionError::unsupported(message),
         PrepareError::Secret(_) => ActionError::failed(message),
+        PrepareError::Forward { name, service } => ActionError::unsupported(message)
+            .with_details(json!({ "variable": name, "capstan": service })),
+        PrepareError::ForwardPlacement(e) => ActionError::invalid_input(message)
+            .with_details(json!({ "field": "url", "variable": e.name })),
     }
 }
 

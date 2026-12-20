@@ -199,6 +199,9 @@ fn lookup<'a>(vars: &'a VarLayers, name: &'a str) -> (Option<&'a str>, Origin) {
             (Some(value), origin)
         }
         Some(Candidate::RunSecret(_)) => (None, Origin::CallerUnknown),
+        // Only known once a forward runs; a URL that starts with one is
+        // resolved to the service ([`build_target`]).
+        Some(Candidate::Forward(_)) => (None, Origin::Unknown),
         // A declared secret with no stored value falls through to the
         // layers below when sending; unknown here either way.
         Some(Candidate::DeclaredSecret) | None => (None, Origin::Unknown),
@@ -367,6 +370,18 @@ fn build_target(
     } else {
         Origin::Workspace
     };
+    let forward = vars.url_forward(&request.url);
+    if let Ok(Some((name, service))) = &forward {
+        return forward_target(
+            request,
+            name,
+            service,
+            literal,
+            vars,
+            environment,
+            workspace,
+        );
+    }
     let (rendered, origins) = render(&request.url, literal, vars);
     let parts = analyze(&rendered, &origins);
 
@@ -397,16 +412,71 @@ fn build_target(
             (whole.clone(), whole)
         }
     };
+    // A `[forwards]` variable placed where it could change the host: the
+    // host isn't known (the send refuses it anyway).
+    let misplaced = forward.is_err();
     RequestTarget {
         method: request.method.as_str().to_owned(),
         url,
         path,
-        host: parts.host,
+        host: parts.host.filter(|_| !misplaced),
         environment,
         workspace: workspace.map(|w| sanitize(&w.manifest().name, 80)),
         workspace_id: workspace.map(|w| w.manifest().id.clone()),
         host_from_caller: parts.from_caller,
-        host_from_environment: parts.from_environment,
+        host_from_environment: parts.from_environment && !misplaced,
+        mode: request.mode,
+        cookies: request.cookies,
+    }
+}
+
+/// The target of a request whose URL begins with `[forwards]` variable
+/// `name` (and is followed by a path, query or fragment,
+/// [`VarLayers::url_forward`]): its host is the service's identity
+/// (`capstan://kind-dev/shop/service/api:8080`), whatever local port the
+/// forward will have, so rules, session grants and secret bindings name
+/// the service, and a forward on loopback never counts as loopback. The
+/// service comes from the environment's file: the environment vouches for
+/// it, as for its `[vars]`.
+fn forward_target(
+    request: &Request,
+    name: &str,
+    service: &crate::model::ServiceRef,
+    literal: Origin,
+    vars: &VarLayers,
+    environment: Option<String>,
+    workspace: Option<&Workspace>,
+) -> RequestTarget {
+    let rest = request
+        .url
+        .trim_start()
+        .strip_prefix("{{")
+        .and_then(|r| r.split_once("}}"))
+        .map(|(_, rest)| rest)
+        .unwrap_or_default();
+    debug_assert!(request.url.contains(name));
+    let (rest, _) = render(rest, literal, vars);
+    let mut query = String::new();
+    for (i, q) in request.query.iter().filter(|q| q.enabled).enumerate() {
+        let KeyValue { name, value, .. } = q;
+        let first = i == 0 && !rest.contains('?');
+        query.push(if first { '?' } else { '&' });
+        query.push_str(&render(name, literal, vars).0);
+        query.push('=');
+        query.push_str(&render(value, literal, vars).0);
+    }
+    let path = mask_query(&format!("{rest}{query}"));
+    let identity = service.identity();
+    RequestTarget {
+        method: request.method.as_str().to_owned(),
+        url: sanitize(&format!("{identity}{path}"), MAX_URL_CHARS),
+        path: sanitize(&path, MAX_URL_CHARS),
+        host: Some(identity),
+        environment,
+        workspace: workspace.map(|w| sanitize(&w.manifest().name, 80)),
+        workspace_id: workspace.map(|w| w.manifest().id.clone()),
+        host_from_caller: false,
+        host_from_environment: true,
         mode: request.mode,
         cookies: request.cookies,
     }
@@ -601,6 +671,16 @@ mod tests {
                 ("host".to_owned(), "api.example.com".to_owned()),
             ]
             .into(),
+            forwards: [(
+                "api".to_owned(),
+                crate::model::ServiceRef {
+                    capstan: "svc/api".into(),
+                    context: "kind-dev".into(),
+                    namespace: "shop".into(),
+                    port: 8080,
+                },
+            )]
+            .into(),
             workspace: [("version".to_owned(), "v2".to_owned())].into(),
         }
     }
@@ -622,6 +702,48 @@ mod tests {
         assert!(!t.host_from_caller);
         assert!(t.host_from_environment);
         assert_eq!(t.method, "GET");
+    }
+
+    #[test]
+    fn a_forward_is_the_service_not_its_local_port() {
+        let t = target("{{api}}/{{version}}/users?token={{token}}", false);
+        assert_eq!(
+            t.host.as_deref(),
+            Some("capstan://kind-dev/shop/service/api:8080")
+        );
+        assert_eq!(
+            t.url,
+            "capstan://kind-dev/shop/service/api:8080/v2/users?token={{token}}"
+        );
+        assert_eq!(t.path, "/v2/users?token={{token}}");
+        assert!(t.host_from_environment);
+        assert!(!t.host_from_caller);
+        // In an inline URL too: the service is the environment's.
+        let t = target("{{api}}", true);
+        assert!(t.host_from_environment && !t.host_from_caller);
+        assert_eq!(t.path, "");
+        // A forward placed where it could change the host: unknown.
+        for url in [
+            "{{api}}@evil.example/x",
+            "{{api}}.evil.example",
+            "http://x/{{api}}",
+            " {{api}}/x",
+            "{{api}}{{version}}/x",
+        ] {
+            let t = target(url, false);
+            assert_eq!(t.host, None, "{url}");
+            assert!(!t.host_from_environment, "{url}");
+        }
+        // The caller's vars win over the environment's forward, as over its
+        // vars: then it is an ordinary (caller's) host.
+        let mut shadowed = vars();
+        shadowed
+            .invocation
+            .insert("api".into(), "http://127.0.0.1:9".into());
+        let request = Request::new("", Method::get(), "{{api}}/x");
+        let t = build_target(&request, false, &shadowed, Some("dev".into()), None);
+        assert_eq!(t.host.as_deref(), Some("127.0.0.1"));
+        assert!(t.host_from_caller);
     }
 
     #[test]

@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
-use crate::model::{Body, KeyValue, NetworkSettings, Request};
+use crate::model::{Body, KeyValue, NetworkSettings, Request, ServiceRef};
 use crate::network::{ClientIdentity, NetworkConfig, ProxyConfig};
 use crate::secrets::{Secret, SecretError, SecretKey, SecretStore};
 use crate::state::RunVar;
@@ -259,6 +259,8 @@ pub struct VarLayers {
     pub secrets: Vec<String>,
     /// The environment's `[vars]`.
     pub environment: IndexMap<String, String>,
+    /// The environment's `[forwards]`: services reached through Capstan.
+    pub forwards: IndexMap<String, ServiceRef>,
     /// The manifest's `[vars]`.
     pub workspace: IndexMap<String, String>,
 }
@@ -279,6 +281,23 @@ pub enum Candidate<'a> {
     /// A secret the environment declares: final if the secret store has a
     /// value, otherwise the next candidate applies.
     DeclaredSecret,
+    /// A service of the environment's `[forwards]`: final. It renders as
+    /// the forward's local URL, known only once `request.send` has a
+    /// forward ([`Scope::with_forward_url`]).
+    Forward(&'a ServiceRef),
+}
+
+/// A `[forwards]` variable in a URL somewhere other than its start, or not
+/// followed by a path, query or fragment: what's around it could change
+/// where the request goes (`{{base_url}}@evil.example`).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{{{{{name}}}}} is a Capstan forward ([forwards] in the environment): it must begin the URL, \
+     followed by a path, a query or nothing (e.g. \"{{{{{name}}}}}/users\")"
+)]
+pub struct ForwardPlacement {
+    /// The variable.
+    pub name: String,
 }
 
 impl VarLayers {
@@ -300,9 +319,45 @@ impl VarLayers {
         };
         if let Some(e) = env.and_then(|k| workspace.environment(k)) {
             layers.environment = e.vars.clone();
+            layers.forwards = e.forwards.clone();
             layers.secrets = e.secrets.keys().cloned().collect();
         }
         layers
+    }
+
+    /// The `[forwards]` service `url` (a URL template) is sent to, if its
+    /// first segment is a variable that resolves to one: the variable's
+    /// name and the service. A forward anywhere else in the URL, or one not
+    /// followed by `/`, `?`, `#` or the end, is an error: the authority
+    /// must be the forward's alone. Templates that don't parse are left to
+    /// the caller's own error.
+    pub fn url_forward(&self, url: &str) -> Result<Option<(String, ServiceRef)>, ForwardPlacement> {
+        let Ok(segments) = parse(url) else {
+            return Ok(None);
+        };
+        let forward_of = |name: &str| match self.candidates(name).next() {
+            Some(Candidate::Forward(service)) => Some(service.clone()),
+            _ => None,
+        };
+        let mut found = None;
+        for (i, segment) in segments.iter().enumerate() {
+            let Segment::Variable { name, .. } = segment else {
+                continue;
+            };
+            let Some(service) = forward_of(name) else {
+                continue;
+            };
+            let followed_well = match segments.get(i + 1) {
+                None => true,
+                Some(Segment::Literal { text, .. }) => text.starts_with(['/', '?', '#']),
+                Some(_) => false,
+            };
+            if i != 0 || !followed_well {
+                return Err(ForwardPlacement { name: name.clone() });
+            }
+            found = Some((name.clone(), service));
+        }
+        Ok(found)
     }
 
     /// Where `name` may come from, highest precedence first: invocation,
@@ -332,6 +387,7 @@ impl VarLayers {
                 .iter()
                 .any(|s| s == name)
                 .then_some(Candidate::DeclaredSecret),
+            self.forwards.get(name).map(Candidate::Forward),
             plain(&self.environment, Layer::Environment),
             plain(&self.workspace, Layer::Workspace),
         ]
@@ -366,6 +422,8 @@ pub struct Scope<'a> {
     network: NetworkSettings,
     /// The workspace root, for relative paths in `network`.
     root: Option<PathBuf>,
+    /// The local URL of each `[forwards]` variable with a running forward.
+    forward_urls: IndexMap<String, String>,
 }
 
 impl<'a> Scope<'a> {
@@ -434,6 +492,20 @@ impl<'a> Scope<'a> {
         self
     }
 
+    /// The `[forwards]` service the request's URL template is sent to,
+    /// if any ([`VarLayers::url_forward`]).
+    pub fn url_forward(&self, url: &str) -> Result<Option<(String, ServiceRef)>, ForwardPlacement> {
+        self.layers.url_forward(url)
+    }
+
+    /// `[forwards]` variable `name` renders as `url` (`http://127.0.0.1:
+    /// 54321`): the forward `request.send` got for it. Without one, the
+    /// variable can't be rendered ([`PrepareError::Forward`]).
+    pub fn with_forward_url(mut self, name: impl Into<String>, url: impl Into<String>) -> Self {
+        self.forward_urls.insert(name.into(), url.into());
+        self
+    }
+
     /// Allow or forbid `{{$env.NAME}}` (forbidden by default).
     pub fn allow_process_env(mut self, allow: bool) -> Self {
         self.process_env = allow;
@@ -451,7 +523,8 @@ impl<'a> Scope<'a> {
     }
 
     /// Resolves a variable name (not a `$` dynamic value). `Ok(None)` means
-    /// no layer has it.
+    /// no layer has it, or it is a `[forwards]` variable without a forward
+    /// ([`with_forward_url`](Self::with_forward_url)).
     pub fn resolve(&self, name: &str) -> Result<Option<Resolved>, SecretError> {
         Ok(self.resolve_stored(name)?.map(|(resolved, _)| resolved))
     }
@@ -459,31 +532,52 @@ impl<'a> Scope<'a> {
     /// [`resolve`](Self::resolve), and whether the value is a workspace
     /// secret from the secret store (not a run's captured secret).
     fn resolve_stored(&self, name: &str) -> Result<Option<(Resolved, bool)>, SecretError> {
+        Ok(match self.lookup(name)? {
+            Lookup::Found(resolved, stored) => Some((resolved, stored)),
+            Lookup::Missing | Lookup::Forward(_) => None,
+        })
+    }
+
+    /// Where `name` resolves to, a `[forwards]` service without a forward
+    /// included.
+    fn lookup(&self, name: &str) -> Result<Lookup, SecretError> {
         for candidate in self.layers.candidates(name) {
             match candidate {
                 Candidate::Plain { value, layer } => {
-                    return Ok(Some((
+                    return Ok(Lookup::Found(
                         Resolved::Plain {
                             value: value.to_owned(),
                             layer,
                         },
                         false,
-                    )));
+                    ));
                 }
                 Candidate::RunSecret(secret) => {
-                    return Ok(Some((Resolved::Secret(secret.clone()), false)));
+                    return Ok(Lookup::Found(Resolved::Secret(secret.clone()), false));
                 }
                 Candidate::DeclaredSecret => {
                     if let Some(layer) = &self.secrets {
                         let key = SecretKey::new(&layer.workspace_id, &layer.environment, name);
                         if let Some(secret) = layer.store.get(&key)? {
-                            return Ok(Some((Resolved::Secret(secret), true)));
+                            return Ok(Lookup::Found(Resolved::Secret(secret), true));
                         }
                     }
                 }
+                Candidate::Forward(service) => {
+                    return Ok(match self.forward_urls.get(name) {
+                        Some(url) => Lookup::Found(
+                            Resolved::Plain {
+                                value: url.clone(),
+                                layer: Layer::Environment,
+                            },
+                            false,
+                        ),
+                        None => Lookup::Forward(service.clone()),
+                    });
+                }
             }
         }
-        Ok(None)
+        Ok(Lookup::Missing)
     }
 
     /// Resolves a dynamic value (`name` without the `$`).
@@ -499,6 +593,15 @@ impl<'a> Scope<'a> {
             layer: Layer::ProcessEnv,
         }))
     }
+}
+
+/// What [`Scope::lookup`] found.
+enum Lookup {
+    /// A value, and whether it is a workspace secret from the store.
+    Found(Resolved, bool),
+    /// A `[forwards]` service with no forward yet.
+    Forward(ServiceRef),
+    Missing,
 }
 
 /// Why a request couldn't be prepared.
@@ -545,6 +648,22 @@ pub enum PrepareError {
     /// The secret store failed.
     #[error(transparent)]
     Secret(#[from] SecretError),
+    /// A `[forwards]` variable was used where no forward was opened for it:
+    /// only `request.send` opens forwards, for the start of the URL.
+    #[error(
+        "{{{{{name}}}}} is a Capstan forward ({service}): only request.send opens forwards, for \
+         the start of a URL"
+    )]
+    Forward {
+        /// The variable.
+        name: String,
+        /// The service's identity.
+        service: String,
+    },
+    /// A `[forwards]` variable is placed where it could change where the
+    /// request goes ([`ForwardPlacement`]).
+    #[error(transparent)]
+    ForwardPlacement(#[from] ForwardPlacement),
 }
 
 /// Characters left as-is in query names and values: RFC 3986 unreserved.
@@ -612,6 +731,7 @@ pub fn prepare_with_secret_uses(
     request: &Request,
     scope: &Scope<'_>,
 ) -> Result<(PreparedRequest, Vec<SecretUse>), PrepareError> {
+    scope.layers.url_forward(&request.url)?;
     let mut ctx = Context::new(scope);
 
     let url = ctx.render("url", &request.url)?;
@@ -1007,6 +1127,16 @@ impl<'s, 'a> Context<'s, 'a> {
             match segment {
                 Segment::Literal { text, .. } => out.push_str(&text),
                 Segment::Variable { name, .. } => {
+                    // A forward names where the request goes: the URL's
+                    // start only (checked there by `url_forward`).
+                    if field != "url"
+                        && matches!(
+                            self.scope.layers.candidates(&name).next(),
+                            Some(Candidate::Forward(_))
+                        )
+                    {
+                        return Err(ForwardPlacement { name }.into());
+                    }
                     let value = self.lookup(name.clone(), false)?;
                     if self.stored_names.contains(&name) {
                         self.stored.push((name, field.to_owned()));
@@ -1033,14 +1163,20 @@ impl<'s, 'a> Context<'s, 'a> {
         let resolved = if dynamic {
             self.scope.resolve_dynamic(&key[1..])?
         } else {
-            match self.scope.resolve_stored(&key)? {
-                Some((resolved, stored)) => {
+            match self.scope.lookup(&key)? {
+                Lookup::Found(resolved, stored) => {
                     if stored {
                         self.stored_names.insert(key.clone());
                     }
                     Some(resolved)
                 }
-                None => None,
+                Lookup::Forward(service) => {
+                    return Err(PrepareError::Forward {
+                        name: key.clone(),
+                        service: service.identity(),
+                    });
+                }
+                Lookup::Missing => None,
             }
         };
         let value = match resolved {
