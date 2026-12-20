@@ -27,8 +27,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, WeakEntity,
-    Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, rgb,
-    size,
+    Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -45,9 +44,6 @@ use crate::{
         Sizable as _,
     },
 };
-
-/// The signal yellow of the brand (brand/README.md): the active marker only.
-const SIGNAL: u32 = 0xF2B705;
 
 /// The last entry of the toolbar's environment select: opens this window.
 pub const EDIT_ENVIRONMENTS: &str = "Edit environments…";
@@ -1415,7 +1411,7 @@ impl EnvEditor {
                             .h(px(14.))
                             .flex_none()
                             .rounded_full()
-                            .when(active, |el| el.bg(rgb(SIGNAL))),
+                            .when(active, |el| el.bg(windlass_ui::theme::ACCENT)),
                     )
                     // The display name, then the key the CLI takes (`--env`).
                     .child(

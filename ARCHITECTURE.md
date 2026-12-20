@@ -49,7 +49,7 @@ crates/
   windlass-keychain/    the OS keychain as a secret store (§5, Secrets): keyring-core and the per-OS stores, service prefix from the product. Depends only on windlass-core.
   windlass-cli/         CLI conventions (§8, §8b, §15 "App runtime"): coding-agent detection, exit codes and `run_main`, user-only refusals, daemon wiring (spawn, connect, build checks, backend choice, client roots), `daemon start|stop|status` and a standard `daemon run`, the approvals console, harness detection and MCP client configs. Plain functions, plus the action schema export (`export`, `actions export`); opt-in features `mcp` (the stdio proxy, MCP over HTTP in `daemon run`) and `clap` (the standard subcommands as clap types). Depends on windlass-core, windlass-protocol and windlass-daemon (and windlass-mcp with `mcp`).
   windlass-docs/        opt-in (§12, §15 "Generated artifacts"): reference docs from an app's code: the schema export, CLI tree (feature `cli-tree`) and file schemas as JSON and Starlight-ready Markdown; `docs export` for apps on the standard commands (feature `command`). Depends on windlass-cli and windlass-core. No app has to use it.
-  windlass-ui/          the Windlass app shell (§7, §15): the gpui-component wrapper (`ui/`), command palette, approval cards, status-bar pieces, the daemon-first connection, the tokio bridge and the settings frame. Product-neutral.
+  windlass-ui/          the Windlass app shell (§7, §15): the gpui-component wrapper (`ui/`), the Windlass theme (tokens, bundled Geist fonts, size scale), command palette, approval cards, status-bar pieces, the daemon-first connection, the tokio bridge and the settings frame. Product-neutral.
   dispatcher-core/      model, workspace I/O, interpolation, Dispatcher's product on the kernel (re-exported at the old paths), policy rules, events, cURL/HAR/.http conversion. No UI, no HTTP client.
   dispatcher-http/      transports (Direct on reqwest; Impersonated on wreq behind the `impersonate` feature), installed into core's Transports service
   dispatcher-host/      composition root: builds a Host = core + all first-party modules + a tokio runtime
@@ -2226,13 +2226,34 @@ unchanged; anything else is an environment's `[network]` table, and
     MB.
   - It ships breaking releases weekly, so all use of it stays inside two
     `ui/` modules, which keeps the blast radius small: `windlass-ui/src/ui/`
-    (the shared widgets, dialogs, notifications and the dark theme) and
+    (the shared widgets, dialogs, notifications and the Windlass theme) and
     `dispatcher-app/src/ui/`, which re-exports it and adds what only
     Dispatcher draws (method badges, status colors, `{{variable}}`
     highlighting, the response body viewer).
 - **The shell: `windlass-ui` (W2-C).** What any Windlass app's window needs,
   without a product word in it, so the next app (Quarry) reuses it:
-  - `ui`: the gpui-component wrapper above.
+  - `ui`: the gpui-component wrapper above. `ui::init` registers the
+    bundled fonts and installs the Windlass theme (below) as
+    gpui-component's dark theme.
+  - `theme`: the Windlass look, shared by every app (the dispatche.rs
+    brand). Color tokens as `Hex` constants that convert into any style
+    color (`BG`, `SURFACE`, `RAISED`, `HOVER`, `HAIRLINE(_SOFT)`,
+    `BORDER(_STRONG)`, `TEXT`, `TEXT_2`, `TEXT_3`, `ACCENT` and
+    `ACCENT_FG`/`ACCENT_SOFT_*`, `DANGER(_SOFT_*)`, `SUCCESS(_SOFT_*)`,
+    `SYNTAX_*`); Geist and Geist Mono (SIL OFL 1.1, `windlass-ui/fonts/`,
+    embedded); the type scale (`TEXT_CAPTION` 11 to `TEXT_PAGE_TITLE` 22,
+    weights 400/500/600, the `TextScale` helpers), spacing (`SPACE_4` to
+    `SPACE_24`), radii (`RADIUS_SM` 6, `RADIUS` 8, `RADIUS_LG` 12) and
+    heights (`CONTROL_H(_SM)`, `ROW_H`, `HEADER_ROW_H`, `TOP_BAR_H`,
+    `STATUS_BAR_H`). The accent is the only accent (primary buttons, focus
+    ring, selection, the daemon lamp) and warnings wear it; danger and
+    success are the only other hues; info and gpui-component's base
+    blue/cyan/magenta are neutral greys. The theme is built as a
+    gpui-component theme file from these tokens, setting every color key
+    (a test fails if any `ThemeColor` field falls outside the tokens). The
+    window's rem is `REM` (15 px), so the widget library's `text_xs`,
+    `text_sm`, `text_base`, `text_lg` and `text_2xl` land on the 11, 13,
+    15, 17 and 22 px steps and its `h_8` controls are 30 px.
   - `palette`: `Palette<C>` over `PaletteEntry<C>` (`C` is the app's command
     type; `PaletteEntry::action` makes a registry action's row), the fuzzy
     filter, and `skeleton` for the input dialog. Dispatcher's
@@ -2281,8 +2302,8 @@ unchanged; anything else is an environment's `[network]` table, and
     app's own, masked by it: the view computes and unmasks nothing.
   - Stayed in the app: requests, responses, environments, the sidebar, the
     browser bridge, the agent panel and Dispatcher's Settings window. The
-    theme is gpui-component's dark theme, set in `windlass_ui::ui::init`;
-    brand tokens are not applied yet.
+    theme is the shell's (`windlass_ui::theme`); apps keep no colors of
+    their own.
 - **Backend.** `DispatcherApp` holds an `Api` (a
   `windlass_ui::AppConnection<Event>`): an `Arc<dyn Backend>` plus the
   window's `Caller::Ui`. What follows is `AppConnection`'s behavior, with
@@ -5732,6 +5753,11 @@ client, Quarry; the third app is Capstan, a Kubernetes console
     `resource.apply` after a `dry_run`, `port.forward`/`stop`,
     `context.tag`, `resource.reveal`) is an action, so the CLI, MCP and the
     app stay at parity. Friction C12–C14 in `docs/plans/capstan-friction.md`.
+- **One look for every app (as built; §7 "The shell").** The three
+  desktop apps wear the dispatche.rs brand from `windlass_ui::theme` alone:
+  `ui::init` installs its tokens, Geist and its scale into gpui-component,
+  and the apps hold no color of their own (Dispatcher's `SIGNAL` constants
+  are the shell's `ACCENT`). PROD is danger red in every app.
 - **Capstan on the mesh (as built; §2b, §5 "Forwards").** Dispatcher's
   environments (`[forwards]`) and Quarry's connections (`via`) reach
   cluster services through Capstan's forwards; Capstan's contract is
