@@ -217,8 +217,8 @@ first warehouse engine.
 
 Order: Postgres + SQLite (v0.1), then Neon branches, MySQL, DuckDB (v0.2,
 all three done; DuckDB is bundled C++: ~3 min of release build and ~45 MB
-of binary, so it is an opt-in `duckdb` feature, tested in CI's `quarry
-(databases)` job, until Quarry has its own release flow, which will decide
+of binary, so it is an opt-in `duckdb` feature, tested in CI.s `quarry
+(duckdb)` job, until Quarry has its own release flow, which will decide
 whether release binaries include it),
 then Snowflake, Databricks, BigQuery, ClickHouse (v0.3). Warehouse tests
 run against recorded HTTP fixtures (wiremock), plus live jobs gated on
