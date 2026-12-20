@@ -29,6 +29,8 @@ windlass-protocol = { path = "../windlass-protocol" }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# The examples open a window.
+gpui_platform.workspace = true
 
 [lints]
 workspace = true
