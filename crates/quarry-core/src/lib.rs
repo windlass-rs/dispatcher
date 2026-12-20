@@ -128,3 +128,5 @@ impl std::fmt::Debug for Options {
             .finish()
     }
 }
+
+// CI timing test (throwaway PR, not for merge).
