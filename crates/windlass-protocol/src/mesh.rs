@@ -350,6 +350,8 @@ fn socket_answers(_socket: &Path) -> bool {
 
 #[cfg(unix)]
 pub use connect::{MeshError, connect, connect_entry, connect_from};
+#[cfg(unix)]
+pub use link::{Link, LinkError};
 
 #[cfg(unix)]
 mod connect {
@@ -424,6 +426,206 @@ mod connect {
             });
         }
         Ok((connection, init))
+    }
+}
+
+#[cfg(unix)]
+mod link {
+    use std::fmt;
+    use std::path::PathBuf;
+
+    use serde_json::{Value, json};
+    use tokio::sync::Mutex;
+    use windlass_core::action::ActionError;
+
+    use super::{AppEntry, MeshError, connect_entry, find, find_in};
+    use crate::client::{Client, ClientError};
+    use crate::identity::AppIdentity;
+    use crate::remote::RemoteAction;
+    use crate::wire::{ClientInfo, ClientKind, error_codes, is_connection_error, is_retryable};
+
+    /// Why a [`Link`] call failed.
+    #[derive(Debug, thiserror::Error)]
+    pub enum LinkError {
+        /// No live discovery entry names the app: it isn't running, isn't
+        /// installed, or doesn't advertise itself.
+        #[error("{app} isn't running (no live entry for it in the windlass mesh)")]
+        NotRunning { app: String },
+        /// Connecting or the handshake failed (a refused app handshake
+        /// included, when the link has no fallback).
+        #[error("cannot reach {app}: {source}")]
+        Connect {
+            app: String,
+            #[source]
+            source: Box<MeshError>,
+        },
+        /// The call reached the app and failed there (its policy's denial
+        /// included), or its connection broke while the call ran.
+        #[error(transparent)]
+        Action(ActionError),
+    }
+
+    impl LinkError {
+        /// The error as an [`ActionError`] for a handler to return:
+        /// `unavailable`-like failures (not running, unreachable) become
+        /// `failed` with `details.mesh` = `{ app, state }`
+        /// (`not_running`, `unreachable`); an action error passes through.
+        pub fn into_action_error(self) -> ActionError {
+            match self {
+                Self::NotRunning { ref app } => {
+                    let app = app.clone();
+                    ActionError::failed(self.to_string())
+                        .with_details(json!({ "mesh": { "app": app, "state": "not_running" } }))
+                }
+                Self::Connect { ref app, .. } => {
+                    let app = app.clone();
+                    ActionError::failed(self.to_string())
+                        .with_details(json!({ "mesh": { "app": app, "state": "unreachable" } }))
+                }
+                Self::Action(e) => e,
+            }
+        }
+    }
+
+    /// A typed, cached connection from this app to another app on the mesh:
+    /// connects on first use, keeps the connection for later calls, and
+    /// reconnects when it breaks. Calls run in the callee as
+    /// `Caller::Mcp { client: "app:<from>" }` (a [`ClientKind::App`]
+    /// connection), through the callee's own policy, approvals and audit;
+    /// nothing about this app's own caller is passed on, so a caller of
+    /// this app gets no more from the callee than this app may have.
+    ///
+    /// A process that isn't its app's advertised daemon (an in-process copy
+    /// run by a CLI, say) is refused as `app:<from>`. With
+    /// [`unverified_as`](Self::unverified_as) it then connects as that
+    /// other client instead (use a [`ClientKind::Other`] one: it runs as the
+    /// least trusted caller, `mcp:other:<name>`); without, the call fails.
+    pub struct Link {
+        app: String,
+        from: ClientInfo,
+        unverified: Option<ClientInfo>,
+        dir: Option<PathBuf>,
+        client: Mutex<Option<Client<Value>>>,
+    }
+
+    impl fmt::Debug for Link {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("Link")
+                .field("app", &self.app)
+                .field("from", &self.from.name)
+                .field("dir", &self.dir)
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl Link {
+        /// A link to app `app`, calling as `from` (its daemon).
+        pub fn new(app: impl Into<String>, from: &AppIdentity) -> Self {
+            Self {
+                app: app.into(),
+                from: ClientInfo::new(from.name, ClientKind::App, from.version),
+                unverified: None,
+                dir: None,
+                client: Mutex::new(None),
+            }
+        }
+
+        /// Finds the app in `dir` instead of the windlass home's
+        /// discovery directory.
+        #[must_use]
+        pub fn in_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+            self.dir = Some(dir.into());
+            self
+        }
+
+        /// Connects as `client` when the app refuses this process as
+        /// `app:<from>` (it isn't the advertised daemon); see [`Link`].
+        #[must_use]
+        pub fn unverified_as(mut self, client: ClientInfo) -> Self {
+            self.unverified = Some(client);
+            self
+        }
+
+        /// The app this link calls.
+        pub fn app(&self) -> &str {
+            &self.app
+        }
+
+        /// The app's live discovery entry, if it runs.
+        pub fn entry(&self) -> Option<AppEntry> {
+            match &self.dir {
+                Some(dir) => find_in(dir, &self.app),
+                None => find(&self.app),
+            }
+        }
+
+        async fn connected(&self) -> Result<Client<Value>, LinkError> {
+            let mut slot = self.client.lock().await;
+            if let Some(client) = slot.as_ref().filter(|c| !c.is_closed()) {
+                return Ok(client.clone());
+            }
+            let entry = self.entry().ok_or_else(|| LinkError::NotRunning {
+                app: self.app.clone(),
+            })?;
+            let connected = match connect_entry(&entry, self.from.clone()).await {
+                Err(MeshError::Client(ClientError::Rpc(e)))
+                    if e.code == error_codes::APP_NOT_VERIFIED && self.unverified.is_some() =>
+                {
+                    let client = self.unverified.clone().unwrap_or_else(|| self.from.clone());
+                    connect_entry(&entry, client).await
+                }
+                other => other,
+            };
+            let (client, _) = connected.map_err(|source| LinkError::Connect {
+                app: self.app.clone(),
+                source: Box::new(source),
+            })?;
+            *slot = Some(client.clone());
+            Ok(client)
+        }
+
+        /// Forgets the connection: the next call connects again.
+        pub async fn reset(&self) {
+            *self.client.lock().await = None;
+        }
+
+        /// Calls `A` on the app. A call that never ran because the
+        /// connection was gone (the app restarted, say) is retried once on
+        /// a new connection; one that may have run is not.
+        pub async fn call<A: RemoteAction>(&self, input: A::Input) -> Result<A::Output, LinkError> {
+            let input = serde_json::to_value(input).map_err(|e| {
+                LinkError::Action(ActionError::invalid_input(format!(
+                    "cannot serialize the input of {}: {e}",
+                    A::ID
+                )))
+            })?;
+            let mut retried = false;
+            loop {
+                let client = self.connected().await?;
+                match client.invoke(A::ID, input.clone()).await {
+                    Ok(output) => {
+                        return serde_json::from_value(output).map_err(|e| {
+                            LinkError::Action(ActionError::internal(format!(
+                                "unexpected output from {}'s {}: {e}",
+                                self.app,
+                                A::ID
+                            )))
+                        });
+                    }
+                    Err(e) => {
+                        let e = e.into_action_error();
+                        if is_connection_error(&e) {
+                            self.reset().await;
+                            if !retried && is_retryable(&e) {
+                                retried = true;
+                                continue;
+                            }
+                        }
+                        return Err(LinkError::Action(e));
+                    }
+                }
+            }
+        }
     }
 }
 
