@@ -21,7 +21,7 @@ use quarry_core::{
 };
 use serde_json::{Value, json};
 use windlass_core::{
-    action::{ActionError, ActionSpec, SideEffect},
+    action::{ActionSpec, SideEffect},
     known_roots::ListKnownRootsOutput,
 };
 use windlass_ui::{
@@ -403,6 +403,11 @@ impl QuarryApp {
     /// `query.run` with `input`; the rows (or the error) go to the results.
     fn run_query(&mut self, input: Value, window: &mut Window, cx: &mut Context<Self>) {
         self.results.update(cx, |r, cx| r.running("Running", cx));
+        // The connection it ran on, whose schema a DDL statement changed.
+        let ran_on = input["workspace"]
+            .as_str()
+            .zip(input["connection"].as_str())
+            .map(|(root, name)| (PathBuf::from(root), name.to_owned()));
         let call = self.api.call::<QueryRunOutput>("query.run", input);
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = call.await;
@@ -411,7 +416,8 @@ impl QuarryApp {
                     let changed_schema = out.kind == quarry_core::StatementKind::Ddl;
                     this.results.update(cx, |r, cx| r.show_rows(out, cx));
                     if changed_schema {
-                        this.sidebar.update(cx, |s, cx| s.refresh(cx));
+                        this.sidebar
+                            .update(cx, |s, cx| s.refresh_after_run(ran_on.as_ref(), cx));
                     }
                 }
                 Err(e) => this
@@ -873,17 +879,8 @@ impl QuarryApp {
     }
 }
 
-/// An action error for the user: the message, and the code when it says
-/// more (`approval_required`, `denied`, ...).
-pub fn error_text(error: &ActionError) -> String {
-    use windlass_core::action::ErrorCode;
-    match error.code {
-        ErrorCode::Internal | ErrorCode::InvalidInput | ErrorCode::NotFound => {
-            error.message.clone()
-        }
-        code => format!("{code}: {}", error.message),
-    }
-}
+/// An action error for the user ([`crate::model::error_text`]).
+pub use crate::model::error_text;
 
 /// A short, single-line rendering of an action output.
 fn summarize(output: &Value) -> String {

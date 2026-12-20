@@ -129,9 +129,11 @@ impl Render for SqlEditor {
                         el.child(
                             div()
                                 .px_1()
-                                .rounded(theme.radius)
-                                .bg(theme.warning)
-                                .text_color(theme.warning_foreground)
+                                .rounded(windlass_ui::theme::RADIUS_SM)
+                                .border_1()
+                                .border_color(windlass_ui::theme::DANGER_SOFT_BORDER)
+                                .bg(windlass_ui::theme::DANGER_SOFT_BG)
+                                .text_color(windlass_ui::theme::DANGER_SOFT_TEXT)
                                 .text_xs()
                                 .child("prod"),
                         )

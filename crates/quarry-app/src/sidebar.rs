@@ -2,6 +2,12 @@
 //! `connection.test` status), each connection's schema (tables, columns,
 //! indexes from `schema.describe`) and the saved queries (`query.list`).
 //! Everything loads lazily, when a node is first expanded.
+//!
+//! A connection through Capstan (`via`) is never connected on the
+//! window's own initiative: connecting asks Capstan for a port forward,
+//! which Capstan may put to its user, and opening a window is no reason to
+//! ask. It shows "not connected" until the user expands it (or runs a
+//! query on it); a failure there can be retried by clicking again.
 
 use std::path::{Path, PathBuf};
 
@@ -105,8 +111,20 @@ impl Sidebar {
     }
 
     /// Re-reads every expanded workspace (connections, saved queries and
-    /// the schemas shown).
+    /// the schemas shown, except those through Capstan: see the module
+    /// docs).
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_after_run(None, cx);
+    }
+
+    /// [`refresh`](Self::refresh) after a statement changed the schema of
+    /// `ran_on` (workspace, connection): its schema is re-read too, even
+    /// through Capstan, since the user just used it.
+    pub fn refresh_after_run(
+        &mut self,
+        ran_on: Option<&(PathBuf, String)>,
+        cx: &mut Context<Self>,
+    ) {
         let roots: Vec<PathBuf> = self
             .workspaces
             .iter()
@@ -114,7 +132,10 @@ impl Sidebar {
             .map(|w| w.root.clone())
             .collect();
         for root in roots {
-            self.load_connections(root.clone(), cx);
+            let name = ran_on
+                .filter(|(r, _)| *r == root)
+                .map(|(_, name)| name.clone());
+            self.load_connections_with(root.clone(), name, cx);
             self.load_queries(root, cx);
         }
     }
@@ -127,6 +148,17 @@ impl Sidebar {
     }
 
     fn load_connections(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.load_connections_with(root, None, cx);
+    }
+
+    /// Lists `root`'s connections, tests those not through Capstan and
+    /// re-reads the schemas shown (through Capstan: only `used`'s).
+    fn load_connections_with(
+        &mut self,
+        root: PathBuf,
+        used: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(ws) = self.workspace_mut(&root)
             && !matches!(ws.connections, Load::Loaded(_))
         {
@@ -160,14 +192,24 @@ impl Sidebar {
                                         .position(|c| c.summary.name == summary.name)
                                         .map(|ix| old.remove(ix));
                                     let expanded = previous.as_ref().is_some_and(|p| p.expanded);
-                                    if expanded {
+                                    let via = summary.via.is_some();
+                                    let used = used.as_deref() == Some(summary.name.as_str());
+                                    if expanded && (!via || used) {
                                         reload.push(summary.name.clone());
                                     }
-                                    test.push(summary.name.clone());
+                                    // Through Capstan: never tested from here
+                                    // (module docs); what it was stays.
+                                    let status = match &previous {
+                                        Some(p) if via => p.status.clone(),
+                                        _ => ConnStatus::initial(&summary),
+                                    };
+                                    if !via {
+                                        test.push(summary.name.clone());
+                                    }
                                     ConnNode {
                                         summary,
                                         expanded,
-                                        status: ConnStatus::Testing,
+                                        status,
                                         tables: previous.map(|p| p.tables).unwrap_or_default(),
                                     }
                                 })
@@ -243,7 +285,7 @@ impl Sidebar {
                 {
                     conn.status = match result {
                         Ok(out) => ConnStatus::from_test(&out),
-                        Err(e) => ConnStatus::Failed(e.message),
+                        Err(e) => ConnStatus::Failed(model::error_text(&e)),
                     };
                 }
                 cx.notify();
@@ -292,7 +334,7 @@ impl Sidebar {
                                     .collect(),
                             )
                         }
-                        Err(e) => Load::Failed(e.message),
+                        Err(e) => Load::Failed(model::error_text(&e)),
                     };
                 }
                 cx.notify();
@@ -300,6 +342,71 @@ impl Sidebar {
             .ok();
         });
         self.push(task);
+    }
+
+    /// Connects `name`, a connection through Capstan, on the user's
+    /// request (expanding it, retrying): `connection.test` first, which
+    /// asks Capstan for a forward (once), then its schema over that
+    /// forward. A failure shows on the lamp and under the connection.
+    fn connect(&mut self, root: PathBuf, name: String, cx: &mut Context<Self>) {
+        let Some(conn) = self
+            .workspace_mut(&root)
+            .and_then(|w| w.connection_mut(&name))
+        else {
+            return;
+        };
+        if conn.status == ConnStatus::Testing {
+            return;
+        }
+        conn.status = ConnStatus::Testing;
+        conn.tables = Load::Loading;
+        let call = self.api.call::<ConnectionTestOutput>(
+            "connection.test",
+            json!({ "workspace": root_arg(&root), "connection": name }),
+        );
+        let task = cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                let mut load = false;
+                if let Some(conn) = this
+                    .workspace_mut(&root)
+                    .and_then(|w| w.connection_mut(&name))
+                {
+                    match result {
+                        Ok(out) => {
+                            conn.status = ConnStatus::from_test(&out);
+                            load = true;
+                        }
+                        Err(e) => {
+                            let text = model::error_text(&e);
+                            conn.status = ConnStatus::Failed(text.clone());
+                            conn.tables = Load::Failed(text);
+                        }
+                    }
+                }
+                if load {
+                    this.load_schema(root.clone(), name.clone(), cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.push(task);
+        cx.notify();
+    }
+
+    /// Reads `name`'s schema, connecting it first when it goes through
+    /// Capstan and isn't connected yet.
+    fn open_connection(&mut self, root: &Path, name: &str, cx: &mut Context<Self>) {
+        let needs_connect = self
+            .workspace_mut(root)
+            .and_then(|w| w.connection_mut(name))
+            .is_some_and(|c| c.summary.via.is_some() && !matches!(c.status, ConnStatus::Ok { .. }));
+        if needs_connect {
+            self.connect(root.to_path_buf(), name.to_owned(), cx);
+        } else {
+            self.load_schema(root.to_path_buf(), name.to_owned(), cx);
+        }
     }
 
     fn push(&mut self, task: Task<()>) {
@@ -342,7 +449,7 @@ impl Sidebar {
                     load = conn.expanded && conn.tables.is_idle();
                 }
                 if load {
-                    self.load_schema(root.clone(), name.clone(), cx);
+                    self.open_connection(root, name, cx);
                 }
                 if let Some(active) = self.active(root, name) {
                     cx.emit(SidebarEvent::ConnectionSelected(active));
@@ -379,7 +486,36 @@ impl Sidebar {
                 root: root.clone(),
                 name: name.clone(),
             }),
-            NodeId::Column(..) | NodeId::Index(..) | NodeId::Note(_) => {}
+            // A failed load's line: try again.
+            NodeId::Note(parent) => match parent.as_ref() {
+                NodeId::Connection(root, name) => {
+                    let failed = self
+                        .workspace_mut(root)
+                        .and_then(|w| w.connection_mut(name))
+                        .is_some_and(|c| matches!(c.tables, Load::Failed(_)));
+                    if failed {
+                        self.open_connection(root, name, cx);
+                    }
+                }
+                NodeId::Workspace(root) => {
+                    let failed = self
+                        .workspace_mut(root)
+                        .is_some_and(|w| matches!(w.connections, Load::Failed(_)));
+                    if failed {
+                        self.load_connections(root.clone(), cx);
+                    }
+                }
+                NodeId::Queries(root) => {
+                    let failed = self
+                        .workspace_mut(root)
+                        .is_some_and(|w| matches!(w.queries, Load::Failed(_)));
+                    if failed {
+                        self.load_queries(root.clone(), cx);
+                    }
+                }
+                _ => {}
+            },
+            NodeId::Column(..) | NodeId::Index(..) => {}
         }
         cx.notify();
     }
@@ -399,7 +535,9 @@ impl Sidebar {
             windlass_ui::status::lamp(match status {
                 ConnStatus::Ok { .. } => theme.success,
                 ConnStatus::Failed(_) => theme.danger,
-                ConnStatus::Testing | ConnStatus::Unknown => theme.muted_foreground,
+                ConnStatus::Testing | ConnStatus::Unknown | ConnStatus::NotConnected => {
+                    theme.muted_foreground
+                }
             })
         });
         let tooltip: Option<SharedString> = match &row.status {
@@ -408,6 +546,11 @@ impl Sidebar {
                 elapsed_ms,
             }) => Some(format!("{version} · connected in {elapsed_ms} ms").into()),
             Some(ConnStatus::Failed(error)) => Some(error.clone().into()),
+            Some(ConnStatus::NotConnected) => Some(
+                "Through a Capstan port forward, not connected: expand it or run a query to \
+                 connect (Capstan may ask you first)"
+                    .into(),
+            ),
             _ => None,
         };
         let label_color = match row.kind {
@@ -453,9 +596,11 @@ impl Sidebar {
                 el.child(
                     div()
                         .px_1()
-                        .rounded(theme.radius)
-                        .bg(theme.warning)
-                        .text_color(theme.warning_foreground)
+                        .rounded(windlass_ui::theme::RADIUS_SM)
+                        .border_1()
+                        .border_color(windlass_ui::theme::DANGER_SOFT_BORDER)
+                        .bg(windlass_ui::theme::DANGER_SOFT_BG)
+                        .text_color(windlass_ui::theme::DANGER_SOFT_TEXT)
                         .text_xs()
                         .child("prod"),
                 )
