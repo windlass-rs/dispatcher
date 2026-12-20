@@ -1,5 +1,6 @@
 //! Host patterns of policy rules: exact names, `*.suffix` wildcards, IP
-//! addresses and CIDR ranges, and the `loopback` and `private` keywords.
+//! addresses and CIDR ranges, the `loopback` and `private` keywords, and
+//! cluster services reached through Capstan (`capstan://kind-dev/*`).
 //!
 //! Hostnames are never resolved: `private` matches IP literals only, so a
 //! name can't be made to match by pointing its DNS at a private address
@@ -27,6 +28,12 @@ pub enum HostPattern {
     Exact(String),
     /// `10.1.0.0/16` (an address alone is a /32 or /128).
     Cidr(IpAddr, u8),
+    /// `capstan://kind-dev/*`: cluster services an environment's
+    /// `[forwards]` reach, by identity (`capstan://<context>/<namespace>/
+    /// <kind>/<name>:<port>`), with `*` matching any run of characters.
+    /// The only patterns besides `*` that match a service: a forward on
+    /// loopback is never `loopback`.
+    Service(String),
 }
 
 /// A host pattern that doesn't parse.
@@ -59,6 +66,9 @@ impl FromStr for HostPattern {
             "loopback" => return Ok(Self::Loopback),
             "private" => return Ok(Self::Private),
             _ => {}
+        }
+        if p.starts_with(capstan_api::SCHEME) && p.len() > capstan_api::SCHEME.len() {
+            return Ok(Self::Service(p));
         }
         if p.contains("://") {
             return Err(HostPatternError::Invalid(s.to_owned()));
@@ -111,6 +121,7 @@ impl fmt::Display for HostPattern {
                 write!(f, "{ip}")
             }
             Self::Cidr(ip, bits) => write!(f, "{ip}/{bits}"),
+            Self::Service(p) => f.write_str(p),
         }
     }
 }
@@ -119,6 +130,16 @@ impl HostPattern {
     /// Whether `host` (lowercase, IPv6 without brackets, as
     /// [`normalize_host`] returns it) matches.
     pub fn matches(&self, host: &str) -> bool {
+        // A cluster service's identity: only `*` and service patterns.
+        if host.starts_with(capstan_api::SCHEME) {
+            return match self {
+                Self::Any => true,
+                Self::Service(p) => {
+                    windlass_core::policy::wildcard_matches(p, &host.to_ascii_lowercase())
+                }
+                _ => false,
+            };
+        }
         let ip = host.parse::<IpAddr>().ok();
         match self {
             Self::Any => true,
@@ -135,6 +156,7 @@ impl HostPattern {
             }
             Self::Exact(name) => host == name,
             Self::Cidr(net, bits) => ip.is_some_and(|ip| in_cidr(ip, *net, *bits)),
+            Self::Service(_) => false,
         }
     }
 }
@@ -218,6 +240,28 @@ fn in_cidr(ip: IpAddr, net: IpAddr, bits: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn services_match_only_service_patterns_and_any() {
+        let api = "capstan://kind-dev/shop/service/api:8080";
+        let p = |s: &str| s.parse::<HostPattern>().unwrap();
+        assert!(p("*").matches(api));
+        assert!(p("capstan://kind-dev/*").matches(api));
+        assert!(p("capstan://kind-dev/shop/service/api:8080").matches(api));
+        assert!(p("CAPSTAN://Kind-Dev/*").matches(api));
+        assert!(!p("capstan://prod/*").matches(api));
+        // A forward's local port is loopback; the service never is.
+        for other in ["loopback", "private", "*.local", "localhost", "127.0.0.1"] {
+            assert!(!p(other).matches(api), "{other}");
+        }
+        assert!(!p("capstan://kind-dev/*").matches("kind-dev"));
+        assert_eq!(
+            p("capstan://kind-dev/*").to_string(),
+            "capstan://kind-dev/*"
+        );
+        assert!("capstan://".parse::<HostPattern>().is_err());
+        assert!("https://x".parse::<HostPattern>().is_err());
+    }
 
     fn m(pattern: &str, host: &str) -> bool {
         pattern

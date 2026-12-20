@@ -6,6 +6,7 @@ pub mod convert;
 pub mod error;
 pub mod events;
 pub mod expect;
+pub mod forward;
 pub mod id;
 pub mod interpolate;
 pub mod mask;
@@ -24,12 +25,12 @@ pub use windlass_core::{entitlements, toml_merge};
 pub use error::{MethodError, RequestIdError, StoreError, WorkspaceError};
 pub use id::{FOLDER_FILE, RequestId};
 pub use interpolate::{
-    Layer, PrepareError, Scope, ScopeError, SecretDestination, SecretUse, Segment, TemplateError,
-    VarLayers, prepare, prepare_with_secret_uses,
+    ForwardPlacement, Layer, PrepareError, Scope, ScopeError, SecretDestination, SecretUse,
+    Segment, TemplateError, VarLayers, prepare, prepare_with_secret_uses,
 };
 pub use model::{
     Body, CookieSource, Environment, FORMAT_VERSION, Folder, KeyValue, LocalConfig, Manifest,
-    Method, NetworkSettings, Request, RequestSettings, SecretSpec, SendMode,
+    Method, NetworkSettings, Request, RequestSettings, SecretSpec, SendMode, ServiceRef,
 };
 pub use secrets::{
     CallerSecretEnv, ChainSecretStore, EnvSecretStore, MemorySecretStore, Secret, SecretError,

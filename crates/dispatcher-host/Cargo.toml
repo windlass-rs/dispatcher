@@ -25,6 +25,8 @@ dispatcher-core = { path = "../dispatcher-core" }
 dispatcher-http = { path = "../dispatcher-http" }
 dispatcher-mcp = { path = "../dispatcher-mcp" }
 dispatcher-protocol = { path = "../dispatcher-protocol" }
+# Environments' `[forwards]`: forwards from Capstan's daemon over the mesh.
+capstan-api = { path = "../capstan-api", features = ["client"] }
 windlass-core = { path = "../windlass-core" }
 windlass-keychain = { path = "../windlass-keychain" }
 windlass-mcp = { path = "../windlass-mcp" }

@@ -3,6 +3,42 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "An environment: variables and the names of the secrets it needs.",
   "properties": {
+    "forwards": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "A cluster service, as another app's file names it: what to forward\n(`capstan`), where (`context`, `namespace`) and which `port`. Every part\nis required, so the [identity](Self::identity) doesn't depend on\ndefaults that can change (the kubeconfig's namespace, a Service's first\nport).\n\n```toml\nbase_url = { capstan = \"svc/api\", context = \"kind-dev\", namespace = \"shop\", port = 8080 }\n```",
+        "properties": {
+          "capstan": {
+            "description": "What Capstan forwards to: a Service (`svc/api`), a workload\n(`deployment/api`) or a pod (`pod/api-7d9f`, or its bare name).",
+            "type": "string"
+          },
+          "context": {
+            "description": "The kubeconfig context (`capstan contexts` lists them).",
+            "type": "string"
+          },
+          "namespace": {
+            "description": "The namespace.",
+            "type": "string"
+          },
+          "port": {
+            "description": "The port: a Service's own port, else the pod's.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "capstan",
+          "context",
+          "namespace",
+          "port"
+        ],
+        "type": "object"
+      },
+      "description": "Variables whose value is a cluster service reached through a Capstan\nport forward, by name: `base_url = { capstan = \"svc/api\", context =\n\"kind-dev\", namespace = \"shop\", port = 8080 }`. `{{base_url}}` must\nbegin a request's URL; when sending, Dispatcher gets a forward from\nCapstan (which may ask the user) and sends to it, while approvals,\nrules and secret bindings see the service\n(`capstan://kind-dev/shop/service/api:8080`), not the local port.",
+      "type": "object"
+    },
     "name": {
       "description": "Display name; the key is shown when absent.",
       "type": [

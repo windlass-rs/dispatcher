@@ -205,6 +205,35 @@ impl ConnectionFile {
 pub struct Connection {
     pub name: String,
     pub file: ConnectionFile,
+    /// The file's `via`: the server is a cluster service reached through a
+    /// Capstan port forward (`via = { capstan = "svc/postgres", context =
+    /// "kind-dev", namespace = "shop", port = 5432 }`), in place of `host`
+    /// and `port` (`crate::capstan`).
+    pub via: Option<ServiceRef>,
+}
+
+/// A cluster service a connection reaches through Capstan (Capstan's
+/// contract type).
+pub use capstan_api::ServiceRef;
+
+/// A connection file with its `via` (kept out of [`ConnectionFile`], whose
+/// fields every connection has).
+#[derive(Deserialize)]
+struct ConnectionDoc {
+    #[serde(flatten)]
+    file: ConnectionFile,
+    #[serde(default)]
+    via: Option<ServiceRef>,
+}
+
+impl ConnectionDoc {
+    fn into_connection(self, name: &str) -> Connection {
+        Connection {
+            name: name.to_owned(),
+            file: self.file,
+            via: self.via,
+        }
+    }
 }
 
 impl Connection {
@@ -322,10 +351,7 @@ impl Workspace {
             let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            out.push(Connection {
-                name: name.to_owned(),
-                file: read_toml(&path)?,
-            });
+            out.push(read_toml::<ConnectionDoc>(&path)?.into_connection(name));
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(out)
@@ -338,10 +364,7 @@ impl Workspace {
         if !path.is_file() {
             return Err(WorkspaceError::NoConnection(name.to_owned()));
         }
-        Ok(Connection {
-            name: name.to_owned(),
-            file: read_toml(&path)?,
-        })
+        Ok(read_toml::<ConnectionDoc>(&path)?.into_connection(name))
     }
 
     /// Writes `connections/<name>.toml` (new connections; the CLI's `init`

@@ -67,10 +67,15 @@ pub fn trusted_connections_path() -> Option<std::path::PathBuf> {
 /// The trusted connections this process uses ([`trusted_connections_path`]);
 /// in memory without a config dir.
 pub fn connection_trust() -> Arc<ConnectionTrust> {
-    Arc::new(match trusted_connections_path() {
+    let trust = match trusted_connections_path() {
         Some(path) => ConnectionTrust::file(path),
         None => ConnectionTrust::memory(),
-    })
+    };
+    // Connections with `via` go through Capstan, over the app mesh: as
+    // `app:quarry` from the daemon, else (the CLI's or the app's own
+    // registry) as `other:quarry`.
+    let capstan = quarry_core::capstan::CapstanMesh::new(capstan_api::client::link(&QUARRY));
+    Arc::new(trust.with_capstan(Arc::new(capstan)))
 }
 
 /// The secret store this process uses, as `QUARRY_SECRETS` picks it

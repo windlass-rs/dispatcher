@@ -1,0 +1,32 @@
+[package]
+name = "capstan-api"
+description = "Capstan's contract for other Windlass apps: the types of the actions they call over the app mesh (context.list, port.list, port.forward) and the cluster services they name, without Capstan's handlers or its Kubernetes client"
+# Capstan's version: it moves with capstan-core, never with Dispatcher's releases.
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = []
+# Typed calls over the mesh (`windlass_protocol::mesh::Link`): the
+# `RemoteAction` markers and the `forward_for` / `context` helpers. Off for
+# crates that only read the types (a workspace model, say).
+client = ["dep:windlass-core", "dep:windlass-protocol", "dep:serde_json"]
+
+[dependencies]
+# Only serde, schemars and (with `client`) the kernel: never `capstan-core`
+# (kube), `dispatcher-*` or `quarry-*`.
+schemars.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
+windlass-core = { path = "../windlass-core", optional = true }
+windlass-protocol = { path = "../windlass-protocol", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

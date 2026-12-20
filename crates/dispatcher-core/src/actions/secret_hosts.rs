@@ -24,11 +24,14 @@ const UNKNOWN: &str = "(unknown)";
 const REASON: &str = "agents may send a secret only to hosts you sent it to yourself";
 
 /// The destinations of the workspace secrets a prepared request to `url`
-/// carries (`uses`), in `workspace_id`'s environment `environment`.
+/// carries (`uses`), in `workspace_id`'s environment `environment`. A
+/// request to a cluster service through a Capstan forward goes to
+/// `service` (its identity), whatever local port `url` names.
 pub(super) fn destinations(
     workspace_id: &str,
     environment: Option<&str>,
     url: &str,
+    service: Option<&str>,
     uses: &[SecretUse],
 ) -> Vec<SecretHost> {
     let Some(environment) = environment.filter(|_| !workspace_id.is_empty()) else {
@@ -38,7 +41,10 @@ pub(super) fn destinations(
         .iter()
         .map(|u| {
             let origin = match &u.destination {
-                SecretDestination::Request => origin_of(url),
+                SecretDestination::Request => match service {
+                    Some(service) => Some(service.to_owned()),
+                    None => origin_of(url),
+                },
                 SecretDestination::Proxy(origin) => Some(origin.clone()),
             };
             SecretHost {
@@ -306,10 +312,11 @@ there or allows it. Filters by environment, secret name and origin. Only the use
     ) -> BoxFuture<'static, Result<RevokeSecretHostOutput, ActionError>> {
         async move {
             let hosts = cx.service::<SecretHosts>()?;
-            let origin = input
-                .origin
-                .as_deref()
-                .map(|o| origin_of(o).unwrap_or_else(|| o.trim_end_matches('/').to_owned()));
+            let origin = input.origin.as_deref().map(|o| {
+                crate::model::ServiceRef::parse_identity(o)
+                    .or_else(|| origin_of(o))
+                    .unwrap_or_else(|| o.trim_end_matches('/').to_owned())
+            });
             let revoked = hosts
                 .revoke(cx.caller(), |h| {
                     matches(
@@ -390,8 +397,13 @@ clients (app, CLI) may call this.";
             } else {
                 format!("https://{raw}")
             };
-            let origin = origin_of(&url)
-                .filter(|o| o.starts_with("http://") || o.starts_with("https://"))
+            // A cluster service an environment's `[forwards]` reach is bound
+            // by its identity.
+            let origin = crate::model::ServiceRef::parse_identity(raw)
+                .or_else(|| {
+                    origin_of(&url)
+                        .filter(|o| o.starts_with("http://") || o.starts_with("https://"))
+                })
                 .ok_or_else(|| {
                     field_error(
                         "/origin",

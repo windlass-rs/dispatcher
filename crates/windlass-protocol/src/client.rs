@@ -19,11 +19,12 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::AbortHandle;
-use windlass_core::action::{Action, ActionError, ActionSpec, Caller, Invocation, Job, JobId};
+use windlass_core::action::{ActionError, ActionSpec, Caller, Invocation, Job, JobId};
 use windlass_core::secrets::CallerSecretEnv;
 
 use crate::backend::{Backend, EventStream, WireEvent};
 use crate::frame::{Frame, read_frame};
+use crate::remote::RemoteAction;
 use crate::wire::{
     self, CancelJobResult, CancelRequestParams, ClientInfo, DaemonStatus, DetachedResult, Empty,
     IdleShutdown, InitializeParams, InitializeResult, InvokeParams, JobParams, Lagged,
@@ -182,6 +183,12 @@ impl<E> fmt::Debug for Client<E> {
 }
 
 impl<E> Client<E> {
+    /// Whether the connection has closed (the daemon went away): every
+    /// request on it fails with [`ClientError::Closed`].
+    pub fn is_closed(&self) -> bool {
+        self.inner.shared.lock().events.is_none()
+    }
+
     /// The result of a successful [`initialize`](Self::initialize).
     pub fn server(&self) -> Option<InitializeResult> {
         self.inner
@@ -270,15 +277,12 @@ impl<E: WireEvent> Client<E> {
     }
 
     /// `actions.invoke` of the typed action `A`: its input serialized, its
-    /// output deserialized, so a caller that links the action's crate
-    /// (another app on the mesh, say) gets compile-time types. Fails with
-    /// the action's error, `transport` for the connection, and `internal`
-    /// when the output doesn't match `A::Output`.
-    pub async fn call<A: Action>(&self, input: A::Input) -> Result<A::Output, ActionError>
-    where
-        A::Input: Serialize,
-        A::Output: DeserializeOwned,
-    {
+    /// output deserialized, so a caller that links the action's crate, or
+    /// its app's contract crate of [`RemoteAction`]s (another app on the
+    /// mesh, say), gets compile-time types. Fails with the action's error,
+    /// `transport` for the connection, and `internal` when the output
+    /// doesn't match `A::Output`.
+    pub async fn call<A: RemoteAction>(&self, input: A::Input) -> Result<A::Output, ActionError> {
         let input = serde_json::to_value(input)
             .map_err(|e| ActionError::invalid_input(format!("cannot serialize the input: {e}")))?;
         let output = self

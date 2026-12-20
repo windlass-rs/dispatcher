@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -63,6 +63,11 @@ pub struct ServerConfig {
     /// Live counters the owner can read while the server runs (the daemon's
     /// idle timer uses the client count). Clone it before passing the config.
     pub stats: ServerStats,
+    /// The discovery directory an app connection ([`ClientKind::App`]) is
+    /// checked against. Default: the windlass home's
+    /// ([`mesh::apps_dir`](crate::mesh::apps_dir)); a server whose mesh is
+    /// elsewhere (a test's, say) names it.
+    pub mesh_dir: Option<PathBuf>,
 }
 
 /// Counters shared between a running server and its owner. Cheap to clone;
@@ -198,6 +203,7 @@ impl ServerConfig {
             exe: build.exe,
             busy: None,
             stats: ServerStats::default(),
+            mesh_dir: None,
         }
     }
 }
@@ -535,7 +541,7 @@ fn peer_pid(stream: &UnixStream) -> Option<u32> {
 /// Checks a [`ClientKind::App`] handshake: the connecting process must be
 /// the one the named app's discovery entry names (`crate::mesh`), so only
 /// that app's daemon can run here as `app:<name>`.
-fn verify_app(name: &str, peer: Option<u32>) -> Result<(), RpcError> {
+fn verify_app(name: &str, peer: Option<u32>, dir: Option<&Path>) -> Result<(), RpcError> {
     let refuse = |why: String| {
         Err(RpcError::new(
             error_codes::APP_NOT_VERIFIED,
@@ -545,7 +551,11 @@ fn verify_app(name: &str, peer: Option<u32>) -> Result<(), RpcError> {
     let Some(peer) = peer else {
         return refuse("the connecting process can't be identified on this system".into());
     };
-    match crate::mesh::entry(name) {
+    let entry = match dir {
+        Some(dir) => crate::mesh::entry_in(dir, name),
+        None => crate::mesh::entry(name),
+    };
+    match entry {
         None => refuse("no such app is advertised on the mesh".into()),
         Some(entry) if entry.pid != peer => refuse(format!(
             "the connecting process (pid {peer}) is not its daemon (pid {})",
@@ -580,7 +590,7 @@ fn initialize<B: Backend + ?Sized>(
         .with_data(json!({ "supported": [PROTOCOL_VERSION] })));
     }
     if params.client.kind == ClientKind::App {
-        verify_app(&params.client.name, peer)?;
+        verify_app(&params.client.name, peer, shared.config.mesh_dir.as_deref())?;
     }
     let derived = params.client.caller();
     *caller = Some((derived.clone(), params.client.root.clone()));

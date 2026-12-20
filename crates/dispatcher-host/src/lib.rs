@@ -28,6 +28,9 @@
 //!   [`ApprovalMode`] (absent when disabled).
 //! - `dispatcher_agent::AgentRuntime` (unless `.agent(false)`): the built-in
 //!   agent's state, bound to the registry after it is built.
+//! - `dispatcher_core::forward::Forwarders`: forwards for environments'
+//!   `[forwards]`, from Capstan over the app mesh ([`capstan`]; its
+//!   discovery directory set with [`HostBuilder::mesh_dir`]).
 //!
 //! # Approvals and audit (ARCHITECTURE.md §8b)
 //!
@@ -43,6 +46,7 @@
 
 mod audit;
 mod backend;
+pub mod capstan;
 pub mod example;
 mod host;
 pub mod keychain;

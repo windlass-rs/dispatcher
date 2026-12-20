@@ -34,6 +34,10 @@ tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 windlass-core = { path = "../windlass-core" }
+# Capstan's contract, types only (no `client` feature: no protocol, no
+# runtime): how an environment's `[forwards]` name a cluster service, and
+# its identity (ARCHITECTURE.md §5, "Forwards").
+capstan-api = { path = "../capstan-api" }
 
 [dev-dependencies]
 tempfile.workspace = true

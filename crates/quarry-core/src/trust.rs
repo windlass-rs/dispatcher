@@ -46,14 +46,43 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+
 use windlass_core::action::{ActionError, Caller};
 use windlass_core::trusted::{TrustCheck, TrustError, Trusted, TrustedFingerprints};
 
+use crate::capstan::CapstanMesh;
 use crate::workspace::{Connection, ConnectionFile, Engine, Workspace};
 
 /// The tags that make every agent call ask (`builtin:prod`), and that the
 /// record pins.
 pub const PROD_TAGS: &[&str] = &["prod", "production"];
+
+/// What `connection`'s secrets are bound to: [`fingerprint`] of its file,
+/// or, through a Capstan forward (`via`), the cluster service in place of
+/// the host and port: `postgres app@capstan://kind-dev/shop/service/
+/// postgres:5432/app`. A forward's local port changes every time; the
+/// service doesn't, and repointing `via` at another cluster changes it.
+pub fn connection_fingerprint(connection: &Connection) -> String {
+    let file = &connection.file;
+    match &connection.via {
+        Some(via) => {
+            let text = |s: &Option<String>| s.clone().unwrap_or_default();
+            let mut out = format!(
+                "{} {}@{}/{}",
+                file.engine.as_str(),
+                text(&file.user),
+                via.identity(),
+                text(&file.database),
+            );
+            if let Some(neon) = &file.neon {
+                out.push_str(&format!(" neon:{}", neon.project_id));
+            }
+            out
+        }
+        None => fingerprint(file),
+    }
+}
 
 /// What a connection's secrets are bound to: `postgres app@db.internal:
 /// 5432/app`, plus ` neon:<project>` for a `[neon]` block; for file
@@ -104,6 +133,9 @@ pub fn trust_command(name: &str) -> String {
 #[derive(Debug, Default)]
 pub struct ConnectionTrust {
     store: TrustedFingerprints,
+    /// Capstan, for connections with `via`: their forwards and their
+    /// contexts' prod tags ([`crate::capstan`]).
+    capstan: Option<Arc<CapstanMesh>>,
 }
 
 impl ConnectionTrust {
@@ -111,12 +143,26 @@ impl ConnectionTrust {
     pub fn file(path: impl Into<PathBuf>) -> Self {
         Self {
             store: TrustedFingerprints::file(path),
+            capstan: None,
         }
     }
 
     /// A record in memory only (tests, and nowhere to store one).
     pub fn memory() -> Self {
         Self::default()
+    }
+
+    /// Connections with `via` reach their servers through `capstan`, and
+    /// are prod when Capstan says their context is.
+    #[must_use]
+    pub fn with_capstan(mut self, capstan: Arc<CapstanMesh>) -> Self {
+        self.capstan = Some(capstan);
+        self
+    }
+
+    /// Capstan, if this process can reach it ([`with_capstan`](Self::with_capstan)).
+    pub fn capstan(&self) -> Option<&Arc<CapstanMesh>> {
+        self.capstan.as_ref()
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -134,13 +180,25 @@ impl ConnectionTrust {
     }
 
     /// `connection` as the policy sees it: its file's tags plus the ones
-    /// the user pinned.
+    /// the user pinned, plus `prod` when it goes through Capstan (`via`)
+    /// and Capstan counts its context as prod, or can't say
+    /// ([`CapstanMesh::cached`]).
     pub fn apply(&self, workspace: &Workspace, mut connection: Connection) -> Connection {
         if let Some(trusted) = self.get(workspace, &connection.name) {
             for tag in trusted.pinned {
                 if !connection.has_tag(&tag) {
                     connection.file.tags.push(tag);
                 }
+            }
+        }
+        if let Some(via) = &connection.via {
+            let prod = self
+                .capstan
+                .as_ref()
+                .and_then(|c| c.cached(via.context.trim()))
+                .unwrap_or(true);
+            if prod && !connection.is_prod() {
+                connection.file.tags.push(PROD_TAGS[0].to_owned());
             }
         }
         connection
@@ -156,7 +214,7 @@ impl ConnectionTrust {
             return;
         }
         let tags = prod_tags(&connection.file);
-        let now = fingerprint(&connection.file);
+        let now = connection_fingerprint(connection);
         let _ = self
             .store
             .update(&workspace.manifest().id, &connection.name, |entry| {
@@ -189,7 +247,7 @@ impl ConnectionTrust {
         let entry = Trusted {
             scope: workspace.manifest().id.clone(),
             name: connection.name.clone(),
-            fingerprint: fingerprint(&connection.file),
+            fingerprint: connection_fingerprint(connection),
             pinned: prod_tags(&connection.file),
         };
         let trusted = self.store.trust(caller, entry)?;
@@ -234,7 +292,7 @@ impl ConnectionTrust {
     ) -> Result<(), ActionError> {
         let id = &workspace.manifest().id;
         let name = &connection.name;
-        let now = fingerprint(&connection.file);
+        let now = connection_fingerprint(connection);
         match self.store.check(id, name, &now) {
             TrustCheck::Trusted => Ok(()),
             TrustCheck::Unrecorded if caller.acts_for_user() => {
@@ -282,6 +340,7 @@ mod tests {
 
     fn pg(host: &str, tags: &[&str]) -> Connection {
         Connection {
+            via: None,
             name: "app".into(),
             file: ConnectionFile {
                 engine: Engine::Postgres,
@@ -360,6 +419,67 @@ mod tests {
         );
         assert!(now.pinned.is_empty(), "confirming drops a removed tag");
         trust.check_secret(&agent(), &workspace, &evil).unwrap();
+    }
+
+    fn via(context: &str) -> Connection {
+        Connection {
+            via: Some(crate::workspace::ServiceRef {
+                capstan: "svc/postgres".into(),
+                context: context.into(),
+                namespace: "shop".into(),
+                port: 5432,
+            }),
+            ..pg("ignored", &[])
+        }
+    }
+
+    #[test]
+    fn a_connection_through_capstan_is_bound_to_the_service() {
+        assert_eq!(
+            connection_fingerprint(&via("kind-dev")),
+            "postgres app@capstan://kind-dev/shop/service/postgres:5432/app"
+        );
+        assert_ne!(
+            connection_fingerprint(&via("kind-dev")),
+            connection_fingerprint(&via("eks-prod"))
+        );
+        // Without `via`, the file's fingerprint.
+        let plain = pg("db.internal", &[]);
+        assert_eq!(connection_fingerprint(&plain), fingerprint(&plain.file));
+        // A password stored for the kind service isn't sent once `via`
+        // points at another cluster.
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = Workspace::init(tmp.path(), None).unwrap();
+        let trust = ConnectionTrust::memory();
+        trust
+            .check_secret(&user(), &workspace, &via("kind-dev"))
+            .unwrap();
+        trust
+            .check_secret(&agent(), &workspace, &via("kind-dev"))
+            .unwrap();
+        assert!(
+            trust
+                .check_secret(&agent(), &workspace, &via("eks-prod"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_connection_through_capstan_is_prod_unless_capstan_says_otherwise() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = Workspace::init(tmp.path(), None).unwrap();
+        // Nobody to ask: prod.
+        let trust = ConnectionTrust::memory();
+        assert!(trust.apply(&workspace, via("kind-dev")).is_prod());
+        // Capstan hasn't said (yet): prod.
+        let mesh = Arc::new(CapstanMesh::new(windlass_protocol::mesh::Link::new(
+            "capstan",
+            &windlass_protocol::AppIdentity::new("quarry", "Quarry", "QUARRY", "0"),
+        )));
+        let trust = ConnectionTrust::memory().with_capstan(Arc::clone(&mesh));
+        assert!(trust.apply(&workspace, via("kind-dev")).is_prod());
+        // A connection without `via` keeps its own tags.
+        assert!(!trust.apply(&workspace, pg("db", &[])).is_prod());
     }
 
     #[test]

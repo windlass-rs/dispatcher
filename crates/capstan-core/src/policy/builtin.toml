@@ -72,12 +72,23 @@ action = "port.forward"
 decision = "ask"
 note = "a forward asks; the session grant covers the same target"
 
-# Stopping a forward only closes a local listener.
+# Stopping a forward only closes a local listener: an agent may stop the
+# ones it started (or none).
 [[rule]]
 id = "port-stop"
 action = "port.stop"
+own = true
 decision = "allow"
-note = "stopping a port forward closes a local port"
+note = "stopping a port forward you started closes a local port"
+
+# Someone else's forward (the user's, another agent's, another app's): the
+# user may be using it.
+[[rule]]
+id = "port-stop-others"
+action = "port.stop"
+own = false
+decision = "ask"
+note = "stopping a port forward someone else started asks"
 
 # "Allow for session" covers the same context and verb.
 [[rule]]

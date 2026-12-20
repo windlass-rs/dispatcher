@@ -210,7 +210,8 @@ first five minutes.
   | `builtin:exec` | `pod.exec` elsewhere | ask every time, showing the (masked) command |
   | `builtin:prod-forward` | `port.forward` on prod | ask every time |
   | `builtin:forward` | `port.forward` elsewhere | ask; session grant per context, namespace and target (`kind-dev/default:forward:service/api`) |
-  | `builtin:port-stop` | `port.stop` | allow (it closes a local port) |
+  | `builtin:port-stop` | `port.stop` of forwards the caller started | allow (it closes a local port) |
+  | `builtin:port-stop-others` | `port.stop` of the user's (or another agent's or app's) forward | ask; a session grant covers that forward |
   | `builtin:reads` | `port.list` (and the other reads) | allow |
 
   The user's own commands run everything, as before. New verbs for rules:
@@ -480,13 +481,36 @@ separate core tool), `port.forward`.
 
 ### Mesh integrations (once the mesh exists)
 
-- **Dispatcher.** `port.forward` publishes `{{capstan.<svc>.url}}` to a
-  Dispatcher environment, so a saved request can hit an in-cluster service.
-  Dispatcher's response request-id can then open `log.read` with `grep`
-  ("show the logs for this 500").
-- **Quarry.** A Quarry connection with `via = "capstan:<ctx>/<ns>/svc/<name>:5432"`
-  asks Capstan for a forward when it connects. It **inherits the `prod` tag**
-  from the Capstan context, so one tag governs both apps.
+**Done** (`mesh/capstan-integrations`; ARCHITECTURE.md §2b "App mesh", §5
+"Forwards", §15 "Capstan on the mesh"). Each one is opt-in and weakens
+neither app's policy: the calling app's rules and secret bindings name the
+service (`capstan://<context>/<namespace>/<kind>/<name>:<port>`), never the
+forward's loopback port; Capstan sees `app:dispatcher` / `app:quarry` and
+asks as for any agent unless the user's Capstan rules trust them; an
+agent's call goes through `port.forward` (Capstan's policy) every time,
+even when the user's forward runs. Capstan's contract for them is the
+`capstan-api` crate.
+
+- **Dispatcher.** An environment's `[forwards]` names services:
+  `api = { capstan = "svc/api", context = "kind-dev", namespace = "shop",
+  port = 8080 }`; `{{api}}/users` begins a request's URL, and the send goes
+  through a forward from Capstan. Later: the response request-id opening
+  `log.read` with `grep` ("show the logs for this 500").
+- **Quarry.** A connection with `via = { capstan = "svc/postgres", context =
+  "...", namespace = "...", port = 5432 }` gets a forward when it connects.
+  It **inherits the `prod` tag** from the Capstan context (`context.list`,
+  asked before every agent call is decided; unknown counts as prod), so one
+  tag governs both apps, and its password is bound to the service.
+- **Trusting an app** (Capstan's `policy.toml`):
+
+  ```toml
+  [[rule]]
+  caller = "mcp:app:dispatcher"   # one rule per app (`mcp:app:quarry`)
+  action = "port.forward"
+  prod = false
+  decision = "allow"
+  note = "Dispatcher may forward to non-prod services"
+  ```
 - **One approvals inbox.** An agent session that touches a prod cluster and a
   prod DB sees both requests in a single panel.
 - **Runner-up hook.** A later dev-services app (or Capstan local mode) shares

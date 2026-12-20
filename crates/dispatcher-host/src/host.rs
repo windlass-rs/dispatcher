@@ -145,6 +145,8 @@ pub struct HostBuilder {
     browser: Option<BrowserOptions>,
     /// `Some` when MCP clients are enabled.
     mcp_clients: Option<McpClientOptions>,
+    /// Where Capstan is found for `[forwards]`; `None`: the windlass home.
+    mesh_dir: Option<PathBuf>,
     modules: Vec<Module>,
 }
 
@@ -166,6 +168,7 @@ impl Default for HostBuilder {
             agent: true,
             browser: Some(BrowserOptions::default()),
             mcp_clients: None,
+            mesh_dir: None,
             modules: Vec::new(),
         }
     }
@@ -394,6 +397,15 @@ impl HostBuilder {
         self
     }
 
+    /// Finds other Windlass apps (Capstan, for environments' `[forwards]`)
+    /// in this discovery directory instead of the windlass home's (tests,
+    /// private meshes).
+    #[must_use]
+    pub fn mesh_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.mesh_dir = Some(dir.into());
+        self
+    }
+
     /// Runs `register` after the first-party modules, to add actions or
     /// services (tests, add-on modules).
     #[must_use]
@@ -478,6 +490,9 @@ impl HostBuilder {
         }
         builder.insert_service::<Arc<dyn SecretStore>>(Arc::clone(&secrets));
         builder.insert_service::<Arc<dyn Entitlements>>(self.entitlements);
+        builder.insert_service::<dispatcher_core::forward::Forwarders>(Arc::new(
+            crate::capstan::CapstanForwarder::new(self.mesh_dir.clone()),
+        ));
         dispatcher_core::actions::register(&mut builder)?;
         if self.http {
             match builder.get_service::<Transports>() {

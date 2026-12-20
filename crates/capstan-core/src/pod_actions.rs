@@ -13,7 +13,7 @@ use windlass_core::action::{Action, ActionContext, ActionError, RegistryError, S
 use windlass_core::text::caller_label;
 
 use crate::Capstan;
-use crate::actions::{On, open};
+use crate::actions::{On, OnExt, open};
 use crate::exec::{self, Ending};
 use crate::forward::{self, ForwardInfo, Forwards, Plan};
 use crate::pods::{self, Named};
@@ -194,35 +194,7 @@ impl Action for PodExec {
 
 // ------------------------------------------------------------- port forward
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ForwardInput {
-    #[serde(flatten)]
-    pub on: On,
-    /// A pod, a Service (`svc/api`: one of its running pods) or a
-    /// workload (`deployment/api`).
-    pub name: String,
-    /// The port: a Service's own port (default: its first), or the pod's
-    /// (default: its first declared container port).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port: Option<u16>,
-    /// The local port on 127.0.0.1 (default: any free one).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub local_port: Option<u16>,
-    /// It stops after this long without a connection: `30m` (default),
-    /// at most `24h`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub idle_timeout: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ForwardOutput {
-    #[serde(flatten)]
-    pub forward: ForwardInfo,
-    /// The same forward was already running: this is it.
-    pub reused: bool,
-    /// What happens next, in words.
-    pub note: String,
-}
+pub use capstan_api::{ForwardInput, ForwardOutput};
 
 /// The pod port behind `port` of `picked` (a Service's port, mapped to
 /// its target port), and the port asked for.
@@ -359,6 +331,7 @@ impl Action for PortForward {
                 } else {
                     caller_label(cx.caller())
                 },
+                owner: (!cx.caller().acts_for_user()).then(|| cx.caller().clone()),
                 idle,
             };
             let (forward, reused) = match forwards.find(&plan) {
@@ -385,24 +358,7 @@ impl Action for PortForward {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
-pub struct PortListInput {
-    /// Only this context's forwards.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<String>,
-    /// Also the recently stopped ones, and why they stopped.
-    #[serde(default)]
-    pub stopped: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct PortListOutput {
-    /// The running forwards, oldest first.
-    pub forwards: Vec<ForwardInfo>,
-    /// With `stopped`: the last ones that stopped, newest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stopped: Vec<ForwardInfo>,
-}
+pub use capstan_api::{PortListInput, PortListOutput};
 
 #[derive(Debug)]
 pub struct PortList;
@@ -478,8 +434,35 @@ impl Action for PortStop {
             } else {
                 format!("stopped by {}", caller_label(cx.caller()))
             };
+            // An agent's call allowed because it stops only its own
+            // forwards (`builtin:port-stop`) stops only its own, even if
+            // someone else's started since the call was checked.
+            let own_only = !cx.caller().acts_for_user()
+                && match cx.policy_check() {
+                    windlass_core::action::TargetCheck::Resolved(t) => {
+                        t.get::<crate::policy::KubeTarget>().is_some_and(|t| t.own)
+                    }
+                    _ => false,
+                };
             let stopped = match (&input.id, input.all) {
+                (_, true) if own_only => forwards
+                    .owned(None, true)
+                    .into_iter()
+                    .filter(|(_, owner)| owner.as_ref() == Some(cx.caller()))
+                    .filter_map(|(f, _)| forwards.stop(&f.id, &why))
+                    .collect(),
                 (_, true) => forwards.stop_all(&why),
+                (Some(id), false)
+                    if own_only
+                        && forwards
+                            .owned(Some(id), false)
+                            .first()
+                            .is_some_and(|(_, owner)| owner.as_ref() != Some(cx.caller())) =>
+                {
+                    return Err(ActionError::denied(format!(
+                        "port forward {id} isn't one you started: ask again to be asked"
+                    )));
+                }
                 (Some(id), false) => vec![forwards.stop(id, &why).ok_or_else(|| {
                     ActionError::not_found(format!(
                         "no port forward {id} is running (`port.list` shows them)"

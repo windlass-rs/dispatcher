@@ -204,3 +204,50 @@ pub fn container(pod: &Value, wanted: Option<&str>) -> Result<String, ActionErro
         .or_else(|| names.first().cloned())
         .ok_or_else(|| ActionError::failed(format!("pod {pod_name} has no containers")))
 }
+
+#[cfg(test)]
+mod contract {
+    #![allow(clippy::unwrap_used)]
+
+    use super::Named;
+
+    /// Other apps match running forwards by `capstan_api::target_label`:
+    /// it must spell every target as `port.forward` reports it.
+    #[test]
+    fn the_contracts_labels_are_capstans() {
+        for kind in [
+            "pod",
+            "pods",
+            "po",
+            "service",
+            "services",
+            "svc",
+            "Service",
+            "deployment",
+            "deployments",
+            "deploy",
+            "statefulset",
+            "statefulsets",
+            "sts",
+            "daemonset",
+            "daemonsets",
+            "ds",
+            "replicaset",
+            "replicasets",
+            "rs",
+            "job",
+            "jobs",
+        ] {
+            let text = format!("{kind}/api");
+            assert_eq!(
+                capstan_api::target_label(&text),
+                Some(Named::parse(&text).unwrap().label()),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            capstan_api::target_label("api-7d9f"),
+            Some(Named::parse("api-7d9f").unwrap().label())
+        );
+    }
+}

@@ -67,6 +67,7 @@ crates/
   quarry-daemon/        spike: Quarry's AppIdentity (`QUARRY`, socket quarry.sock), its daemon's registry (interactive approvals) and its McpProducts. Not released.
   quarry-cli/           spike (docs/plans/windlass.md): the `quarry` binary: its domain commands plus windlass-cli's standard ones (`daemon`, `approvals`, `mcp`, `actions`, `call`, `setup`, `completions`). Not released.
   capstan-core/         Capstan (docs/plans/capstan.md), a Kubernetes console agents can't hurt prod with: kubeconfig contexts and a kube-rs client per context, capstan.toml (prod tags bound to a context's fingerprint, protected namespaces), Secret masking (objects, and a command's output), the `context.*`/`resource.*`/`log.read`/`event.list`/`workload.*`/`rollout.undo`/`pod.exec`/`port.*` actions, the running port forwards (`forward::Forwards`, the daemon's `BackgroundWork`), its policy as rule data, and a fake Kubernetes API for tests (feature `fake-api`, with kube's exec and port-forward WebSocket protocols). Depends on windlass-core and windlass-protocol. Not released.
+  capstan-api/          Capstan's contract for other apps (§2b, "Typed calls without the callee's code"): the types of `context.list`, `port.list` and `port.forward` (capstan-core's own, re-exported there), `ServiceRef` and its `capstan://` identity; feature `client`: the `RemoteAction` markers and `forward`/`context` over a `mesh::Link`. Depends on windlass-core and windlass-protocol (with `client`) only. Dispatcher (core: types; host: `client`) and Quarry (`client`) depend on it. Not released.
   capstan-cli/          the `capstan` binary: its domain commands (`contexts`, `get`, `logs`, `apply`, `exec`, `forward`, ...) plus windlass-cli's standard ones (daemon, approvals, mcp, setup, ...), `help agents`, and its MCP preset (7 core tools, MCP HTTP on 7380). No daemon crate: the daemon is the kernel's. Not released.
   capstan-app/          Capstan's desktop app (`capstan-app`, GPUI on windlass-ui): context picker (prod badges), resource browser and detail (masked YAML, events, logs, exec), scale/restart/undo/delete, apply with a dry-run diff, port forwards, approvals with the diff. Daemon first, embedded fallback; every read and change is a Capstan action. Not released.
   quarry-app/           Quarry's desktop app (`quarry-app`, GPUI on windlass-ui): connection tree, SQL editor, results grid, saved queries, approvals. Daemon first, embedded fallback; every change is a Quarry action. Not released.
@@ -106,7 +107,9 @@ windlass-protocol ─> windlass-core
 
 capstan-cli ─> capstan-core, windlass-cli (clap), windlass-docs, windlass-mcp, windlass-core
 capstan-app ─> capstan-core, windlass-ui, windlass-protocol, windlass-core (gpui; no gpui-component of its own)
-capstan-core ─> windlass-core, windlass-protocol (kube, k8s-openapi; never dispatcher-* or quarry-*)
+capstan-core ─> capstan-api, windlass-core, windlass-protocol (kube, k8s-openapi; never dispatcher-* or quarry-*)
+capstan-api ─> (client:) windlass-core, windlass-protocol (serde and schemars only otherwise; never capstan-core)
+dispatcher core ─> capstan-api (types only); dispatcher host, quarry-core, quarry-daemon ─> capstan-api (client)
 ```
 
 - `windlass-core` depends on no other workspace crate, has no UI or network
@@ -661,6 +664,66 @@ and every piece is opt-in.
     (`Caller::Cli`, which skips the rules entirely) anyway. Rules for
     `mcp:app:<name>` protect against agents and MCP clients, not against
     code running as the user.
+- **Typed calls without the callee's code.** `Client::call::<A>` and
+  `mesh::Link::call::<A>` take any `windlass_protocol::RemoteAction` (an
+  action id, an input that serializes, an output that deserializes). Every
+  `Action` is one (a blanket impl), and an app can publish a **contract
+  crate** of `RemoteAction` marker types plus the serde types they carry,
+  so callers needn't link its handlers: `capstan-api` is Capstan's
+  (`context.list`, `port.list`, `port.forward`, and `ServiceRef`), and
+  `capstan-core`'s actions use the very same types (re-exported), so the
+  schemas Capstan publishes and what callers send can't drift.
+- **`mesh::Link`** (kernel): a cached connection from one app to another,
+  found in the discovery directory (or one given, `in_dir`), connecting on
+  first use and again when the connection has closed; a call that never ran
+  (`is_retryable`) is retried once on a new connection, one that may have
+  run is not. `LinkError` says not running / unreachable / the callee's own
+  error; `into_action_error` adds `details.mesh = { app, state }`. A
+  process that isn't its app's advertised daemon (an in-process copy run by
+  a CLI) is refused as `app:<from>`; with `unverified_as(client)` it then
+  connects as that client instead, a `ClientKind::Other` one by convention:
+  `mcp:other:<from>`, the least trusted caller, which no `mcp:app:` rule
+  names. `ServerConfig::mesh_dir` sets the directory a server checks app
+  connections against (tests serve a daemon in-process on a temp mesh).
+- **Who the callee sees.** A cross-app call runs as the calling app, never
+  as whoever called that app: Dispatcher's calls to Capstan run as
+  `app:dispatcher` whether the user or Claude Code asked Dispatcher, and
+  nothing about Dispatcher's caller is passed on (not even for audit: a
+  label the callee can't verify would invite rules about it). By default
+  the callee treats an app caller like any agent: `app:dispatcher` matches
+  `mcp`, `any-agent` and `mcp:app:dispatcher` rules, and Capstan's built-in
+  rules ask about every forward (on a prod context, every time). The user
+  can trust an app for some actions with a rule in the callee's own policy
+  file, for example in Capstan's `policy.toml`:
+
+  ```toml
+  # Dispatcher may open forwards to non-prod services without asking (a
+  # second rule with `caller = "mcp:app:quarry"` does the same for Quarry).
+  # Prod contexts still ask every time: no rule here matches them.
+  [[rule]]
+  id = "dispatcher-forwards"
+  caller = "mcp:app:dispatcher"
+  action = "port.forward"
+  prod = false
+  decision = "allow"
+  note = "Dispatcher may forward to non-prod services"
+  ```
+
+  Such a rule trusts the app, and so whatever the app lets its own callers
+  do: Dispatcher's policy still decides whether an agent may send a
+  request at all (and to which service), but once it does, Capstan no
+  longer asks about the forward. Only `app:<name>` from the app's verified
+  daemon matches; an embedded copy (`other:<name>`) is asked.
+- **Integrations built on it** (§5 "Forwards" for Dispatcher; Quarry's
+  `via`, §15): an environment's `[forwards]` and a Quarry connection's
+  `via` reach a cluster service through a Capstan port forward. The rule
+  they share: the calling app's own policy and secret bindings name the
+  **service** (`capstan://<context>/<namespace>/<kind>/<name>:<port>`),
+  never the forward's `127.0.0.1:<port>`; the user's own calls may reuse a
+  running forward (`port.list`, a read), anyone else's ask Capstan for one
+  every time (`port.forward`), so a forward the user opened is no shortcut
+  past Capstan's approval for an agent; and a forward address that isn't
+  loopback is refused.
 
 ## 3. Async model
 
@@ -1393,7 +1456,92 @@ token = { description = "API token for dev" }
 # ca_file = "certs/corp-root.pem"   # relative to the workspace root; ~/ allowed
 # client_cert = "certs/me.pem"      # + client_key = "certs/me-key.pem"
 # client_pkcs12 = "~/certs/me.p12"  # + client_pkcs12_password = "{{p12_password}}"
+
+[forwards]                         # optional: cluster services, through Capstan ("Forwards" below)
+# api = { capstan = "svc/api", context = "kind-dev", namespace = "shop", port = 8080 }
 ```
+
+### Forwards (`[forwards]`)
+
+An environment can name cluster services that Dispatcher reaches through a
+Capstan port forward, over the app mesh (§2b): Kubernetes Services, pods and
+workloads in contexts of the user's kubeconfig, without a hand-run `kubectl
+port-forward` and a URL that changes every time.
+
+```toml
+[forwards]
+api = { capstan = "svc/api", context = "kind-dev", namespace = "shop", port = 8080 }
+```
+
+- **Shape.** Each key is a variable; its value is Capstan's `ServiceRef`
+  (`capstan-api`): `capstan` (`svc/NAME`, a workload such as
+  `deployment/NAME`, or a pod), `context`, `namespace` and `port`, all
+  required, no other key (so the identity below never depends on a default
+  that can change). An inline table: `toml_edit` round-trips it, comments
+  included (`environment.update` keeps it), and `environment.get` returns
+  it. Plain HTTP only (a forward ends on `127.0.0.1`).
+- **Use.** `{{api}}` must begin a request's URL, followed by a path, a
+  query, a fragment or nothing (`{{api}}/users`); anywhere else in the
+  URL (`{{api}}@evil.example`, `http://x/{{api}}`) or in a header or body
+  it is an error, as are the in-page and impersonated modes and browser
+  cookies. Invocation, run and local variables of the same name win, as
+  over `[vars]` (the URL is then an ordinary one). Only `request.send`
+  opens forwards: `network.diagnose` and the export paths say so
+  (`unsupported`).
+- **Identity.** The service's identity is
+  `capstan://<context>/<namespace>/<kind>/<name>:<port>`
+  (`capstan://kind-dev/shop/service/api:8080`; `svc`, `deploy`, `po` and
+  the plural spellings are canonical, and `/`, `:`, `%` and spaces in the
+  parts are percent-encoded: an EKS context is
+  `arn%3Aaws%3Aeks%3A...%3Acluster%2Fprod`). It is what the policy,
+  approvals and secret bindings see as the request's host, never the
+  forward's `127.0.0.1:<port>`:
+  - `RequestTarget.host` and its URL are the identity (`capstan://kind-dev/
+    shop/service/api:8080/users`), vouched for by the environment like a
+    `base_url` from its `[vars]` (`host_from_environment`). Host patterns
+    other than `*` never match an identity, so a forward on loopback is
+    never `builtin:loopback`, `private` or `*.local`; a rule names services
+    with `host = "capstan://kind-dev/*"` (`*` matches any run of
+    characters, case-insensitive).
+  - Secret bindings (§5, "Secrets") bind a secret to the identity: the
+    user's send records it, an agent's send to another service asks
+    (`fixed:secret-hosts`), and `secret.add_host` / `secret.revoke_host`
+    take an identity (any spelling of the kind). A forward that moves to
+    another local port keeps its bindings; an environment repointed at
+    another cluster (or namespace, or service) doesn't.
+- **Order of a send.** Dispatcher's policy on the identity (before the
+  handler), the re-check of the files, then the request is prepared with a
+  placeholder `http://127.0.0.1:0` for the forward and its secrets checked
+  against their bindings (an agent's unbound secret asks here), and only
+  then is Capstan asked for the forward; the prepared URL then gets the
+  forward's address, no proxy (whatever `[network]` says) and a redirect
+  guard that follows hops within the forward. So nothing reaches Capstan
+  for a send Dispatcher would refuse.
+- **Getting the forward** (`dispatcher_core::forward::Forwarder`, a core
+  trait; `dispatcher_host::capstan::CapstanForwarder` installs it, over
+  `capstan_api::client` on a `mesh::Link`). The user's own sends (`Ui`,
+  `Cli`) use a forward that runs if there is one (`port.list`, a read),
+  else ask Capstan for one (`port.forward`). Anyone else's (agents, MCP
+  clients) always go through `port.forward`, so Capstan's own policy
+  decides for each of them, even when the user opened the forward. Capstan
+  sees `app:dispatcher` (the daemon) or `other:dispatcher` (an embedded
+  host): by default it asks, and on a prod context it asks every time
+  (§2b, "Who the callee sees"). A forward address that isn't loopback is
+  refused.
+- **Errors.** Capstan not running (or not installed): `failed`, "sending to
+  capstan://... needs Capstan, which isn't running: start it with `capstan
+  daemon start` (or open the Capstan app), then retry; if `capstan` isn't
+  installed, install it first", with `details.mesh = { app: "capstan",
+  state: "not_running" }`. Capstan's answers (a denial, an unknown context
+  or Service) pass through, prefixed `Capstan:`.
+- **Output.** `request.send` adds `forward: { service, id, address, prod }`
+  (absent otherwise); `dispatch run --json` shows it per result.
+- **Additive.** Without `[forwards]` nothing changes: no new key is
+  written, the policy, its snapshot and every output are as before. New:
+  `Environment.forwards`, `request.send`'s `forward` output,
+  `PrepareError::{Forward, ForwardPlacement}`, the `capstan://` host
+  pattern, `HostBuilder::mesh_dir`, and identities in `secret.add_host` /
+  `secret.revoke_host`.
 
 ### Saving and concurrent edits
 
@@ -4738,6 +4886,8 @@ cost money to run or serve teams:
       `README.md`): the `dispatcher-*` crates.
     - Quarry (`crates/quarry-*`): the `quarry-*` crates.
     - Capstan (`crates/capstan-*`): the `capstan-*` crates.
+    - Capstan's contract (`crates/capstan-api`), which Dispatcher and
+      Quarry build on: Capstan, Dispatcher and Quarry (so `--workspace`).
     - examples (`examples/notes/`): `windlass-example-notes`.
     - Two products or more: `--workspace` (a union of package sets resolves
       dependency features of its own, which nothing caches). None: nothing.
@@ -4772,7 +4922,10 @@ cost money to run or serve teams:
     merge queue.
   - `capstan (kind)` (`.github/workflows/capstan.yml`, not required) runs
     Capstan's real-cluster suite (`crates/capstan-core/tests/kind.rs`)
-    against a kind cluster: only when `crates/capstan-*` changes, and on
+    and Quarry querying a Postgres deployed in the cluster through
+    Capstan's port forward over the mesh (`crates/quarry-core/tests/
+    capstan.rs`, `on_a_real_cluster`) against a kind cluster: only when
+    `crates/capstan-*` or Quarry's Capstan module or test changes, and on
     manual runs; never in the merge queue. Capstan's default suite (a fake
     Kubernetes API) runs in `clippy + test` like every product's.
   - `generated docs drift check` (Quarry, Capstan, examples, kernel or
@@ -5566,3 +5719,30 @@ client, Quarry; the third app is Capstan, a Kubernetes console
     `resource.apply` after a `dry_run`, `port.forward`/`stop`,
     `context.tag`, `resource.reveal`) is an action, so the CLI, MCP and the
     app stay at parity. Friction C12–C14 in `docs/plans/capstan-friction.md`.
+- **Capstan on the mesh (as built; §2b, §5 "Forwards").** Dispatcher's
+  environments (`[forwards]`) and Quarry's connections (`via`) reach
+  cluster services through Capstan's forwards; Capstan's contract is
+  `capstan-api`, the kernel gained `RemoteAction`, `mesh::Link` and
+  `ServerConfig::mesh_dir`.
+  - *Quarry's `via`* (`quarry_core::capstan`): a Postgres or MySQL
+    connection file says `via = { capstan = "svc/postgres", context =
+    "...", namespace = "...", port = 5432 }` in place of `host` and `port`
+    (`Connection::via`; kept out of `ConnectionFile`, whose fields every
+    connection has). Connecting gets a forward (the user's calls may use a
+    running one; an agent's always go through `port.forward`) and connects
+    to its loopback port. Its trust fingerprint names the service:
+    `postgres app@capstan://kind-dev/shop/service/postgres:5432/app`, so a
+    password stays bound to that service and `via` repointed at another
+    cluster is a changed connection. **Prod is inherited**: before an agent
+    call is decided, Quarry's resolver asks Capstan's `context.list` about
+    the connection's context, and `ConnectionTrust::apply` adds `prod` when
+    Capstan counts it as prod, or can't say (not running, unknown context):
+    one tag governs both apps, failing safe. `connection.list` asks too, and
+    shows `via` (the identity).
+  - *`port.stop` by owner.* A forward remembers the caller that started it
+    (`Plan::owner`; `None` for the user's own clients). `port.stop`'s target
+    has `own` (every forward it stops was started by this caller, or none):
+    `builtin:port-stop` allows it, `builtin:port-stop-others` asks (a session
+    grant covers that forward), and an agent's call allowed as its own stops
+    only its own forwards, even if another started since. New rule condition
+    `own`, verb `stop`.

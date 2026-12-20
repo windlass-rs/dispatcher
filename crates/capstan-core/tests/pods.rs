@@ -394,3 +394,170 @@ async fn forwards_end_with_their_pod_or_when_idle() {
     k.ok("port.stop", json!({ "all": true })).await;
     assert_eq!(k.ok("port.list", json!({})).await["forwards"], json!([]));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_stop_only_the_forwards_they_started() {
+    // The MCP client may forward on kind-dev without asking (so it can
+    // start one here); stopping is up to the built-in rules.
+    let k = Kube::with_policy(Some(
+        "[[rule]]\ncaller = \"mcp:test-client\"\naction = \"port.forward\"\ncontext = \"kind-dev\"\ndecision = \"allow\"\n",
+    ));
+    web(&k);
+    let yours = k
+        .ok(
+            "port.forward",
+            json!({ "context": "kind-dev", "name": "svc/web", "port": 80 }),
+        )
+        .await;
+    let start_mine = async || {
+        k.call(
+            mcp(),
+            "port.forward",
+            json!({ "context": "kind-dev", "name": "web-1", "port": 8080 }),
+        )
+        .await
+        .unwrap()
+    };
+    let mine = start_mine().await;
+    assert_eq!(mine["started_by"], "MCP client \"test-client\"", "{mine}");
+
+    // Its own: free.
+    let test = |input: Value| json!({ "caller": "mcp:test-client", "action": "port.stop", "input": input });
+    let out = k.ok("policy.test", test(json!({ "id": mine["id"] }))).await;
+    assert_eq!(
+        (out["rule"].as_str(), out["decision"].as_str()),
+        (Some("builtin:port-stop"), Some("allow")),
+        "{out}"
+    );
+    assert_eq!(
+        k.outcome(mcp(), "port.stop", json!({ "id": mine["id"] }))
+            .await,
+        "allow"
+    );
+
+    // The user's: asks (a grant would cover that forward only).
+    let mine = start_mine().await;
+    let out = k
+        .ok("policy.test", test(json!({ "id": yours["id"] })))
+        .await;
+    assert_eq!(
+        (out["rule"].as_str(), out["decision"].as_str()),
+        (Some("builtin:port-stop-others"), Some("ask")),
+        "{out}"
+    );
+    let prompt = out["prompt"].as_str().unwrap();
+    assert!(
+        prompt.contains("wants to stop the port forward to service/web (127.0.0.1:")
+            && prompt.contains("started by you)"),
+        "{prompt}"
+    );
+    assert!(
+        out["grant"]
+            .as_str()
+            .unwrap()
+            .starts_with("kind-dev:stop:service/web"),
+        "{out}"
+    );
+    assert_eq!(
+        k.outcome(mcp(), "port.stop", json!({ "id": yours["id"] }))
+            .await,
+        "ask"
+    );
+    // All of them includes the user's: asks too.
+    assert_eq!(
+        k.outcome(mcp(), "port.stop", json!({ "all": true })).await,
+        "ask"
+    );
+    let list = k.ok("port.list", json!({})).await;
+    assert_eq!(list["forwards"].as_array().unwrap().len(), 2, "{list}");
+
+    // Once the user's is gone, `all` is only its own: free.
+    k.ok("port.stop", json!({ "id": yours["id"] })).await;
+    assert_eq!(
+        k.outcome(mcp(), "port.stop", json!({ "all": true })).await,
+        "allow"
+    );
+    assert_eq!(k.ok("port.list", json!({})).await["forwards"], json!([]));
+    let _ = mine;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fake_can_route_a_pod_port_to_a_real_server() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let k = Kube::new();
+    web(&k);
+    // A real server: reads the request head, answers, closes.
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = server.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut conn, _)) = server.accept().await {
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match conn.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let body = "from the real server";
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = conn.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    k.fake.route("web-1", 8080, at);
+    let out = k
+        .ok(
+            "port.forward",
+            json!({ "context": "kind-dev", "name": "svc/web", "port": 80 }),
+        )
+        .await;
+    let page = get_async(out["address"].as_str().unwrap().to_owned())
+        .await
+        .unwrap();
+    assert!(page.ends_with("from the real server"), "{page}");
+    k.ok("port.stop", json!({ "all": true })).await;
+}
+
+/// The rule ARCHITECTURE.md §2b documents for trusting apps on the mesh:
+/// their forwards to non-prod contexts run without asking; prod still asks
+/// every time, and a forged name (`app_dispatcher`) is anyone.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_documented_app_rule_trusts_apps_off_prod_only() {
+    let k = Kube::with_policy(Some(
+        "[[rule]]\nid = \"dispatcher-forwards\"\ncaller = \"mcp:app:dispatcher\"\naction = \"port.forward\"\nprod = false\ndecision = \"allow\"\nnote = \"Dispatcher may forward to non-prod services\"\n\n\
+         [[rule]]\ncaller = \"mcp:app:quarry\"\naction = \"port.forward\"\nprod = false\ndecision = \"allow\"\n",
+    ));
+    web(&k);
+    k.fake.put(json!({
+        "apiVersion": "v1", "kind": "Pod",
+        "metadata": { "name": "web-1", "namespace": "default", "labels": { "app": "web" } },
+        "spec": { "containers": [{ "name": "web", "image": "web:1",
+            "ports": [{ "name": "http", "containerPort": 8080 }] }] },
+        "status": { "phase": "Running", "conditions": [{ "type": "Ready", "status": "True" }] },
+    }));
+    let app = |name: &str| windlass_core::action::Caller::Mcp {
+        client: name.into(),
+    };
+    let forward = |context: &str| json!({ "context": context, "name": "svc/web", "port": 80 });
+    for (caller, context, outcome) in [
+        ("app:dispatcher", "kind-dev", "allow"),
+        ("app:quarry", "kind-dev", "allow"),
+        ("app:dispatcher", "shop", "ask"),
+        ("app:dispatcher", "eks-production", "ask"),
+        ("app_dispatcher", "kind-dev", "ask"),
+        ("other:dispatcher", "kind-dev", "ask"),
+    ] {
+        assert_eq!(
+            k.outcome(app(caller), "port.forward", forward(context))
+                .await,
+            outcome,
+            "{caller} on {context}"
+        );
+    }
+    k.ok("port.stop", json!({ "all": true })).await;
+}

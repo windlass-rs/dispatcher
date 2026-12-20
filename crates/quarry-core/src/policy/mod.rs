@@ -563,7 +563,50 @@ pub fn policy(user_file: Option<PathBuf>) -> QuarryPolicy {
     };
     EnginePolicy::new(engine)
         .hooks(Words)
-        .resolve(RESOLVED_ACTIONS, ResolveFn(resolve_target))
+        .resolve(RESOLVED_ACTIONS, Resolver)
+}
+
+/// [`resolve_target`], after asking Capstan whether the context of a
+/// connection that goes through it (`via`) is prod, so the decision sees
+/// Capstan's answer of now ([`crate::capstan`]).
+struct Resolver;
+
+impl windlass_core::action::TargetResolver for Resolver {
+    fn resolve<'a>(
+        &'a self,
+        cx: &'a ResolveContext<'a>,
+        input: &'a Value,
+    ) -> futures::future::BoxFuture<'a, Result<TargetCheck, ActionError>> {
+        Box::pin(async move {
+            refresh_capstan(cx, input).await;
+            ResolveFn(resolve_target).resolve(cx, input).await
+        })
+    }
+}
+
+/// Asks Capstan about the context of the connection `input` names, if it
+/// goes through Capstan.
+async fn refresh_capstan(cx: &ResolveContext<'_>, input: &Value) {
+    let (Ok(handle), Ok(trust)) = (
+        cx.service::<WorkspaceHandle>(),
+        cx.service::<ConnectionTrust>(),
+    ) else {
+        return;
+    };
+    let Some(capstan) = trust.capstan() else {
+        return;
+    };
+    let Some(name) = input.get("connection").and_then(Value::as_str) else {
+        return;
+    };
+    let via = handle
+        .open_for(input, cx.client_root())
+        .ok()
+        .and_then(|ws| ws.connection(name).ok())
+        .and_then(|c| c.via);
+    if let Some(via) = via {
+        capstan.refresh(via.context.trim()).await;
+    }
 }
 
 /// Quarry's prompts, reasons and grant keys.

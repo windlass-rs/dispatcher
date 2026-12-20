@@ -19,6 +19,10 @@ duckdb = ["dep:duckdb"]
 
 [dependencies]
 windlass-core = { path = "../windlass-core" }
+windlass-protocol = { path = "../windlass-protocol" }
+# Connections through a Capstan port forward (`via`): Capstan's contract and
+# its typed mesh calls.
+capstan-api = { path = "../capstan-api", features = ["client"] }
 dirs.workspace = true
 duckdb = { workspace = true, optional = true }
 futures.workspace = true
@@ -38,6 +42,9 @@ toml_edit.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# tests/capstan.rs: Capstan's registry (on its fake Kubernetes API, or a
+# real cluster) served as the mesh's Capstan daemon.
+capstan-core = { path = "../capstan-core", features = ["fake-api"] }
 tempfile.workspace = true
 url.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }

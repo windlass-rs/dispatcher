@@ -26,6 +26,8 @@ fake-api = [
 # Only the kernel and external crates: never `dispatcher-*` or `quarry-*`.
 windlass-core = { path = "../windlass-core" }
 windlass-protocol = { path = "../windlass-protocol" }
+# Its contract for other apps: the types of the actions they call.
+capstan-api = { path = "../capstan-api" }
 axum = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true, features = ["tokio"] }

@@ -13,6 +13,7 @@ pub mod actions;
 pub mod approvals;
 pub mod audit;
 pub mod branches;
+pub mod capstan;
 pub mod classify;
 pub mod engine;
 pub mod known;

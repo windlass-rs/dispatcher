@@ -27,7 +27,8 @@
 //! | `builtin:exec` | `pod.exec` | ask, every time, with the command |
 //! | `builtin:prod-forward` | `port.forward` on a prod context | ask, every time |
 //! | `builtin:forward` | `port.forward` | ask; a session grant covers that target in that context and namespace |
-//! | `builtin:port-stop` | `port.stop` (a local listener) | allow |
+//! | `builtin:port-stop` | `port.stop` of forwards the caller started (a local listener) | allow |
+//! | `builtin:port-stop-others` | `port.stop` of a forward someone else started (the user, another agent or app) | ask |
 //! | `builtin:changes` | `resource.apply`, `resource.delete`, `workload.scale`, `workload.restart`, `rollout.undo` | ask; a session grant covers that context and verb |
 //! | `builtin:ask` | anything else | ask |
 //!
@@ -86,6 +87,7 @@ pub enum Verb {
     Tag,
     Exec,
     Forward,
+    Stop,
 }
 
 impl Verb {
@@ -105,6 +107,7 @@ impl Verb {
         Self::Tag,
         Self::Exec,
         Self::Forward,
+        Self::Stop,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -124,6 +127,7 @@ impl Verb {
             Self::Tag => "tag",
             Self::Exec => "exec",
             Self::Forward => "forward",
+            Self::Stop => "stop",
         }
     }
 
@@ -152,6 +156,7 @@ impl Verb {
             "rollout.undo" => Self::Undo,
             "pod.exec" => Self::Exec,
             "port.forward" => Self::Forward,
+            "port.stop" => Self::Stop,
             _ => return None,
         })
     }
@@ -205,6 +210,10 @@ pub struct KubeTarget {
     /// The diff (Secret values masked), shown under the approval prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// `port.stop`: every forward it stops was started by this caller
+    /// (true when it stops none).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 impl KubeTarget {
@@ -228,6 +237,7 @@ impl KubeTarget {
             dry_run: false,
             change: None,
             detail: None,
+            own: false,
         }
     }
 
@@ -250,6 +260,7 @@ impl KubeTarget {
             Verb::Reveal => "reveal",
             Verb::Exec => "run a command in",
             Verb::Forward => "forward a local port to",
+            Verb::Stop => "stop the port forward to",
             Verb::Apply if self.dry_run => "dry-run apply",
             v => v.as_str(),
         };
@@ -273,6 +284,7 @@ pub const RESOLVED: &[&str] = &[
     "rollout.undo",
     "pod.exec",
     "port.forward",
+    "port.stop",
 ];
 
 /// The longest diff an approval carries.
@@ -288,15 +300,61 @@ impl TargetResolver for Resolver {
         input: &'a Value,
     ) -> BoxFuture<'a, Result<TargetCheck, ActionError>> {
         Box::pin(async move {
+            let action = cx.spec().id.as_str().to_owned();
+            if action == "port.stop" {
+                let forwards = cx.service::<crate::forward::Forwards>()?;
+                return Ok(TargetCheck::Resolved(ApprovalTarget::new(
+                    TARGET_KEY,
+                    resolve_stop(&forwards, cx.caller(), input),
+                )));
+            }
             let clusters = cx.service::<Clusters>()?;
             let config = cx.service::<ConfigStore>()?;
-            let action = cx.spec().id.as_str().to_owned();
             let target = resolve(&clusters, &config, &action, input).await?;
             Ok(TargetCheck::Resolved(ApprovalTarget::new(
                 TARGET_KEY, target,
             )))
         })
     }
+}
+
+/// What a `port.stop` call would stop: the forward(s), and whether `caller`
+/// started every one of them ([`KubeTarget::own`]). Stopping closes a
+/// listener on this computer and changes nothing in a cluster, so the
+/// target is neither prod nor protected; the context is the forward's
+/// (several: the first's, the rest named in `object`).
+pub fn resolve_stop(
+    forwards: &crate::forward::Forwards,
+    caller: &windlass_core::action::Caller,
+    input: &Value,
+) -> KubeTarget {
+    let all = input.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let stopping = forwards.owned(text(input, "id"), all);
+    let context = stopping
+        .first()
+        .map(|(f, _)| f.context.clone())
+        .unwrap_or_default();
+    let mut target = KubeTarget::new(&context, Verb::Stop);
+    // Nothing to look up in a kubeconfig: a listener on this computer.
+    target.known = true;
+    target.own = stopping
+        .iter()
+        .all(|(_, owner)| owner.as_ref() == Some(caller));
+    let mut namespaces: Vec<String> = stopping.iter().map(|(f, _)| f.namespace.clone()).collect();
+    namespaces.sort();
+    namespaces.dedup();
+    target.object = Some(match stopping.as_slice() {
+        [] => "no running forward".to_owned(),
+        [(one, _)] => format!(
+            "{} ({}, started by {})",
+            one.target, one.address, one.started_by
+        ),
+        many => format!("{} forwards", many.len()),
+    });
+    if let [ns] = namespaces.as_slice() {
+        target.namespaces = vec![ns.clone()];
+    }
+    target
 }
 
 fn text<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
@@ -730,7 +788,8 @@ impl PolicyHooks<CapstanRule> for Words {
     }
 
     /// Logs: the same context and namespace. Forwards: the same target.
-    /// Changes: the same context and verb.
+    /// Stopping someone else's forward: that forward. Changes: the same
+    /// context and verb.
     fn grant_key(&self, call: &Call<'_, KubeTarget>) -> Option<String> {
         let t = call.target?;
         match t.verb {
@@ -738,6 +797,12 @@ impl PolicyHooks<CapstanRule> for Words {
                 "{}/{}:forward:{}",
                 t.context,
                 t.namespaces.first().map_or("", String::as_str),
+                t.object.as_deref().unwrap_or_default()
+            )),
+            // Someone else's forward: that forward only.
+            Verb::Stop => Some(format!(
+                "{}:stop:{}",
+                t.context,
                 t.object.as_deref().unwrap_or_default()
             )),
             Verb::Logs => Some(format!(
@@ -825,6 +890,7 @@ mod tests {
                 "builtin:prod-forward",
                 "builtin:forward",
                 "builtin:port-stop",
+                "builtin:port-stop-others",
                 "builtin:changes",
                 "builtin:ask"
             ]

@@ -433,6 +433,14 @@ C, then D, merging main into each branch in between.
       "Security").
     - Tests: `crates/windlass-mesh/tests/mesh.rs`, two copies of a small
       test app (`windlass-mesh-test-app`, feature `test-app`).
+    - **Done** (`mesh/capstan-integrations`): typed calls take any
+      `RemoteAction` (contract crates such as `capstan-api` need no
+      handlers), `mesh::Link` caches and re-opens a connection (an
+      in-process copy falls back to an `other:` client), and
+      `ServerConfig::mesh_dir`. First users: Dispatcher's `[forwards]` and
+      Quarry's `via` through Capstan's forwards (ARCHITECTURE.md §2b, §5).
+      The callee sees the calling app, never its caller, and treats it as
+      an agent unless the user's rules there trust `mcp:app:<name>`.
 
 #### Cross-app policy (design only, not built)
 

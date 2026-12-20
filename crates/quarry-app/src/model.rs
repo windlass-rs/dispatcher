@@ -652,6 +652,7 @@ mod tests {
             password_stored: false,
             neon: None,
             neon_api_key_stored: false,
+            via: None,
         }
     }
 

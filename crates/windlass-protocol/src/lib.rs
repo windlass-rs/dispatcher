@@ -31,6 +31,7 @@ pub mod build_info;
 mod frame;
 mod identity;
 pub mod mesh;
+mod remote;
 pub mod wire;
 
 #[cfg(unix)]
@@ -48,6 +49,7 @@ pub use backend::{
 };
 pub use build_info::{BuildInfo, Freshness};
 pub use identity::{AppIdentity, SOCKET_FILE};
+pub use remote::RemoteAction;
 pub use wire::{
     APP_CALLER_PREFIX, Capabilities, ClientInfo, ClientKind, DEFAULT_MAX_MESSAGE_BYTES,
     DaemonStatus, IdleShutdown, InitializeResult, Lagged, PROTOCOL_VERSION, RpcError, ServerInfo,
