@@ -4661,6 +4661,7 @@ cost money to run or serve teams:
     - Dispatcher (`crates/dispatcher-*`, `tests/`, `examples/demo-workspace/`,
       `README.md`): the `dispatcher-*` crates.
     - Quarry (`crates/quarry-*`): the `quarry-*` crates.
+    - Capstan (`crates/capstan-*`): the `capstan-*` crates.
     - examples (`examples/notes/`): `windlass-example-notes`.
     - Two products or more: `--workspace` (a union of package sets resolves
       dependency features of its own, which nothing caches). None: nothing.
@@ -4693,7 +4694,12 @@ cost money to run or serve teams:
     (`engine/mod.rs`) or its tests change, or a `Cargo.toml`/`Cargo.lock`
     line names duckdb; nightly (`schedule`); on manual runs; never in the
     merge queue.
-  - `generated docs drift check` (Quarry, examples, kernel or
+  - `capstan (kind)` (`.github/workflows/capstan.yml`, not required) runs
+    Capstan's real-cluster suite (`crates/capstan-core/tests/kind.rs`)
+    against a kind cluster: only when `crates/capstan-*` changes, and on
+    manual runs; never in the merge queue. Capstan's default suite (a fake
+    Kubernetes API) runs in `clippy + test` like every product's.
+  - `generated docs drift check` (Quarry, Capstan, examples, kernel or
     `docs/generated/`) and the extension job (`extension/`) are not required.
 
 ## 12. Website and generated docs
