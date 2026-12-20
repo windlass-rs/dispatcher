@@ -3000,9 +3000,22 @@ to be committed and shared with the team, and only able to make decisions
 stricter. Both are re-read
 when they change (an mtime and size check per evaluation), so edits apply
 without restarting the daemon; `[approvals]` timeouts apply when the host is
-built. A user file that doesn't parse is logged and its last good rules
-(none at first) keep applying, with the error shown by `rules list` and
-Settings; a workspace file that doesn't parse becomes one rule asking for
+built. A user file that can't be read or parsed fails closed: one rule,
+`user:invalid-file`, stands for it and asks for everything, with "your
+policy file is invalid, so agents are asked for everything until you fix
+it: <error>" as the reason on every prompt it causes. The fixed rules still
+come first (their denials stay denials), the user's own clients are never
+asked, and `[approvals]` fall back to the defaults. The error is shown by
+`policy.rules` (its `error`, with `user:invalid-file` listed in place of
+the user's rules), `rules list` and Settings, and logged at warn level once
+per change of the file. A file that was valid and then broke does the
+same: keeping its old rules would also be wrong, since the user meant to
+change them, and silently dropping a typoed `deny` would fail open. Fixing
+the file brings the rules back at the next call; a missing file is no
+rules, not an error. `ask` rather than `deny`, so the user stays in control
+and isn't locked out of their own setup. `PolicyEngine::visible` hides
+every item while the file is invalid (its deny rules may have meant to hide
+some). A workspace file that doesn't parse becomes one rule asking for
 everything (`workspace:invalid-file`), since it meant to tighten something.
 
 ```toml
@@ -5191,8 +5204,8 @@ client, Quarry; the third app is Capstan, a Kubernetes console
 - **The policy engine (W2-B, as built).** Seam S5 is cut.
   - *Engine:* `windlass_core::policy` holds the generic half of
     Dispatcher's policy: `PolicyEngine<R: Rule>` with the product's fixed
-    and built-in rules, the user's file (reloaded on change, last good
-    rules kept on a parse error), workspace files that only tighten (an
+    and built-in rules, the user's file (reloaded on change; an invalid
+    one asks for everything, `user:invalid-file`, §8b), workspace files that only tighten (an
     invalid one asks for everything), first match wins, `explain` traces,
     and `add_rule`/`remove_rule` through `toml_edit`. `RuleDecision`,
     `RuleSource`, `EffectMatch`, `Evaluation`, `TraceStep`, `Explanation`,
