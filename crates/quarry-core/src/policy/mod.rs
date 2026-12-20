@@ -19,6 +19,7 @@
 //! | `fixed:known-workspaces` | a workspace that isn't [known](crate::known) (id and location) | deny |
 //! | `fixed:approvals` | `approval.*` | deny |
 //! | `fixed:policy` | `policy.*` (`policy.rules`, `policy.test`) | deny |
+//! | `fixed:trust` | `connection.trust` | deny |
 //! | `fixed:default-branch` | `branch.delete`/`branch.reset` of the project's default branch (as far as this process has seen it; the actions check with the Neon API too) | deny |
 //! | `builtin:query-save` | `query.save` | ask; a session grant covers later saves |
 //! | `builtin:connection-add` | `connection.add` | ask, every time |
@@ -40,7 +41,8 @@
 //!
 //! What a call touches is worked out before the policy decides, by a
 //! resolver ([`resolve_call`]): the workspace (and
-//! whether the user approved it), the connection, its tags and, for
+//! whether the user approved it), the connection, its tags (the file's
+//! plus the ones the user pinned, [`crate::trust`]) and, for
 //! `query.run`, the statement kind. A `query.run` whose SQL writes reports
 //! that effect ([`ApprovalTarget::with_effect`]). The policy hands the
 //! [`DbTarget`] it decided on to the handler (`cx.approved_target()`),
@@ -70,6 +72,7 @@ use crate::classify::{StatementKind, classify};
 use crate::known::KnownWorkspaces;
 use crate::neon::{NeonState, is_branch_id};
 use crate::state::{WORKSPACE_ACTIONS, WorkspaceHandle};
+use crate::trust::ConnectionTrust;
 use crate::workspace::Workspace;
 
 /// What a call would touch, resolved before it runs: the connection, its
@@ -259,9 +262,12 @@ pub fn resolve_branch(
 }
 
 /// Resolves the database target of `action` with `input`, reading the
-/// workspace from disk. `Ok(None)`: the action touches no connection.
+/// workspace from disk; the connection's tags are its file's plus the ones
+/// the user pinned in `trust`. `Ok(None)`: the action touches no
+/// connection.
 pub fn resolve(
     workspace: &Workspace,
+    trust: &ConnectionTrust,
     action: &str,
     input: &Value,
 ) -> Result<Option<DbTarget>, String> {
@@ -272,7 +278,10 @@ pub fn resolve(
         .get("connection")
         .and_then(Value::as_str)
         .ok_or("no connection in the input")?;
-    let connection = workspace.connection(name).map_err(|e| e.to_string())?;
+    let connection = trust.apply(
+        workspace,
+        workspace.connection(name).map_err(|e| e.to_string())?,
+    );
     let mut target = DbTarget {
         connection: connection.name.clone(),
         prod: connection.is_prod(),
@@ -360,6 +369,7 @@ pub const RESOLVED_ACTIONS: &[&str] = &[
     "connection.add",
     "connection.list",
     "connection.test",
+    "connection.trust",
     "connection.use_branch",
     "query.explain",
     "query.get",
@@ -376,6 +386,8 @@ pub const RESOLVED_ACTIONS: &[&str] = &[
 #[derive(Debug, Clone, Copy)]
 pub struct CallOrigin<'a> {
     pub caller: &'a Caller,
+    /// The connections the user trusts (their pinned tags).
+    pub trust: &'a ConnectionTrust,
     /// The connection's client root (the CLI's workspace).
     pub client_root: Option<&'a Path>,
     /// What this process has seen of Neon.
@@ -408,7 +420,7 @@ pub fn resolve_call(
         call.unapproved = known.check(&workspace).err();
     }
     let branch = resolve_branch(&workspace, action, input, origin.neon, origin.caller);
-    if let (Ok(db), Ok(branch)) = (resolve(&workspace, action, input), branch) {
+    if let (Ok(db), Ok(branch)) = (resolve(&workspace, origin.trust, action, input), branch) {
         call.resolved = true;
         call.db = db;
         call.branch = branch;
@@ -503,6 +515,7 @@ fn resolve_target(cx: &ResolveContext<'_>, input: &Value) -> Result<TargetCheck,
     let handle = cx.service::<WorkspaceHandle>()?;
     let known = cx.service::<KnownWorkspaces>()?;
     let neon = cx.service::<NeonState>().ok();
+    let trust = cx.service::<ConnectionTrust>()?;
     let call = resolve_call(
         &handle,
         &known,
@@ -510,6 +523,7 @@ fn resolve_target(cx: &ResolveContext<'_>, input: &Value) -> Result<TargetCheck,
         input,
         CallOrigin {
             caller: cx.caller(),
+            trust: &trust,
             client_root: cx.client_root(),
             neon: neon.as_deref(),
         },
@@ -662,7 +676,9 @@ mod tests {
             .unwrap();
         std::fs::write(tmp.path().join("queries/top.sql"), "SELECT 1").unwrap();
         let input = serde_json::json!({ "connection": "local", "query": "top" });
-        let target = resolve(&workspace, "query.run", &input).unwrap().unwrap();
+        let target = resolve(&workspace, &ConnectionTrust::memory(), "query.run", &input)
+            .unwrap()
+            .unwrap();
         assert_eq!(target.sql.as_deref(), Some("SELECT 1"));
         assert_eq!(target.sql_sha256, Some(sql_sha256("SELECT 1")));
         // Not shown in approvals.
@@ -685,6 +701,7 @@ mod tests {
                 "fixed:known-workspaces",
                 "fixed:approvals",
                 "fixed:policy",
+                "fixed:trust",
                 "fixed:default-branch"
             ]
         );

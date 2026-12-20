@@ -5,6 +5,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -145,6 +147,7 @@ async fn setup_one(name: &str, raw: &str) -> My {
         workspace: WorkspaceHandle::new(dir.path()),
         secrets: store.clone(),
         known,
+        trust: common::trusted(&workspace),
         policy_file: None,
         audit: None,
         approvals: None,

@@ -88,6 +88,7 @@ async fn fixture() -> Fixture {
         .approvals(broker.clone())
         .shared_audit(sink.clone());
     builder.insert_service(NeonApi::new(server.uri()));
+    builder.insert_service_arc(common::trusted(&workspace));
     quarry_core::register(
         &mut builder,
         WorkspaceHandle::new(dir.path()),
@@ -245,6 +246,11 @@ async fn the_users_branch_workflow() {
         .map(|b| b["name"].as_str().unwrap())
         .collect();
     assert_eq!(current, ["yesterday"]);
+    // The new host came from the Neon API for the connection's own
+    // project: the connection stays trusted, so agents still get its key.
+    f.run(agent(), "branch.list", json!({ "connection": "scratch" }))
+        .await
+        .unwrap();
 
     // Reset to the parent, then delete (by id).
     let reset = f
@@ -553,6 +559,7 @@ async fn live_neon_branches() {
         workspace: WorkspaceHandle::new(dir.path()),
         secrets,
         known,
+        trust: common::trusted(&workspace),
         policy_file: None,
         audit: None,
         approvals: None,

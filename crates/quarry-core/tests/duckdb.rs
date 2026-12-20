@@ -94,6 +94,7 @@ mod engine_tests {
             workspace: WorkspaceHandle::new(dir.path()),
             secrets: Arc::new(MemorySecretStore::new()),
             known,
+            trust: Arc::new(quarry_core::ConnectionTrust::memory()),
             policy_file: None,
             audit: None,
             approvals: None,

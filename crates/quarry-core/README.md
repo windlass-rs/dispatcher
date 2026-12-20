@@ -26,8 +26,8 @@ Not released: `publish = false`, and release-plz skips it.
   connection name uppercased, other characters `_`).
 - Actions: `connection.list`, `connection.add`, `connection.test`,
   `schema.describe`, `query.run`, `query.explain`, `query.list`,
-  `query.save`, `secret.set`, `secret.delete`, `workspace.init`,
-  `workspace.add`, `policy.rules`, `policy.test`, the approval actions,
+  `query.save`, `secret.set`, `secret.delete`, `connection.trust`,
+  `workspace.init`, `workspace.add`, `policy.rules`, `policy.test`, the approval actions,
   and for Neon `branch.list`, `branch.create`, `branch.delete`,
   `branch.reset` and `connection.use_branch`.
   Agents may run `query.list`; `query.save` asks (a session grant covers
@@ -36,7 +36,9 @@ Not released: `publish = false`, and release-plz skips it.
 - Safety: statements are classified with `sqlparser` (read, write, DDL,
   unknown); reads run read-only; row limit and statement timeout by default;
   agents may read, writes/DDL/unknown ask, connections tagged `prod` always
-  ask.
+  ask; a connection's password only goes to the server the user confirmed
+  for it, and a `prod` tag the user set survives edits to the file
+  ("Safety, in layers").
 
 ## Engines
 
@@ -264,7 +266,34 @@ pointing it at any other branch asks.
    kernel's `KnownRoots`. A workspace an agent wrote, or a copy of an
    approved `quarry.toml` elsewhere (same id, so the same keychain
    passwords), is refused before any connection or password is touched.
-4. **Limits.** Rows are capped on the server: Postgres reads go through a
+4. **Trusted connections** (`trust.rs`), for the agent that can write
+   your files (a coding agent whose harness auto-approves edits) without
+   running anything. Connection files are in the workspace, so such an
+   agent could point `host` at a server it runs and call
+   `connection.test` (a read) to receive the password, or drop
+   `tags = ["prod"]`. So each connection's fingerprint (engine, user, host,
+   port, database, Neon project) is recorded in
+   `<config dir>/quarry/trusted-connections.json`
+   (`$QUARRY_TRUSTED_CONNECTIONS_FILE`), next to the known workspaces and
+   outside every workspace (the kernel's `TrustedFingerprints`), and a
+   password or Neon API key is only sent while the connection still has
+   that fingerprint. After a change nobody's call sends it, yours
+   included, until you run `quarry connection trust <name>`
+   (`connection.trust`, never offered to agents); agents are told to ask
+   you. `prod` and `production` tags you had are pinned in the same record
+   and count whatever the file says; a tag added to the file counts at
+   once, and one removed from it stops counting only when you confirm the
+   connection again. `quarry connection password` stores a password only
+   for a connection that still points where you confirmed it.
+   `connection.use_branch` keeps a trusted connection trusted, since its
+   new host comes from the Neon API for the connection's own project.
+   Connections from earlier builds are recorded on the first call from
+   your own client that touches them (any `quarry` command, the app),
+   never on an agent's: until then agents get no password for them. Not
+   covered: an agent can still add a connection under a new name (no
+   password is stored for it), and a process that runs commands as you
+   can change this file like any other of yours.
+5. **Limits.** Rows are capped on the server: Postgres reads go through a
    cursor that fetches at most the limit plus one row (`truncated: true`
    when it was hit); SQLite stops stepping when the limit is reached;
    MySQL uses `sql_select_limit` and kills the connection where that

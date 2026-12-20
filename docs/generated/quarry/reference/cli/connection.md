@@ -17,6 +17,7 @@ List, add and test connections; set their passwords.
 | [`quarry connection add`](#quarry-connection-add) | Create connections/NAME.toml. Never takes a password: set it with `quarry connection password NAME` afterwards. |
 | [`quarry connection test`](#quarry-connection-test) | Connect read-only and print the server version. |
 | [`quarry connection password`](#quarry-connection-password) | Store a connection's password (or Neon API key) in the OS keychain (you only, never an agent). Reads it from a prompt, or from stdin when piped. |
+| [`quarry connection trust`](#quarry-connection-trust) | Confirm a connection as connections/NAME.toml says now (you only, never an agent): its stored password and Neon API key go to this server, and its `prod` tags are pinned. |
 
 ```sh
 quarry connection <COMMAND>
@@ -92,6 +93,25 @@ quarry connection password [OPTIONS] <NAME>
 
 ```text
 In CI, set QUARRY_SECRET_<CONNECTION> instead (the connection name uppercased, other characters `_`; `app-db` reads QUARRY_SECRET_APP_DB), and QUARRY_SECRET_<CONNECTION>_NEON_API_KEY for a Neon API key.
+```
+
+## `quarry connection trust`
+
+Confirm a connection as connections/NAME.toml says now (you only, never an agent): its stored password and Neon API key go to this server, and its `prod` tags are pinned.
+
+```sh
+quarry connection trust <NAME>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<NAME>` | The connection name (connections/<NAME>.toml). |
+
+```text
+A connection's password is only sent to the server (engine, user, host, port, database, Neon project) it was confirmed for, and a `prod` tag you set keeps counting even if the file loses it. After you change the server or drop the tag yourself, run this; if you didn't, someone else edited the file.
+
+Examples:
+  quarry connection trust app
 ```
 
 The [global options](/reference/cli/quarry/#global-options) work with every command.

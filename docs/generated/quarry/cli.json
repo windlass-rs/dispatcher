@@ -538,6 +538,34 @@
           "name": "password",
           "path": "quarry connection password",
           "subcommands": []
+        },
+        {
+          "about": "Confirm a connection as connections/NAME.toml says now (you only, never an agent): its stored password and Neon API key go to this server, and its `prod` tags are pinned",
+          "after_help": "A connection's password is only sent to the server (engine, user, host, port, database, Neon project) it was confirmed for, and a `prod` tag you set keeps counting even if the file loses it. After you change the server or drop the tag yourself, run this; if you didn't, someone else edited the file.\n\nExamples:\n  quarry connection trust app",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The connection name (connections/<NAME>.toml)",
+              "id": "name",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "NAME"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "trust",
+          "path": "quarry connection trust",
+          "subcommands": []
         }
       ]
     },

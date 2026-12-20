@@ -932,3 +932,27 @@ grants) would serve this and similar "the agent's own objects" rules.
 An approval shows the target the policy hands to the action. Branch
 actions hand off a `BranchTarget` (`neon_branch`), so the app's approval
 details, which read the `database` target, show only the prompt for them.
+
+## Security review fixes (`quarry/security-review-fixes`)
+
+### R1. Trust anchors in root files (resolved: `windlass_core::trusted`)
+
+Known roots stop an agent from using a workspace it wrote, but not from
+editing one the user approved: the files inside a root are the agent's to
+change, and Quarry's keychain password was keyed only by (workspace id,
+connection name). The kernel now has `TrustedFingerprints`, a user-owned
+JSON file next to the known roots (same locking, same re-read-on-every-call
+model): entries keyed by scope and name hold the fingerprint the user
+confirmed and pinned labels that only grow without the user. Quarry binds
+passwords and Neon API keys to a connection's fingerprint and pins `prod`
+tags there (`quarry_core::trust`). Dispatcher has the same class of issue
+(an environment file's `base_url`) and could use it for its secrets.
+
+### R2. No hook between a handler's target check and its work (open, small)
+
+The TOCTOU in `query.run` (the saved query re-read after the target check)
+was only testable deterministically with a hook in product code
+(`quarry_core::actions::AfterTargetCheck`, a registry service the handlers
+call after the check). A kernel-level test seam ("after the policy hands
+off") would serve every product's race tests.
+

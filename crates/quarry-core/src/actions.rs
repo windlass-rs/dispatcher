@@ -21,6 +21,7 @@ use crate::known::{KnownWorkspace, KnownWorkspaces};
 use crate::policy::{self, DbTarget};
 use crate::schema::{self, TableInfo};
 use crate::state::WorkspaceHandle;
+use crate::trust::ConnectionTrust;
 use crate::workspace::{
     Connection, ConnectionFile, Engine, MAX_ROW_LIMIT, NeonConfig, SavedQuery, Workspace,
     WorkspaceError,
@@ -94,9 +95,30 @@ fn password(
     if !connection.file.engine.driver().needs_password() {
         return Ok(None);
     }
-    store(cx)?
+    let password = store(cx)?
         .get(&workspace.password_key(&connection.name))
-        .map_err(|e| ActionError::failed(e.to_string()))
+        .map_err(|e| ActionError::failed(e.to_string()))?;
+    if password.is_some() {
+        // Only to the server the user stored it for (`crate::trust`).
+        cx.service::<ConnectionTrust>()?
+            .check_secret(cx.caller(), workspace, connection)?;
+    }
+    Ok(password)
+}
+
+/// The connection `name` of `workspace` as calls see it: its file, plus the
+/// `prod` tags the user pinned ([`crate::trust`]). A call from the user's
+/// own client records it first (migration) and pins `prod` tags the file
+/// has gained.
+pub(crate) fn connection_for(
+    cx: &ActionContext,
+    workspace: &Workspace,
+    name: &str,
+) -> Result<Connection, ActionError> {
+    let connection = workspace.connection(name).map_err(workspace_error)?;
+    let trust = cx.service::<ConnectionTrust>()?;
+    trust.note(cx.caller(), workspace, &connection);
+    Ok(trust.apply(workspace, connection))
 }
 
 fn changed() -> ActionError {
@@ -122,7 +144,8 @@ fn check_target(
             ActionError::internal("the approved target is not a Quarry database target")
         })?),
     };
-    let now = policy::resolve(workspace, cx.action().as_str(), input)
+    let trust = cx.service::<ConnectionTrust>()?;
+    let now = policy::resolve(workspace, &trust, cx.action().as_str(), input)
         .ok()
         .flatten();
     if now.is_some() && now.as_ref() != approved {
@@ -149,7 +172,12 @@ fn sql_to_run(
         TargetCheck::NotApplicable => {
             policy::sql_of(workspace, input).map_err(ActionError::invalid_input)
         }
-        TargetCheck::Unresolved => match policy::resolve(workspace, cx.action().as_str(), input) {
+        TargetCheck::Unresolved => match policy::resolve(
+            workspace,
+            &*cx.service::<ConnectionTrust>()?,
+            cx.action().as_str(),
+            input,
+        ) {
             Ok(Some(_)) => Err(changed()),
             Ok(None) => Err(ActionError::internal("query actions resolve a target")),
             Err(e) => Err(ActionError::invalid_input(e)),
@@ -273,11 +301,14 @@ impl Action for ConnectionList {
         async move {
             let workspace = open(&cx, input.workspace.as_deref())?;
             let store = store(&cx)?;
+            let trust = cx.service::<ConnectionTrust>()?;
             let connections = workspace
                 .connections()
                 .map_err(workspace_error)?
                 .into_iter()
                 .map(|c| {
+                    trust.note(cx.caller(), &workspace, &c);
+                    let c = trust.apply(&workspace, c);
                     let password_stored = c.file.engine.driver().needs_password()
                         && store
                             .contains(&workspace.password_key(&c.name))
@@ -361,9 +392,7 @@ impl Action for ConnectionTest {
                 &workspace,
                 &serde_json::json!({ "connection": input.connection }),
             )?;
-            let connection = workspace
-                .connection(&input.connection)
-                .map_err(workspace_error)?;
+            let connection = connection_for(&cx, &workspace, &input.connection)?;
             let limits = limits(&workspace, None, None);
             let mut db = connect(&cx, &workspace, &connection, true, limits).await?;
             let version = db.server_version().await.map_err(engine_error);
@@ -428,9 +457,7 @@ impl Action for SchemaDescribe {
             let workspace = open(&cx, input.workspace.as_deref())?;
             let raw = serde_json::to_value(&input).unwrap_or_default();
             check_target(&cx, &workspace, &raw)?;
-            let connection = workspace
-                .connection(&input.connection)
-                .map_err(workspace_error)?;
+            let connection = connection_for(&cx, &workspace, &input.connection)?;
             let limits = limits(&workspace, None, None);
             let mut db = connect(&cx, &workspace, &connection, true, limits).await?;
             let filter = schema::Filter {
@@ -516,9 +543,7 @@ impl Action for QueryRun {
             let raw = serde_json::to_value(&input).unwrap_or_default();
             let approved = check_target(&cx, &workspace, &raw)?;
             after_target_check(&cx);
-            let connection = workspace
-                .connection(&input.connection)
-                .map_err(workspace_error)?;
+            let connection = connection_for(&cx, &workspace, &input.connection)?;
             let sql = sql_to_run(&cx, &workspace, &raw, approved)?;
             let classification = classify(connection.file.engine, &sql);
             if classification.statements == 0
@@ -610,9 +635,7 @@ impl Action for QueryExplain {
             let raw = serde_json::to_value(&input).unwrap_or_default();
             let approved = check_target(&cx, &workspace, &raw)?;
             after_target_check(&cx);
-            let connection = workspace
-                .connection(&input.connection)
-                .map_err(workspace_error)?;
+            let connection = connection_for(&cx, &workspace, &input.connection)?;
             let sql = sql_to_run(&cx, &workspace, &raw, approved)?;
             let statements = classify::parse(connection.file.engine, &sql).map_err(|e| {
                 ActionError::invalid_input(format!("cannot parse the statement: {e}"))
@@ -932,6 +955,74 @@ impl Action for ConnectionAdd {
     }
 }
 
+// ---------------------------------------------------------------- connection.trust
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TrustConnectionOutput {
+    pub connection: String,
+    /// What the connection's password and Neon API key are now sent to:
+    /// engine, user, host, port, database (and Neon project).
+    pub fingerprint: String,
+    /// What they were sent to before, when it was something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<String>,
+    /// The `prod` tags pinned for it: they count whatever the connection
+    /// file says, until the user confirms it again.
+    pub pinned_tags: Vec<String>,
+}
+
+/// `connection.trust`: the user confirms a connection as its file says
+/// now ([`crate::trust`]). The user's own clients only.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TrustConnection;
+
+impl Action for TrustConnection {
+    const ID: &'static str = "connection.trust";
+    const TITLE: &'static str = "Trust Connection";
+    const DESCRIPTION: &'static str = "Confirms a connection as its file says now: its stored \
+        password and Neon API key are sent to this server (engine, user, host, port, database, \
+        Neon project), and its `prod` tags are pinned (a tag removed from the file stops \
+        counting). Needed after the connection's server changes. The user only.";
+    const SIDE_EFFECT: SideEffect = SideEffect::Write;
+    type Input = ConnectionInput;
+    type Output = TrustConnectionOutput;
+
+    fn run(
+        &self,
+        cx: ActionContext,
+        input: ConnectionInput,
+    ) -> BoxFuture<'static, Result<TrustConnectionOutput, ActionError>> {
+        async move {
+            // The policy denies it to agents; this holds under any policy.
+            if !cx.caller().acts_for_user() {
+                return Err(ActionError::denied(
+                    "only the user confirms which server a connection's password goes to",
+                ));
+            }
+            let workspace = open(&cx, input.workspace.as_deref())?;
+            let connection = workspace
+                .connection(&input.connection)
+                .map_err(workspace_error)?;
+            let (replaced, trusted) = cx
+                .service::<ConnectionTrust>()?
+                .trust(cx.caller(), &workspace, &connection)
+                .map_err(|e| match e {
+                    windlass_core::trusted::TrustError::NotTheUser => {
+                        ActionError::denied(e.to_string())
+                    }
+                    windlass_core::trusted::TrustError::Io(_) => ActionError::failed(e.to_string()),
+                })?;
+            Ok(TrustConnectionOutput {
+                connection: connection.name,
+                fingerprint: trusted.fingerprint,
+                replaced,
+                pinned_tags: trusted.pinned,
+            })
+        }
+        .boxed()
+    }
+}
+
 // ---------------------------------------------------------------- secret.set / secret.delete
 
 /// Which secret of a connection.
@@ -1017,15 +1108,20 @@ impl Action for SecretSet {
     ) -> BoxFuture<'static, Result<SecretOutput, ActionError>> {
         async move {
             let workspace = open(&cx, input.workspace.as_deref())?;
-            let connection = workspace
-                .connection(&input.connection)
-                .map_err(workspace_error)?;
+            let connection = connection_for(&cx, &workspace, &input.connection)?;
             if input.kind == SecretKind::NeonApiKey && connection.file.neon.is_none() {
                 return Err(ActionError::invalid_input(format!(
                     "connection {:?} has no [neon] block: a Neon API key is for Neon connections",
                     connection.name
                 )));
             }
+            // Stored for the server the connection names now, if that is
+            // the one the user confirmed (or the first one recorded): a
+            // connection repointed since asks for `quarry connection trust`
+            // first, so a password typed in doesn't follow an edit the user
+            // never saw.
+            cx.service::<ConnectionTrust>()?
+                .check_secret(cx.caller(), &workspace, &connection)?;
             let store = store(&cx)?;
             store
                 .set(

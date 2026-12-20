@@ -129,6 +129,7 @@ fn fixture() -> Fixture {
         workspace: WorkspaceHandle::new(dir.path()),
         secrets: Arc::new(MemorySecretStore::new()),
         known,
+        trust: Arc::new(quarry_core::ConnectionTrust::memory()),
         policy_file: None,
         audit: None,
         approvals: Some(broker.clone()),
@@ -627,6 +628,22 @@ async fn quarrys_policy_decisions_are_pinned() {
             "deny: MCP client \"cursor\" cannot run policy.test: the approval rules are \
              explained to the user only",
         ),
+        (
+            "trust a connection",
+            agent(),
+            "connection.trust",
+            json!({ "connection": "pg" }),
+            "deny: Claude Code (via the CLI) cannot run connection.trust: only the user \
+             confirms which server a connection's password goes to",
+        ),
+        (
+            "trust a connection over MCP",
+            mcp(),
+            "connection.trust",
+            json!({ "connection": "pg" }),
+            "deny: MCP client \"cursor\" cannot run connection.trust: only the user \
+             confirms which server a connection's password goes to",
+        ),
         // Known workspaces (F26).
         (
             "unknown workspace",
@@ -699,6 +716,13 @@ async fn quarrys_policy_decisions_are_pinned() {
             user(),
             "secret.set",
             json!({ "connection": "local", "value": "x" }),
+            "allow",
+        ),
+        (
+            "user trusts a connection",
+            user(),
+            "connection.trust",
+            json!({ "connection": "pg" }),
             "allow",
         ),
         (
@@ -787,6 +811,7 @@ async fn neon_fixture() -> (Fixture, wiremock::MockServer) {
         .policy(quarry_core::policy::policy(None))
         .approvals(broker.clone());
     builder.insert_service(quarry_core::neon::NeonApi::new(server.uri()));
+    builder.insert_service_arc(common::trusted(&workspace));
     quarry_core::register(
         &mut builder,
         WorkspaceHandle::new(dir.path()),

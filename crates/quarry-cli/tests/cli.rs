@@ -36,6 +36,10 @@ fn quarry(dir: &Path) -> Command {
         .env_remove("CI")
         .env("QUARRY_SOCKET", dir.join("no-daemon.sock"))
         .env("QUARRY_WORKSPACES_FILE", known_file(dir))
+        .env(
+            "QUARRY_TRUSTED_CONNECTIONS_FILE",
+            known_file(dir).with_file_name("trusted-connections.json"),
+        )
         .env("QUARRY_SECRETS", "memory")
         .env("QUARRY_AUDIT_LOG", dir.join("audit.jsonl"))
         .env("QUARRY_POLICY_FILE", policy_file(dir))
@@ -254,6 +258,61 @@ fn passwords_are_user_only_and_masked() {
     let audit = std::fs::read_to_string(tmp.path().join("ws/audit.jsonl")).unwrap();
     assert!(audit.contains("secret.set"));
     assert!(!audit.contains("s3cret"), "{audit}");
+}
+
+/// `quarry connection trust` is the user's: a repointed connection's
+/// password waits for it, and agents can't run it.
+#[test]
+fn connection_trust_is_user_only() {
+    let (tmp, ws) = workspace();
+    let pg = |port: u16| {
+        format!(
+            "engine = \"postgres\"\nhost = \"127.0.0.1\"\nport = {port}\nuser = \"app\"\n\
+             database = \"app\"\ntags = [\"prod\"]\n"
+        )
+    };
+    std::fs::write(ws.join("connections/pg.toml"), pg(1)).unwrap();
+    // The user's first command records it.
+    quarry(&ws).args(["connection", "list"]).assert().success();
+    let trusted = std::fs::read_to_string(tmp.path().join("trusted-connections.json")).unwrap();
+    assert!(
+        trusted.contains("postgres app@127.0.0.1:1/app"),
+        "{trusted}"
+    );
+    // Repointed: the user's own test is refused, saying what to run (the
+    // password from the environment: memory stores don't outlive a
+    // command).
+    std::fs::write(ws.join("connections/pg.toml"), pg(2)).unwrap();
+    quarry(&ws)
+        .env("QUARRY_SECRETS", "env")
+        .env("QUARRY_SECRET_PG", "s3cret-value")
+        .args(["connection", "test", "pg"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("quarry connection trust pg"));
+    agent(&ws)
+        .args(["connection", "trust", "pg"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("for the user only"));
+    agent(&ws)
+        .args([
+            "call",
+            "connection.trust",
+            "--input",
+            r#"{"connection": "pg"}"#,
+        ])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("denied"));
+    quarry(&ws)
+        .args(["connection", "trust", "pg"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Trusted \"pg\": postgres app@127.0.0.1:2/app (was postgres app@127.0.0.1:1/app).",
+        ))
+        .stdout(predicate::str::contains("Pinned tags: prod."));
 }
 
 #[test]

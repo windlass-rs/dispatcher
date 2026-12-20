@@ -1784,6 +1784,68 @@
       "title": "Test Connection"
     },
     {
+      "description": "Confirms a connection as its file says now: its stored password and Neon API key are sent to this server (engine, user, host, port, database, Neon project), and its `prod` tags are pinned (a tag removed from the file stops counting). Needed after the connection's server changes. The user only.",
+      "id": "connection.trust",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "description": "The connection name (`connections/<name>.toml`).",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "The workspace: the absolute path of the directory holding\nquarry.toml. Default: the one the CLI or `quarry mcp` runs in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "title": "ConnectionInput",
+        "type": "object"
+      },
+      "long_running": false,
+      "output_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "What the connection's password and Neon API key are now sent to:\nengine, user, host, port, database (and Neon project).",
+            "type": "string"
+          },
+          "pinned_tags": {
+            "description": "The `prod` tags pinned for it: they count whatever the connection\nfile says, until the user confirms it again.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "replaced": {
+            "description": "What they were sent to before, when it was something else.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connection",
+          "fingerprint",
+          "pinned_tags"
+        ],
+        "title": "TrustConnectionOutput",
+        "type": "object"
+      },
+      "side_effect": "write",
+      "title": "Trust Connection"
+    },
+    {
       "description": "Points a Neon connection at a branch: writes the branch's endpoint as `host` and the branch as `[neon] branch` in connections/<name>.toml (nothing changes in Neon). Its password stays the same: branches keep their parent's roles. Agents may point a connection at branches named `agent/*` or ones they created in this session; others ask every time, and so does any connection tagged prod.",
       "id": "connection.use_branch",
       "input_schema": {
