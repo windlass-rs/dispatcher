@@ -39,6 +39,12 @@ use crate::{
     },
 };
 
+/// A card's width; with a diff, it is wider.
+const CARD_WIDTH: f32 = 380.;
+const CARD_WIDE: f32 = 520.;
+/// The tallest a card's diff gets before it scrolls.
+const DIFF_HEIGHT: f32 = 220.;
+
 /// The key context of a focused approval card.
 pub const APPROVAL_CONTEXT: &str = "ApprovalCard";
 
@@ -79,6 +85,14 @@ pub trait ApprovalPresenter: 'static {
     fn details(&self, approval: &PendingApproval) -> Vec<ApprovalDetail> {
         let _ = approval;
         Vec::new()
+    }
+
+    /// A unified diff of what the call would change (already masked by the
+    /// app), drawn under the details ([`crate::diff::diff_view`]). None by
+    /// default.
+    fn diff(&self, approval: &PendingApproval) -> Option<String> {
+        let _ = approval;
+        None
     }
 }
 
@@ -565,6 +579,23 @@ impl ApprovalStack {
         let (once_key, deny_key, toggle_id) = (id.clone(), id.clone(), id.clone());
         let busy = card.answering;
         let details = self.presenter.details(approval);
+        let diff = self
+            .presenter
+            .diff(approval)
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| {
+                crate::diff::diff_view(
+                    SharedString::from(format!("diff-{id}")),
+                    &d,
+                    px(DIFF_HEIGHT),
+                    cx,
+                )
+            });
+        let width = if diff.is_some() {
+            CARD_WIDE
+        } else {
+            CARD_WIDTH
+        };
         ui::v_flex()
             .id(SharedString::from(format!("approval-{id}")))
             .key_context(APPROVAL_CONTEXT)
@@ -575,7 +606,7 @@ impl ApprovalStack {
             .on_action(cx.listener(move |this, _: &DenyApproval, window, cx| {
                 this.respond(&deny_key, ApprovalDecision::Deny, window, cx);
             }))
-            .w(px(380.))
+            .w(px(width))
             .p_3()
             .gap_2()
             .rounded(theme.radius_lg)
@@ -637,6 +668,7 @@ impl ApprovalStack {
                         })),
                 )
             })
+            .children(diff)
             .when_some(note, |el, note| {
                 el.child(
                     div()

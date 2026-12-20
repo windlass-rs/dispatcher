@@ -68,6 +68,7 @@ crates/
   quarry-cli/           spike (docs/plans/windlass.md): the `quarry` binary: its domain commands plus windlass-cli's standard ones (`daemon`, `approvals`, `mcp`, `actions`, `call`, `setup`, `completions`). Not released.
   capstan-core/         Capstan (docs/plans/capstan.md), a Kubernetes console agents can't hurt prod with: kubeconfig contexts and a kube-rs client per context, capstan.toml (prod tags bound to a context's fingerprint, protected namespaces), Secret masking (objects, and a command's output), the `context.*`/`resource.*`/`log.read`/`event.list`/`workload.*`/`rollout.undo`/`pod.exec`/`port.*` actions, the running port forwards (`forward::Forwards`, the daemon's `BackgroundWork`), its policy as rule data, and a fake Kubernetes API for tests (feature `fake-api`, with kube's exec and port-forward WebSocket protocols). Depends on windlass-core and windlass-protocol. Not released.
   capstan-cli/          the `capstan` binary: its domain commands (`contexts`, `get`, `logs`, `apply`, `exec`, `forward`, ...) plus windlass-cli's standard ones (daemon, approvals, mcp, setup, ...), `help agents`, and its MCP preset (7 core tools, MCP HTTP on 7380). No daemon crate: the daemon is the kernel's. Not released.
+  capstan-app/          Capstan's desktop app (`capstan-app`, GPUI on windlass-ui): context picker (prod badges), resource browser and detail (masked YAML, events, logs, exec), scale/restart/undo/delete, apply with a dry-run diff, port forwards, approvals with the diff. Daemon first, embedded fallback; every read and change is a Capstan action. Not released.
   quarry-app/           Quarry's desktop app (`quarry-app`, GPUI on windlass-ui): connection tree, SQL editor, results grid, saved queries, approvals. Daemon first, embedded fallback; every change is a Quarry action. Not released.
   # later
   dispatcher-plugin-api M5: WIT + wasmtime host
@@ -104,6 +105,7 @@ windlass-keychain ─> windlass-core
 windlass-protocol ─> windlass-core
 
 capstan-cli ─> capstan-core, windlass-cli (clap), windlass-docs, windlass-mcp, windlass-core
+capstan-app ─> capstan-core, windlass-ui, windlass-protocol, windlass-core (gpui; no gpui-component of its own)
 capstan-core ─> windlass-core, windlass-protocol (kube, k8s-openapi; never dispatcher-* or quarry-*)
 ```
 
@@ -2119,6 +2121,16 @@ unchanged; anything else is an environment's `[network]` table, and
     stays its own: its sections run `dispatch`, edit Dispatcher's config
     and are pinned by its tests and look; moving it onto the frame would
     change it visually.
+  - `diff` (Capstan's app, wave 3): a unified diff classified
+    (`diff::lines`: headers, hunks, additions, removals, context; hunk
+    counts tell a removed `--- x` line from the next file's header) and
+    drawn (`diff_view`: green and red lines in the mono font, scrolling in
+    a box, at most 2000 lines). Approval cards draw one when the
+    presenter's new `ApprovalPresenter::diff` returns it (default `None`:
+    Dispatcher's and Quarry's cards, and their app tests, are unchanged;
+    a card with a diff is wider), and `ui::open_diff_confirm_dialog` is
+    the confirm dialog with a diff under its message. The text is the
+    app's own, masked by it: the view computes and unmasks nothing.
   - Stayed in the app: requests, responses, environments, the sidebar, the
     browser bridge, the agent panel and Dispatcher's Settings window. The
     theme is gpui-component's dark theme, set in `windlass_ui::ui::init`;
@@ -5531,3 +5543,26 @@ client, Quarry; the third app is Capstan, a Kubernetes console
   - *Discovery for the mesh:* `port.list` is the typed hook other apps
     call on Capstan's daemon (`ForwardInfo.url`); nothing else changed in
     them. Friction C9–C11 in `docs/plans/capstan-friction.md`.
+- **Capstan's desktop app (wave 3, as built; `docs/plans/capstan.md`).**
+  `capstan-app` is the third app on `windlass-ui`, after Dispatcher and
+  Quarry, and the first written after the shell existed.
+  - *What the shell gave it as is:* `AppConnection` (daemon first, started
+    with `capstan` next to the app or on `PATH`, else an embedded registry
+    on a `RuntimeBackend`; `CAPSTAN_NO_DAEMON=1`), the approvals stack with
+    a Capstan presenter (context with PROD, prod reason, acting user,
+    namespace with "protected", object or selector count, verb, change),
+    the palette (every action plus UI commands, the input inferred from the
+    context, namespace and selected object), the settings frame (plus a
+    Kubernetes section and the context tags with a user-only Untag), the
+    status bar, the grid (the resource table; a row's selection is read by
+    observing the grid's state, no new event needed), tabs, selects,
+    resizable panes and the dialogs.
+  - *One shell addition:* the diff view and `ApprovalPresenter::diff`
+    (above), so an agent's apply shows its masked server-side diff on the
+    card, and the app's own apply confirms with the same view.
+  - *The rule kept:* the window never talks to a cluster. Every read
+    (`context.list`, `resource.list`/`get`, `log.read`, `port.list`) and
+    change (`workload.scale`/`restart`, `rollout.undo`, `resource.delete`,
+    `resource.apply` after a `dry_run`, `port.forward`/`stop`,
+    `context.tag`, `resource.reveal`) is an action, so the CLI, MCP and the
+    app stay at parity. Friction C12–C14 in `docs/plans/capstan-friction.md`.

@@ -416,6 +416,57 @@ pub fn open_confirm_dialog(
     });
 }
 
+/// A dialog asking to confirm a change, showing its unified diff (a dry
+/// run's, say) under `message`: Cancel / `confirm`. Esc or a backdrop
+/// click cancels.
+pub fn open_diff_confirm_dialog(
+    title: SharedString,
+    message: SharedString,
+    diff: SharedString,
+    confirm: SharedString,
+    on_confirm: OnConfirm,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let on_confirm = on_confirm.clone();
+        dialog
+            .title(title.clone())
+            .w(px(720.))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        gpui::div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(message.clone()),
+                    )
+                    .child(crate::diff::diff_view("confirm-diff", &diff, px(360.), cx)),
+            )
+            .footer(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("diff-cancel")
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("diff-ok")
+                            .primary()
+                            .label(confirm.clone())
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                on_confirm(window, cx);
+                            }),
+                    ),
+            )
+    });
+}
+
 /// A multi-line JSON code editor state.
 pub fn json_editor<V: 'static>(
     value: impl Into<SharedString>,
