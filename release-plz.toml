@@ -223,6 +223,10 @@ sort_commits = "oldest"
 # Groups are ordered by the hidden numeric prefix.
 commit_parsers = [
   { message = "^chore: release v", skip = true },
+  # Other products in this repo (Quarry, Capstan, the notes example) ship
+  # under their own names later; their scoped commits stay out of
+  # Dispatcher's changelog even when they touch shared kernel crates.
+  { message = "^[a-z]+!?\\((quarry|capstan|notes|examples)\\)", skip = true },
   { message = "^feat", group = "<!-- 0 -->Added" },
   { message = "^fix", group = "<!-- 1 -->Fixed" },
   { message = "^perf", group = "<!-- 2 -->Performance" },
