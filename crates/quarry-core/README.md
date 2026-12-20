@@ -227,9 +227,19 @@ pointing it at any other branch asks.
    `classify::MYSQL_DANGEROUS_FUNCTIONS`: `SLEEP`, `BENCHMARK`,
    `LOAD_FILE`, `GET_LOCK`, `RELEASE_LOCK`, replication waits, MariaDB's
    `NEXTVAL`/`SETVAL`, `sys_exec`, ...) is unknown, so agents are asked
-   every time. On MySQL, `SELECT ... INTO OUTFILE/DUMPFILE/@var`, `LOAD
-   DATA`, `SET GLOBAL`, `KILL`, `DO`, `LOCK TABLES` and the like are
-   unknown too.
+   every time. So is whatever reaches the database server's files,
+   programs or other servers, or hands out privileges, since a session
+   grant for writes or DDL must never cover it: `COPY ... TO/FROM PROGRAM`
+   (a shell command on the server) and `COPY` to or from a server file
+   (`COPY ... FROM STDIN`/`TO STDOUT` stay writes), `CREATE EXTENSION`,
+   foreign servers, tables and wrappers, functions in C or an untrusted
+   language (`plpython3u`, ...), roles and users, `ALTER SYSTEM`.
+   `EXPLAIN (ANALYZE)` of a write counts as that write. On MySQL, `SELECT
+   ... INTO OUTFILE/DUMPFILE/@var`, `LOAD DATA [LOCAL] INFILE`, tables with
+   `CONNECTION`, `ENGINE=FEDERATED|CONNECT` or `DATA/INDEX DIRECTORY`, `SET
+   GLOBAL`, `KILL`, `DO`, `LOCK TABLES` and the like are unknown too; on
+   DuckDB, `COPY`, `ATTACH`, `INSTALL`/`LOAD`, secrets and tables named by
+   a path.
 2. **Read-only execution** (`engine/`). Reads run in a read-only
    transaction on a read-only session (Postgres, MySQL), on a file
    opened read-only with `PRAGMA query_only` (SQLite) or opened

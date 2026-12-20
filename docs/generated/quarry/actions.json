@@ -2184,7 +2184,7 @@
               },
               {
                 "const": "write",
-                "description": "Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`,\ndata-modifying CTEs, `SELECT ... FOR UPDATE`.",
+                "description": "Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY ... FROM\nSTDIN`/`TO STDOUT`, data-modifying CTEs, `SELECT ... FOR UPDATE`.",
                 "type": "string"
               },
               {
@@ -2194,7 +2194,7 @@
               },
               {
                 "const": "unknown",
-                "description": "Anything else, or SQL that doesn't parse: transactions, `SET`,\n`GRANT`, `CALL`, `VACUUM`, ...",
+                "description": "Anything else, or SQL that doesn't parse: transactions, `SET`,\n`GRANT`, `CALL`, `VACUUM`, ... Also what reaches the database\nserver's files, programs or other servers, or hands out privileges:\n`COPY` to or from a file or `PROGRAM`, `LOAD DATA`, `CREATE\nEXTENSION`, foreign servers and tables, functions in C or an\nuntrusted language, roles and users.",
                 "type": "string"
               }
             ]
@@ -2424,7 +2424,7 @@
               },
               {
                 "const": "write",
-                "description": "Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`,\ndata-modifying CTEs, `SELECT ... FOR UPDATE`.",
+                "description": "Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY ... FROM\nSTDIN`/`TO STDOUT`, data-modifying CTEs, `SELECT ... FOR UPDATE`.",
                 "type": "string"
               },
               {
@@ -2434,7 +2434,7 @@
               },
               {
                 "const": "unknown",
-                "description": "Anything else, or SQL that doesn't parse: transactions, `SET`,\n`GRANT`, `CALL`, `VACUUM`, ...",
+                "description": "Anything else, or SQL that doesn't parse: transactions, `SET`,\n`GRANT`, `CALL`, `VACUUM`, ... Also what reaches the database\nserver's files, programs or other servers, or hands out privileges:\n`COPY` to or from a file or `PROGRAM`, `LOAD DATA`, `CREATE\nEXTENSION`, foreign servers and tables, functions in C or an\nuntrusted language, roles and users.",
                 "type": "string"
               }
             ]

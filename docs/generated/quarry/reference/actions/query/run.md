@@ -41,7 +41,7 @@ quarry call query.run --input '{"connection":"<connection>"}'
 | --- | --- |
 | `connection`<br><span class="wl-type">string, required</span> |  |
 | `elapsed_ms`<br><span class="wl-type">integer, required</span> |  |
-| `kind`<br><span class="wl-type">"read" &#124; "write" &#124; "ddl" &#124; "unknown", required</span> | The script's classification: `read`, `write`, `ddl` or `unknown`. `"read"`: Only reads data: `SELECT`, `SHOW`, `EXPLAIN` (without `ANALYZE`), a `PRAGMA` without a value. `"write"`: Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, data-modifying CTEs, `SELECT ... FOR UPDATE`. `"ddl"`: Changes the schema: `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, ... `"unknown"`: Anything else, or SQL that doesn't parse: transactions, `SET`, `GRANT`, `CALL`, `VACUUM`, ... |
+| `kind`<br><span class="wl-type">"read" &#124; "write" &#124; "ddl" &#124; "unknown", required</span> | The script's classification: `read`, `write`, `ddl` or `unknown`. `"read"`: Only reads data: `SELECT`, `SHOW`, `EXPLAIN` (without `ANALYZE`), a `PRAGMA` without a value. `"write"`: Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY ... FROM STDIN`/`TO STDOUT`, data-modifying CTEs, `SELECT ... FOR UPDATE`. `"ddl"`: Changes the schema: `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, ... `"unknown"`: Anything else, or SQL that doesn't parse: transactions, `SET`, `GRANT`, `CALL`, `VACUUM`, ... Also what reaches the database server's files, programs or other servers, or hands out privileges: `COPY` to or from a file or `PROGRAM`, `LOAD DATA`, `CREATE EXTENSION`, foreign servers and tables, functions in C or an untrusted language, roles and users. |
 | `read_only`<br><span class="wl-type">boolean, required</span> | Whether it ran on a read-only connection. |
 | `result_sets`<br><span class="wl-type">object[], required</span> |  |
 | `result_sets[].columns`<br><span class="wl-type">object[], required</span> |  |
@@ -143,7 +143,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
         },
         {
           "const": "write",
-          "description": "Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`,\ndata-modifying CTEs, `SELECT ... FOR UPDATE`.",
+          "description": "Changes rows: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY ... FROM\nSTDIN`/`TO STDOUT`, data-modifying CTEs, `SELECT ... FOR UPDATE`.",
           "type": "string"
         },
         {
@@ -153,7 +153,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
         },
         {
           "const": "unknown",
-          "description": "Anything else, or SQL that doesn't parse: transactions, `SET`,\n`GRANT`, `CALL`, `VACUUM`, ...",
+          "description": "Anything else, or SQL that doesn't parse: transactions, `SET`,\n`GRANT`, `CALL`, `VACUUM`, ... Also what reaches the database\nserver's files, programs or other servers, or hands out privileges:\n`COPY` to or from a file or `PROGRAM`, `LOAD DATA`, `CREATE\nEXTENSION`, foreign servers and tables, functions in C or an\nuntrusted language, roles and users.",
           "type": "string"
         }
       ]
