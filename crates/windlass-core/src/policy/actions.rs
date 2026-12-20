@@ -90,8 +90,9 @@ pub struct ListRulesOutput {
     /// The user's policy file, if this policy reads one (it may not exist).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_file: Option<String>,
-    /// Why the user's file was refused, if it was (its previous rules, or
-    /// none, apply).
+    /// Why the user's file can't be used, if it can't: while it is invalid,
+    /// `rules` lists in its place `user:invalid-file`, which asks for
+    /// everything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Every rule, in the order they are checked: fixed, the user's,

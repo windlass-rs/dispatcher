@@ -274,7 +274,7 @@ fn add_and_remove_keep_comments_and_make_up_ids() {
 }
 
 #[test]
-fn the_users_file_reloads_and_a_broken_one_keeps_the_last_good_rules() {
+fn the_users_file_reloads_and_a_broken_one_asks_for_everything() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("policy.toml");
     let engine = engine().with_file(&path);
@@ -289,18 +289,149 @@ fn the_users_file_reloads_and_a_broken_one_keeps_the_last_good_rules() {
         engine.settings().timeout,
         Some(std::time::Duration::from_secs(120))
     );
+    // A file that was valid and then broke doesn't keep its old rules.
     std::fs::write(
         &path,
         "[[rule]]\ncaller = \"robot\"\ndecision = \"allow\"\n",
     )
     .unwrap();
-    assert_eq!(engine.user_rules().len(), 1);
+    let rules = engine.user_rules();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].reference(), "user:invalid-file");
+    assert_eq!(rules[0].decision(), RuleDecision::Ask);
+    assert_eq!(engine.settings(), PolicySettings::default());
     assert!(
         engine
             .load_error()
             .unwrap()
             .starts_with("rule 1: invalid caller \"robot\"")
     );
+}
+
+/// A deny rule and a syntax error: the error must not drop the deny.
+const BROKEN: &str = "[[rule]]\nid = \"no-held\"\ntag = \"held\"\ndecision = \"deny\"\n[[rule\n";
+
+#[test]
+fn an_invalid_users_file_at_startup_asks_agents_for_everything() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("policy.toml");
+    std::fs::write(&path, BROKEN).unwrap();
+    let engine = engine().with_file(&path);
+    let error = engine.load_error().expect("the file is invalid");
+    let held = tagged(&["held"]);
+    for caller in [
+        agent(),
+        Caller::Mcp {
+            client: "cursor".into(),
+        },
+        Caller::AgentCli {
+            harness: "codex".into(),
+        },
+        // Another app calling through the mesh.
+        Caller::Mcp {
+            client: "app:quarry".into(),
+        },
+    ] {
+        // Reads the built-in rules would allow, and what the user's rule
+        // would have denied: both ask, saying why.
+        for (action, effect, target) in [
+            ("item.get", SideEffect::Read, None),
+            ("item.get", SideEffect::Read, Some(&held)),
+            ("item.delete", SideEffect::Write, None),
+        ] {
+            let e = engine.evaluate(&subject(&caller, action, effect, target), None);
+            assert_eq!(e.decision, RuleDecision::Ask, "{caller:?} {action}");
+            assert_eq!(e.rule, "user:invalid-file");
+            assert_eq!(e.source, RuleSource::User);
+            assert!(
+                e.reason.starts_with(
+                    "your policy file is invalid, so agents are asked for everything until you \
+                     fix it: "
+                ),
+                "{}",
+                e.reason
+            );
+            assert!(!e.reason.contains('\n'), "{}", e.reason);
+            assert!(e.reason.contains("expected"), "{}", e.reason);
+            assert!(error.contains('\n'), "a TOML error has an excerpt: {error}");
+        }
+        // Fixed rules still come first: their denials stay denials.
+        let e = engine.evaluate(
+            &subject(&caller, "secret.set", SideEffect::Write, None),
+            None,
+        );
+        assert_eq!(e.decision, RuleDecision::Deny);
+        assert_eq!(e.rule, "fixed:secrets");
+        // Listings hide everything until it's fixed.
+        assert!(!engine.allows(&caller, "item.get", SideEffect::Read, None));
+    }
+    // The user's own clients are unaffected.
+    for caller in [
+        Caller::Ui { client: "w".into() },
+        Caller::Cli { client: "c".into() },
+    ] {
+        let e = engine.evaluate(
+            &subject(&caller, "item.delete", SideEffect::Write, Some(&held)),
+            None,
+        );
+        assert_eq!(e.decision, RuleDecision::Allow);
+        assert_eq!(e.rule, "fixed:your-clients");
+        assert!(engine.allows(&caller, "item.get", SideEffect::Read, Some(&held)));
+    }
+}
+
+#[test]
+fn fixing_the_users_file_brings_its_rules_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("policy.toml");
+    let good = "[[rule]]\nid = \"no-held\"\ntag = \"held\"\ndecision = \"deny\"\n";
+    std::fs::write(&path, good).unwrap();
+    let engine = engine().with_file(&path);
+    let a = agent();
+    let held = tagged(&["held"]);
+    let read = |t| engine.evaluate(&subject(&a, "item.get", SideEffect::Read, t), None);
+    assert_eq!(read(Some(&held)).rule, "user:no-held");
+    assert_eq!(read(None).decision, RuleDecision::Allow);
+    // Broken: everything asks, the deny included.
+    std::fs::write(&path, BROKEN).unwrap();
+    assert_eq!(read(Some(&held)).rule, "user:invalid-file");
+    assert_eq!(read(Some(&held)).decision, RuleDecision::Ask);
+    assert_eq!(read(None).decision, RuleDecision::Ask);
+    // Fixed: the rules are back.
+    std::fs::write(&path, format!("{good}# fixed\n")).unwrap();
+    assert!(engine.load_error().is_none());
+    assert_eq!(read(Some(&held)).decision, RuleDecision::Deny);
+    assert_eq!(read(None).decision, RuleDecision::Allow);
+    assert!(engine.allows(&a, "item.get", SideEffect::Read, None));
+    // Removed: no user rules, and no error.
+    std::fs::remove_file(&path).unwrap();
+    assert!(engine.load_error().is_none());
+    assert!(engine.user_rules().is_empty());
+    assert_eq!(read(Some(&held)).rule, "builtin:reads");
+}
+
+#[test]
+fn a_missing_users_file_is_no_rules_and_no_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine().with_file(dir.path().join("policy.toml"));
+    assert!(engine.load_error().is_none());
+    assert!(engine.user_rules().is_empty());
+    let a = agent();
+    let e = engine.evaluate(&subject(&a, "item.get", SideEffect::Read, None), None);
+    assert_eq!(e.rule, "builtin:reads");
+}
+
+#[test]
+fn a_users_rule_named_invalid_file_is_an_ordinary_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("policy.toml");
+    std::fs::write(
+        &path,
+        "[[rule]]\nid = \"invalid-file\"\ndecision = \"ask\"\n",
+    )
+    .unwrap();
+    let engine = engine().with_file(&path);
+    assert!(engine.allows(&agent(), "item.get", SideEffect::Read, None));
 }
 
 fn tagged(tags: &[&str]) -> Tagged {
@@ -531,5 +662,72 @@ mod adapter {
         )
         .unwrap_err();
         assert!(err.message.contains("invalid caller"), "{err}");
+    }
+
+    #[test]
+    fn an_invalid_users_file_is_loud_in_policy_rules_tests_and_prompts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("policy.toml");
+        std::fs::write(&path, super::BROKEN).unwrap();
+        let engine = super::engine().with_file(&path);
+        let error = engine.load_error().unwrap();
+        let policy = EnginePolicy::new(engine).resolve(&["item.get"], ResolveFn(resolve));
+        let mut builder = Registry::<TestApp>::builder().policy(policy);
+        builder.register(Item).unwrap();
+        register_policy_actions::<TestApp, TagRule>(&mut builder).unwrap();
+        let reg = builder.build();
+        let user = Caller::Cli { client: "c".into() };
+
+        let rules = call(&reg, user.clone(), "policy.rules", json!({})).unwrap();
+        assert_eq!(rules["error"], json!(error));
+        let listed: Vec<&str> = rules["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["rule"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "fixed:secrets",
+                "user:invalid-file",
+                "builtin:reads",
+                "builtin:ask"
+            ]
+        );
+        assert_eq!(rules["rules"][1]["decision"], "ask");
+        let reason = rules["rules"][1]["note"].as_str().unwrap().to_owned();
+        assert!(
+            reason.starts_with(
+                "your policy file is invalid, so agents are asked for everything until you fix \
+                 it: invalid policy file: TOML parse error at line "
+            ),
+            "{reason}"
+        );
+
+        let test = call(
+            &reg,
+            user.clone(),
+            "policy.test",
+            json!({ "caller": "mcp:x", "action": "item.get", "input": { "tags": ["held"] } }),
+        )
+        .unwrap();
+        assert_eq!(test["decision"], "ask");
+        assert_eq!(test["rule"], "user:invalid-file");
+        assert_eq!(test["reason"], json!(reason));
+
+        // The approval prompt carries the reason.
+        let spec = reg.spec("item.get").unwrap();
+        let policy = reg.services().get::<EnginePolicy<TagRule>>().unwrap();
+        let v = policy.verdict(
+            &agent(),
+            &spec,
+            TargetCheck::Resolved(ApprovalTarget::new("item", tagged(&["held"]))),
+        );
+        let context = v.decision.into_ask().unwrap().context.unwrap();
+        assert_eq!(context.rule, "user:invalid-file");
+        assert!(context.reason.starts_with("your policy file is invalid"));
+        // The user's own call runs.
+        assert!(call(&reg, user, "item.get", json!({ "tags": ["held"] })).is_ok());
     }
 }
