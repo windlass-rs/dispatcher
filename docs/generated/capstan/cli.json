@@ -539,22 +539,6 @@
           "value_names": [
             "FILE"
           ]
-        },
-        {
-          "defaults": [],
-          "env": null,
-          "global": false,
-          "help": null,
-          "id": "force",
-          "long": "force",
-          "long_help": null,
-          "multiple": false,
-          "positional": false,
-          "possible_values": [],
-          "required": false,
-          "short": null,
-          "takes_value": false,
-          "value_names": []
         }
       ],
       "long_about": null,
@@ -563,7 +547,7 @@
       "subcommands": []
     },
     {
-      "about": "Server-side apply a manifest (agents: asks you, with the diff)",
+      "about": "Server-side apply a manifest, taking over fields kubectl or Helm own (agents: asks you, with the diff)",
       "after_help": "Examples:\n  capstan apply -f deploy.yaml --dry-run\n  capstan apply -f deploy.yaml",
       "args": [
         {
@@ -591,22 +575,6 @@
           "help": "Only show the diff",
           "id": "dry_run",
           "long": "dry-run",
-          "long_help": null,
-          "multiple": false,
-          "positional": false,
-          "possible_values": [],
-          "required": false,
-          "short": null,
-          "takes_value": false,
-          "value_names": []
-        },
-        {
-          "defaults": [],
-          "env": null,
-          "global": false,
-          "help": "Take over fields another manager owns",
-          "id": "force",
-          "long": "force",
           "long_help": null,
           "multiple": false,
           "positional": false,

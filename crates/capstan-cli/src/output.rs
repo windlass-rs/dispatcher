@@ -211,7 +211,13 @@ pub fn print(action: &str, out: &Value) {
             }
         }
         "port.forward" => {
-            println!("{}", s(&out["url"]));
+            // The URL for HTTP, else the address (a database's client takes it).
+            let url = s(&out["url"]);
+            if url.starts_with("http") {
+                println!("{url}");
+            } else {
+                println!("{}", s(&out["address"]));
+            }
             let again = if out["reused"] == true {
                 " (already running)"
             } else {
@@ -238,7 +244,11 @@ pub fn print(action: &str, out: &Value) {
                     s(&f["context"]),
                     s(&f["namespace"]),
                     format!("{}:{}", s(&f["target"]), s(&f["port"])),
-                    s(&f["url"]),
+                    if s(&f["url"]).starts_with("http") {
+                        s(&f["url"])
+                    } else {
+                        s(&f["address"])
+                    },
                     s(&f["connections"]),
                     s(&f["started_by"]),
                     f.get("stopped")

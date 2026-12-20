@@ -10,7 +10,10 @@
 //! that imports `gpui-component`.
 
 pub mod grid;
+mod split;
 mod theme;
+
+pub use split::inspector_split;
 
 use std::{cell::Cell, rc::Rc};
 

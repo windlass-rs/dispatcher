@@ -15,7 +15,9 @@ sidebar:
 
 ## Details
 
-A real apply (field manager capstan) asks the user, showing that diff; on a prod context it asks every time, and protected namespaces (kube-system...) are refused.
+- A real apply (field manager capstan) asks the user, showing that diff; on a prod context it asks every time, and protected namespaces (kube-system...) are refused.
+- Fields another manager owns (kubectl, Helm) are taken over, like `kubectl apply --server-side --force-conflicts`, and listed in `objects[].takes_over` and the summary.
+- It applies only the change that was previewed: if the objects changed since, it fails with a conflict.
 
 ## Example
 
@@ -29,7 +31,6 @@ capstan call resource.apply --input '{"context":"<context>","manifest":"<manifes
 | --- | --- |
 | `context`<br><span class="wl-type">string, required</span> | The kubeconfig context (`capstan contexts` lists them). Always named: there is no default context. |
 | `dry_run`<br><span class="wl-type">boolean</span> | Only a server-side dry run: returns the diff, changes nothing, needs no approval. Do this first. Default: `false`. |
-| `force`<br><span class="wl-type">boolean</span> | Take over fields another manager owns (server-side apply conflicts). Default: `false`. |
 | `manifest`<br><span class="wl-type">string, required</span> | YAML (one or more `---` documents) or JSON. Objects without a namespace go to `namespace`. |
 | `namespace`<br><span class="wl-type">string (nullable)</span> | The namespace. Default: the context's, else `default`. |
 
@@ -47,6 +48,9 @@ capstan call resource.apply --input '{"context":"<context>","manifest":"<manifes
 | `objects[].namespace`<br><span class="wl-type">string (nullable)</span> |  |
 | `objects[].operation`<br><span class="wl-type">"create" &#124; "update" &#124; "unchanged", required</span> | What applying an object does. |
 | `objects[].removed`<br><span class="wl-type">integer, required</span> |  |
+| `objects[].takes_over`<br><span class="wl-type">object[]</span> | Fields this apply takes over from other field managers (the server-side apply conflicts it forces; see `resource.apply`). |
+| `objects[].takes_over[].fields`<br><span class="wl-type">string[], required</span> | `.data.feature_x`, `.spec.replicas`. |
+| `objects[].takes_over[].manager`<br><span class="wl-type">string, required</span> | Who owned them: `kubectl-create`, `kubectl-client-side-apply`, `helm`, a controller... |
 | `summary`<br><span class="wl-type">string, required</span> | `create deployment/api: +30 −0 lines`. |
 
 ## JSON Schemas
@@ -68,11 +72,6 @@ The exact schemas the registry validates against. Agents and MCP clients see the
     "dry_run": {
       "default": false,
       "description": "Only a server-side dry run: returns the diff, changes nothing, needs\nno approval. Do this first.",
-      "type": "boolean"
-    },
-    "force": {
-      "default": false,
-      "description": "Take over fields another manager owns (server-side apply conflicts).",
       "type": "boolean"
     },
     "manifest": {
@@ -151,6 +150,31 @@ The exact schemas the registry validates against. Agents and MCP clients see the
             "format": "uint",
             "minimum": 0,
             "type": "integer"
+          },
+          "takes_over": {
+            "description": "Fields this apply takes over from other field managers (the\nserver-side apply conflicts it forces; see `resource.apply`).",
+            "items": {
+              "description": "Fields of an object another field manager owned, which an apply takes\nover (`kubectl apply --server-side --force-conflicts`).",
+              "properties": {
+                "fields": {
+                  "description": "`.data.feature_x`, `.spec.replicas`.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "manager": {
+                  "description": "Who owned them: `kubectl-create`, `kubectl-client-side-apply`,\n`helm`, a controller...",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "manager",
+                "fields"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [

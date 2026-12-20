@@ -795,7 +795,24 @@ impl CapstanApp {
             .forwards
             .iter()
             .map(|f| {
-                let (open_url, stop_id) = (f.url.clone(), f.id.clone());
+                let (shown, stop_id) = (f.shown().to_owned(), f.id.clone());
+                // A browser only for ports that look like HTTP; a database's
+                // address is copied for its client.
+                let action = if f.is_http() {
+                    let url = f.url.clone();
+                    Button::new(SharedString::from(format!("open-{}", f.id)))
+                        .xsmall()
+                        .label("Open in browser")
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                } else {
+                    let address = f.address.clone();
+                    Button::new(SharedString::from(format!("copy-{}", f.id)))
+                        .xsmall()
+                        .label("Copy address")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.clone()));
+                        })
+                };
                 let mut notes = vec![
                     format!("{}/{}", f.context, f.namespace),
                     format!("pod {} port {}", f.pod, f.pod_port),
@@ -828,9 +845,7 @@ impl CapstanApp {
                                     .gap_2()
                                     .text_sm()
                                     .child(
-                                        div()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child(f.url.clone()),
+                                        div().font_weight(gpui::FontWeight::SEMIBOLD).child(shown),
                                     )
                                     .child(format!("→ {} port {}", f.target, f.port))
                                     .when(f.prod, |el| {
@@ -845,12 +860,7 @@ impl CapstanApp {
                                     .child(notes.join(" · ")),
                             ),
                     )
-                    .child(
-                        Button::new(SharedString::from(format!("open-{}", f.id)))
-                            .xsmall()
-                            .label("Open in browser")
-                            .on_click(move |_, _, cx| cx.open_url(&open_url)),
-                    )
+                    .child(action)
                     .child(
                         Button::new(SharedString::from(format!("stop-{}", f.id)))
                             .xsmall()

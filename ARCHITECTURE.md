@@ -2343,7 +2343,45 @@ unchanged; anything else is an environment's `[network]` table, and
     Dispatcher's and Quarry's cards, and their app tests, are unchanged;
     and `ui::open_diff_confirm_dialog` is
     the confirm dialog with a diff under its message. The text is the
-    app's own, masked by it: the view computes and unmasks nothing.
+    app's own, masked by it: the view computes and unmasks nothing. Its
+    lines wear the soft danger/success fills (`diff::diff_view` keeps its
+    signature).
+  - Content components (UI overhaul, step 2a): every app's pages are built
+    from the same pieces, drawn in plain GPUI from the tokens (only icons
+    and the resizable split come from gpui-component, through `ui`), so a
+    widget-library release can't restyle them:
+    - `table`: `TableState` (an entity; `Column`, `Row`, `Cell`,
+      `TableEvent::Select`), the list table: content-sized columns within
+      min/max with one flexible column, a 34 px mono uppercase header that
+      never truncates, 40 px rows on soft hairlines, hover and selection on
+      `RAISED`, numeric columns right-aligned, header-click sorting (natural
+      order, or a cell's `sort_key`), a filter, a virtualized body that
+      fills its parent, and an `EmptyState`/`LoadingState`/`ErrorState` in
+      place of rows. The ordering and sizing are pure (`sort_order`,
+      `natural_cmp`, `column_widths`). `grid` stays the query-result grid
+      (cell selection, TSV/JSON copies); it lost its stripes and wears the
+      mono captions.
+    - `empty`: `EmptyState` (icon, one sentence, one action), `LoadingState`
+      (three breathing dots, a caption), `ErrorState` (the error, Retry).
+    - `page`: `PageHeader` (22 px title, mono subtitle, right-side slot).
+    - `inspector`: `Inspector` (kind caption, name, state chip, action row,
+      `Tabs` with the accent underline, scrolling body) and `Facts` (the
+      key/value list); `ui::inspector_split` puts it right of the page,
+      resizable from 320 to 760 px.
+    - `code`: `CodeView`, read-only Geist Mono 12/20 with the `SYNTAX_*`
+      colors, optional line numbers, a copy button, and `CodeView::diff`.
+      Its highlighting is a small line tokenizer (`code::tokenize`: JSON,
+      YAML, SQL, plain): four colors don't need gpui-component's
+      tree-sitter highlighter and its theme plumbing.
+    - `chip` (`Tone`, `prod_chip` always danger red, `tag`, `state_chip`,
+      `count`, `kbd`, `kbd_on_accent`, `status_dot`), `button` (`primary_button`,
+      `secondary_button`, `danger_button` as a danger outline,
+      `ghost_button`), `nav` (`Nav`/`NavGroup`/`NavItem`: mono group
+      captions, icon + label + mono count, accent count for attention,
+      30 px items, optional folding) and `caption` (`section_label`, the
+      one mono uppercase label every pane uses).
+    - `examples/gallery.rs` (`cargo run -p windlass-ui --example gallery`)
+      shows them all in an app-shaped window with fake data.
   - Stayed in the app: requests, responses, environments, the sidebar, the
     browser bridge, the agent panel and Dispatcher's Settings window. The
     theme is the shell's (`windlass_ui::theme`); apps keep no colors of

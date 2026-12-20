@@ -1,6 +1,6 @@
 ---
 title: "port.forward"
-description: "Forward Port: Forwards a local port on 127.0.0.1 to a pod, a Service (svc/api) or a workload, and returns its URL; it keeps running (in the daemon) until port.stop, its pod goes away, or 30 minutes without a connection."
+description: "Forward Port: Forwards a local port on 127.0.0.1 to a pod, a Service (svc/api) or a workload, and returns its address (and url: http:// when the port looks like HTTP, else tcp://); it keeps running (in the daemon) until port.stop, its pod goes away, or 30 minutes without a connection."
 editUrl: false
 sidebar:
   label: "port.forward"
@@ -11,7 +11,7 @@ sidebar:
 
 **Side effect: `external`.** Leaves the machine or the app: network, other processes, devices.
 
-**Forward Port.** Forwards a local port on 127.0.0.1 to a pod, a Service (`svc/api`) or a workload, and returns its URL; it keeps running (in the daemon) until `port.stop`, its pod goes away, or 30 minutes without a connection.
+**Forward Port.** Forwards a local port on 127.0.0.1 to a pod, a Service (`svc/api`) or a workload, and returns its address (and `url`: `http://` when the port looks like HTTP, else `tcp://`); it keeps running (in the daemon) until `port.stop`, its pod goes away, or 30 minutes without a connection.
 
 ## Details
 
@@ -59,7 +59,7 @@ capstan call port.forward --input '{"context":"<context>","name":"<name>"}'
 | `stopped`<br><span class="wl-type">string (nullable)</span> | Why it stopped; absent while it runs. |
 | `stopped_ms`<br><span class="wl-type">integer (nullable)</span> |  |
 | `target`<br><span class="wl-type">string, required</span> | What was asked for: `service/api`, `deployment/api`, `pod/api-7d9f`. |
-| `url`<br><span class="wl-type">string, required</span> | `http://127.0.0.1:54321`. |
+| `url`<br><span class="wl-type">string, required</span> | `http://127.0.0.1:54321` (or `https://`) when the port looks like HTTP (its name or appProtocol says so, or a well-known HTTP port), else `tcp://127.0.0.1:54321`: connect to `address`. |
 
 ## JSON Schemas
 
@@ -247,7 +247,7 @@ The exact schemas the registry validates against. Agents and MCP clients see the
       "type": "string"
     },
     "url": {
-      "description": "`http://127.0.0.1:54321`.",
+      "description": "`http://127.0.0.1:54321` (or `https://`) when the port looks like\nHTTP (its name or appProtocol says so, or a well-known HTTP port),\nelse `tcp://127.0.0.1:54321`: connect to `address`.",
       "type": "string"
     }
   },

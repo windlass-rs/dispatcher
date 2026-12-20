@@ -40,7 +40,7 @@ use windlass_core::{
 
 use crate::{
     ActionClient,
-    kbd::{kbd, kbd_on_accent},
+    chip::{kbd, kbd_on_accent},
     theme::{self, TextScale as _},
     ui::{self, Button, ButtonVariants as _, Disableable as _, Input, InputState, Sizable as _},
 };

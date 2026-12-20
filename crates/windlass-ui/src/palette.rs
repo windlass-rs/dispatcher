@@ -27,7 +27,7 @@ use serde_json::{Map, Value};
 use windlass_core::{action::ActionSpec, text::effect_word};
 
 use crate::{
-    kbd::kbd,
+    chip::kbd,
     theme::{self, TextScale as _},
     ui::{self, Command, CommandItem, CommandState, Sizable as _},
 };

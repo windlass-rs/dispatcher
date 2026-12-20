@@ -30,7 +30,7 @@ use gpui::{
 };
 
 use crate::{
-    kbd::kbd,
+    chip::kbd,
     theme::{self, TextScale as _},
     ui::{self, IconName, Sizable as _},
 };

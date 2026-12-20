@@ -61,12 +61,36 @@ gated and tested against a fake API and a real (kind) cluster.
   dropped, `events`), `log.read` (pod or `kind/name` of a workload, `tail`,
   `since`, `previous`, `grep`; bounded), `event.list`, `resource.diff`
   (server-side dry-run apply, unified diff). Changes: `resource.apply`
-  (server-side apply, field manager `capstan`; `dry_run` returns the diff),
+  (server-side apply, field manager `capstan`; `dry_run` returns the diff;
+  see "Fields other managers own" below),
   `resource.delete` (by name or selector), `workload.scale`,
   `workload.restart`, `rollout.undo` (Deployments: the previous or a chosen
   ReplicaSet revision, restored with a replace). User-only:
   `resource.reveal` (the brief's `secret.reveal`; `secret.*` is the
   kernel's) and `context.tag`.
+- **Fields other managers own.** Most real objects were made by `kubectl
+  create`/`kubectl apply` or Helm, so their fields belong to another field
+  manager, and a plain server-side apply that changes one fails with a
+  conflict (`Apply failed with 1 conflict: conflict with "kubectl-create"
+  using v1: .data.feature_x`). Capstan takes such fields over, as `kubectl
+  apply --server-side --force-conflicts` does (and as client-side `kubectl
+  apply`, the default most people use, silently does): an apply or dry run
+  that conflicts is sent again with `force`, and the fields it takes over
+  are listed (`objects[].takes_over`: manager and fields) and named in the
+  summary (`update configmap/web-config: +1 −1 lines; takes over
+  .data.feature_x of configmap/web-config from kubectl-create`). Why not
+  refuse, as kubectl's server-side apply does without the flag: the
+  approval card is the consent, it shows the real diff and the takeover,
+  and refusing would leave agents (and the user) unable to change any
+  object kubectl or Helm made; a client-side diff would show something
+  other than what the server applies. A takeover of a field a controller
+  keeps writing (an HPA's `.spec.replicas`) is visible on the card before
+  anyone allows it. What is applied is what was previewed: the handler
+  dry-runs again, refuses with a conflict ("dry-run and apply again") if
+  the change (summary, takeovers and changed lines) differs from the one
+  the policy previewed and the user approved, and applies with the
+  resourceVersions it just diffed as preconditions. There is no `force`
+  input any more.
 - **Secrets never reach the model.** Masked at the action boundary for
   every caller: a Secret's `data`/`stringData` values, kubectl's
   `last-applied-configuration` annotation on every object, literal env
@@ -105,8 +129,9 @@ gated and tested against a fake API and a real (kind) cluster.
   `revision 2 → 1, images api:1.1 → api:1.0`, `3 objects (...)`); for
   `resource.apply`, the masked diff as `detail`, which `approvals watch`
   prints under the prompt (a kernel addition). Handlers get the target back
-  and refuse to run if the context was repointed meanwhile, or a selector
-  now matches more than was approved.
+  and refuse to run if the context was repointed meanwhile, a selector
+  now matches more than was approved, or an apply would now change
+  something other than the previewed diff.
 - **Surfaces.** `capstan contexts|get|describe|logs|events|diff|apply|
   delete|scale|restart|undo|tag|reveal` plus the kernel's standard
   commands (`daemon`, `approvals` with `--all-apps`, `mcp`, `mcp config`,
@@ -178,7 +203,11 @@ first five minutes.
   first, mapped through `targetPort`, by number or by the pod's port name,
   to one of its running pods) or a workload. The output is the forward's
   record (`ForwardInfo`: id, context, namespace, target, port, pod,
-  pod_port, local_port, `address`, `url`, prod, started_by, connections,
+  pod_port, local_port, `address`, `url` (`http://` or `https://` only
+  when the port looks like HTTP: the Service port's name or appProtocol or
+  the container port's name says so, or a well-known number such as 80,
+  443, 3000, 8080; a name like `postgres` or `grpc` says it isn't;
+  otherwise `tcp://`), prod, started_by, connections,
   active, last_used, last_error, idle_timeout) plus `reused` and a `note`
   saying how it ends. Asking again for the same target and port returns
   the running forward (`reused: true`), so agents don't pile them up. At
@@ -295,9 +324,10 @@ Branch `capstan/app` (C3-A). `crates/capstan-app`, binary `capstan-app`
   `dry_run`) shows the summary and the server-side diff, and "Apply…" is
   enabled only for the manifest that was dry-run; it confirms with the
   same diff (`ui::open_diff_confirm_dialog`) and applies.
-- **Port forwards** (⌘3): `port.list`'s forwards (URL, target, pod and
-  port, who started it, connections, last error, prod badge) with "Open in
-  browser" and Stop (`port.stop`). They run in the daemon, so they outlive
+- **Port forwards** (⌘3): `port.list`'s forwards (URL, or `127.0.0.1:PORT`
+  for a port that doesn't look like HTTP; target, pod and port, who
+  started it, connections, last error, prod badge) with "Open in browser"
+  (HTTP only, else "Copy address") and Stop (`port.stop`). They run in the daemon, so they outlive
   the window.
 - **Approvals.** The shell's stack with `CapstanPresenter`: the context
   (and cluster host; PROD emphasized, with its reason), acting user,
@@ -361,8 +391,8 @@ kubeconfig's current context as the default, and it is always printed.
 | `resource.list` | Read | list any kind (namespaced or not) with selectors; compact table output (name, status, age, key columns), not full YAML |
 | `resource.get` | Read | one object as YAML or JSON with `managedFields` stripped; `events: true` adds its events and `related: true` its owned pods; **Secret `data` is always masked** |
 | `log.read` | Read | logs for a pod, container or workload (all its pods): `tail`, `since`, `grep`, `previous`; a bounded snapshot, never an endless stream to agents |
-| `resource.diff` | Read | server-side dry-run apply, returning a diff against the live object |
-| `resource.apply` | Write | server-side apply (field manager `capstan`); the approval card shows the diff |
+| `resource.diff` | Read | server-side dry-run apply, returning a diff against the live object (and the fields it would take over from other managers) |
+| `resource.apply` | Write | server-side apply (field manager `capstan`, taking over fields kubectl or Helm own); the approval card shows the diff and the takeover |
 | `resource.delete` | Write | delete by name or selector; the target includes the count of matched objects |
 | `workload.scale` | Write | Deployment/StatefulSet replicas, from → to |
 | `workload.restart` | Write | rollout restart |
