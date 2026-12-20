@@ -38,3 +38,5 @@ pub use store::{FsStore, WorkspaceStore};
 pub use workspace::{
     Diagnostic, NewWorkspace, Revision, Severity, TreeNode, Workspace, find_root, run_order,
 };
+
+// CI timing test (throwaway PR, not for merge).
