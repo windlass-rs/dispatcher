@@ -5,3 +5,4 @@
 .dispatcher/
 # Agent worktrees
 .claude/worktrees/
+crates/capstan-core/tests/policy_table.actual.txt
