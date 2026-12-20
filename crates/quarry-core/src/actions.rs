@@ -234,9 +234,10 @@ async fn connect(
     // Agents' writes are sandboxed like reads (DuckDB: no files, URLs or
     // extensions outside the database).
     let sandboxed = read_only || cx.caller().is_agent();
+    let server = through_capstan(cx, connection).await?;
     engine::connect_sandboxed(
         workspace,
-        connection,
+        server.as_ref().unwrap_or(connection),
         password.as_ref(),
         read_only,
         sandboxed,
@@ -244,6 +245,46 @@ async fn connect(
     )
     .await
     .map_err(engine_error)
+}
+
+/// For a connection through Capstan (`via`): the same connection pointed
+/// at a forward to its service, from Capstan ([`crate::capstan`]). The
+/// password and the policy stay the original connection's: bound to the
+/// service, not to the forward's local port.
+async fn through_capstan(
+    cx: &ActionContext,
+    connection: &Connection,
+) -> Result<Option<Connection>, ActionError> {
+    let Some(via) = &connection.via else {
+        return Ok(None);
+    };
+    let name = &connection.name;
+    let file = &connection.file;
+    if !matches!(file.engine, Engine::Postgres | Engine::Mysql) {
+        return Err(ActionError::invalid_input(format!(
+            "connections/{name}.toml: `via` is for Postgres and MySQL connections"
+        )));
+    }
+    if file.host.is_some() || file.port.is_some() {
+        return Err(ActionError::invalid_input(format!(
+            "connections/{name}.toml: the server is `via`'s service; leave out `host` and `port`"
+        )));
+    }
+    let trust = cx.service::<ConnectionTrust>()?;
+    let capstan = trust.capstan().ok_or_else(|| {
+        ActionError::unsupported(format!(
+            "connection {name:?} goes through Capstan ({}), and this Quarry can't reach Capstan",
+            via.identity()
+        ))
+    })?;
+    let forward = capstan
+        .forward(name, via, cx.caller().acts_for_user())
+        .await?;
+    let mut server = connection.clone();
+    server.via = None;
+    server.file.host = Some(forward.address.ip().to_string());
+    server.file.port = Some(forward.address.port());
+    Ok(Some(server))
 }
 
 // ---------------------------------------------------------------- connection.list
@@ -282,6 +323,11 @@ pub struct ConnectionSummary {
     /// Neon: whether an API key is stored (never the key itself).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub neon_api_key_stored: bool,
+    /// The server is this cluster service, reached through a Capstan port
+    /// forward (`via`): `capstan://kind-dev/shop/service/postgres:5432`.
+    /// It is prod when Capstan counts its context as prod.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -312,9 +358,21 @@ impl Action for ConnectionList {
             let workspace = open(&cx, input.workspace.as_deref())?;
             let store = store(&cx)?;
             let trust = cx.service::<ConnectionTrust>()?;
-            let connections = workspace
-                .connections()
-                .map_err(workspace_error)?
+            let connections = workspace.connections().map_err(workspace_error)?;
+            // Whether the connections through Capstan are prod: its answer
+            // of now.
+            if let Some(capstan) = trust.capstan() {
+                let mut contexts: Vec<&str> = connections
+                    .iter()
+                    .filter_map(|c| c.via.as_ref().map(|v| v.context.trim()))
+                    .collect();
+                contexts.sort_unstable();
+                contexts.dedup();
+                for context in contexts {
+                    capstan.refresh(context).await;
+                }
+            }
+            let connections = connections
                 .into_iter()
                 .map(|c| {
                     trust.note(cx.caller(), &workspace, &c);
@@ -340,6 +398,7 @@ impl Action for ConnectionList {
                         password_stored,
                         neon: c.file.neon,
                         neon_api_key_stored,
+                        via: c.via.as_ref().map(capstan_api::ServiceRef::identity),
                     }
                 })
                 .collect();

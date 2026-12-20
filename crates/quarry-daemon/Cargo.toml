@@ -14,6 +14,8 @@ duckdb = ["quarry-core/duckdb"]
 
 [dependencies]
 quarry-core = { path = "../quarry-core" }
+# Connections through Capstan (`via`): the link to Capstan's daemon.
+capstan-api = { path = "../capstan-api", features = ["client"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 tracing.workspace = true

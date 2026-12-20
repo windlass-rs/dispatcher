@@ -1567,6 +1567,13 @@
                     "string",
                     "null"
                   ]
+                },
+                "via": {
+                  "description": "The server is this cluster service, reached through a Capstan port\nforward (`via`): `capstan://kind-dev/shop/service/postgres:5432`.\nIt is prod when Capstan counts its context as prod.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [

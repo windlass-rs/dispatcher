@@ -48,6 +48,7 @@ quarry call connection.list
 | `connections[].prod`<br><span class="wl-type">boolean, required</span> | Tagged `prod`: every agent call on it asks. |
 | `connections[].tags`<br><span class="wl-type">string[], required</span> |  |
 | `connections[].user`<br><span class="wl-type">string (nullable)</span> |  |
+| `connections[].via`<br><span class="wl-type">string (nullable)</span> | The server is this cluster service, reached through a Capstan port forward (`via`): `capstan://kind-dev/shop/service/postgres:5432`. It is prod when Capstan counts its context as prod. |
 | `workspace`<br><span class="wl-type">string, required</span> |  |
 
 ## JSON Schemas
@@ -182,6 +183,13 @@ The exact schemas the registry validates against. Agents and MCP clients see the
             "type": "array"
           },
           "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "via": {
+            "description": "The server is this cluster service, reached through a Capstan port\nforward (`via`): `capstan://kind-dev/shop/service/postgres:5432`.\nIt is prod when Capstan counts its context as prod.",
             "type": [
               "string",
               "null"
