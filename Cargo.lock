@@ -10766,6 +10766,7 @@ dependencies = [
  "gpui",
  "gpui-component",
  "gpui-kit-assets",
+ "gpui_platform",
  "serde",
  "serde_json",
  "tokio",
