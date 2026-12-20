@@ -102,54 +102,39 @@ version_group = "dispatcher"
 # The Windlass kernel ships inside Dispatcher until it has its own repo and
 # release flow (docs/plans/windlass.md, wave 4).
 #
-# `git_only = false`: these crates are newer than the last tag (v0.1.2). In
-# `git_only` mode release-plz checks out that tag to compare each package
-# with its released sources and fails ("cannot find package ... in
-# workspace") when the package isn't there. Out of `git_only`, a private
-# crate isn't compared at all: it still inherits the bumped version, and
-# its commits still reach the changelog when they also touch another crate
-# of the group. Remove these lines once the first tag that contains the
-# crate exists (v0.1.3), so a change to the kernel alone releases
-# Dispatcher again (docs/releasing.md, "Adding a crate").
+# They were added after v0.1.2 and were `git_only = false` until v0.1.3,
+# the first tag that contains them (docs/releasing.md, "Adding a crate").
 [[package]]
 name = "windlass-cli"
 version_group = "dispatcher"
-git_only = false
 
 [[package]]
 name = "windlass-core"
 version_group = "dispatcher"
-git_only = false
 
 [[package]]
 name = "windlass-daemon"
 version_group = "dispatcher"
-git_only = false
 
 [[package]]
 name = "windlass-docs"
 version_group = "dispatcher"
-git_only = false
 
 [[package]]
 name = "windlass-keychain"
 version_group = "dispatcher"
-git_only = false
 
 [[package]]
 name = "windlass-mcp"
 version_group = "dispatcher"
-git_only = false
 
 [[package]]
 name = "windlass-protocol"
 version_group = "dispatcher"
-git_only = false
 
 [[package]]
 name = "windlass-ui"
 version_group = "dispatcher"
-git_only = false
 
 # Not released by release-plz. `release = false` alone isn't enough:
 # release-plz still looks up every `git_only` package's last tag and fails
