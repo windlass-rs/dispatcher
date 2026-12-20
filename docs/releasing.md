@@ -117,7 +117,9 @@ the end of the file.
 1. **Before merging the release PR.** Check the version and read the
    changelog section; reword entries on the PR's branch if needed (the
    section is regenerated if another PR lands on `main` before you merge,
-   so edit just before merging). CI runs on the release PR too.
+   so edit just before merging). CI runs on the release PR too, on the whole
+   workspace (it changes `Cargo.toml` and `Cargo.lock`, which count as the
+   kernel; ARCHITECTURE.md §11).
 2. **Local bundle (optional).** `scripts/bundle-mac.sh --native-only` builds
    an ad-hoc signed app and DMG in `target/bundle/` in a few minutes.
 3. **Dry run (optional).** Actions, Release, Run workflow, on `main` with
