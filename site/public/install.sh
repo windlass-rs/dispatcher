@@ -2,7 +2,7 @@
 # Installs the Dispatcher CLI, `dispatch`, from a GitHub release.
 #
 #   curl -fsSL https://dispatche.rs/install | sh
-#   curl -fsSL https://dispatche.rs/install | sh -s -- --version 0.2.0 --dir ~/bin
+#   curl -fsSL https://dispatche.rs/install | sh -s -- --version 0.1.2 --dir ~/bin
 #
 # Options (a flag wins over its environment variable):
 #   --version X   DISPATCH_VERSION       release to install (default: the latest)
