@@ -175,6 +175,11 @@ name = "capstan-cli"
 release = false
 git_only = false
 
+[[package]]
+name = "capstan-app"
+release = false
+git_only = false
+
 # Capstan's contract for other apps (types, and typed mesh calls). Dispatcher
 # links it, but its behavior there comes from dispatcher-host, whose commits
 # are Dispatcher's; the contract keeps Capstan's version.

@@ -1,0 +1,193 @@
+//! A unified diff, read-only: its lines classified (pure, [`lines`]) and
+//! drawn ([`diff_view`]): additions green, removals red, hunk headers
+//! muted, in the monospace font, scrolling inside a box. Approval cards
+//! show one when the app's presenter has a diff
+//! ([`ApprovalPresenter::diff`](crate::approvals::ApprovalPresenter::diff)),
+//! and an app can put one anywhere (a dry run's result, a confirm
+//! dialog: [`ui::open_diff_confirm_dialog`](crate::ui::open_diff_confirm_dialog)).
+//!
+//! The text is the app's own: the view escapes nothing and computes no
+//! diff, so whatever masking the app did (Secret values, say) is what the
+//! user sees.
+
+use gpui::{
+    App, Div, ElementId, InteractiveElement as _, ParentElement as _, Pixels, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
+
+use crate::ui::ActiveTheme as _;
+
+/// The most lines drawn; the rest is summed up in a last line.
+pub const MAX_LINES: usize = 2000;
+
+/// What a diff line is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffLineKind {
+    /// `--- a`, `+++ b`, `diff ...`, `index ...`.
+    Header,
+    /// `@@ -1,3 +1,4 @@`.
+    Hunk,
+    Added,
+    Removed,
+    Context,
+    /// `\ No newline at end of file`, or the view's own "… more lines".
+    Note,
+}
+
+/// One classified line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffLine {
+    pub kind: DiffLineKind,
+    pub text: String,
+}
+
+/// The old and new line counts of a hunk header (`@@ -1,3 +1,4 @@`; a
+/// missing count is 1).
+fn hunk_counts(line: &str) -> Option<(usize, usize)> {
+    let mut parts = line.split_whitespace().skip(1);
+    let count = |part: Option<&str>, sign: char| -> Option<usize> {
+        let range = part?.strip_prefix(sign)?;
+        match range.split_once(',') {
+            Some((_, n)) => n.parse().ok(),
+            None => Some(1),
+        }
+    };
+    Some((count(parts.next(), '-')?, count(parts.next(), '+')?))
+}
+
+/// `text`'s lines, classified. Hunk headers say how many lines follow, so
+/// a line starting with `---` or `+++` inside a hunk is a removal or an
+/// addition, and the same line after it the next file's header (several
+/// files in one text).
+pub fn lines(text: &str) -> Vec<DiffLine> {
+    // Old and new lines left in the current hunk.
+    let (mut old, mut new) = (0usize, 0usize);
+    text.lines()
+        .map(|line| {
+            let in_hunk = old > 0 || new > 0;
+            let kind = if line.starts_with("@@") {
+                (old, new) = hunk_counts(line).unwrap_or((usize::MAX, usize::MAX));
+                DiffLineKind::Hunk
+            } else if !in_hunk
+                && ["--- ", "+++ ", "diff ", "index "]
+                    .iter()
+                    .any(|p| line.starts_with(p))
+            {
+                DiffLineKind::Header
+            } else if line.starts_with('+') {
+                new = new.saturating_sub(1);
+                DiffLineKind::Added
+            } else if line.starts_with('-') {
+                old = old.saturating_sub(1);
+                DiffLineKind::Removed
+            } else if line.starts_with('\\') {
+                DiffLineKind::Note
+            } else {
+                old = old.saturating_sub(1);
+                new = new.saturating_sub(1);
+                DiffLineKind::Context
+            };
+            DiffLine {
+                kind,
+                text: line.to_owned(),
+            }
+        })
+        .collect()
+}
+
+/// Lines added and removed.
+pub fn stats(text: &str) -> (usize, usize) {
+    lines(text)
+        .iter()
+        .fold((0, 0), |(added, removed), line| match line.kind {
+            DiffLineKind::Added => (added + 1, removed),
+            DiffLineKind::Removed => (added, removed + 1),
+            _ => (added, removed),
+        })
+}
+
+/// The diff, drawn in a scrolling box at most `max_height` tall. `id` must
+/// be unique in the window (it keys the scroll position).
+pub fn diff_view(
+    id: impl Into<ElementId>,
+    text: &str,
+    max_height: Pixels,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let all = lines(text);
+    let more = all.len().saturating_sub(MAX_LINES);
+    let rows = all.into_iter().take(MAX_LINES).map(|line| {
+        let row = div()
+            .px_2()
+            .whitespace_nowrap()
+            .child(if line.text.is_empty() {
+                " ".to_owned()
+            } else {
+                line.text
+            });
+        match line.kind {
+            DiffLineKind::Added => row
+                .text_color(theme.success)
+                .bg(theme.success.opacity(0.12)),
+            DiffLineKind::Removed => row.text_color(theme.danger).bg(theme.danger.opacity(0.12)),
+            DiffLineKind::Hunk => row.text_color(theme.info),
+            DiffLineKind::Header | DiffLineKind::Note => row.text_color(theme.muted_foreground),
+            DiffLineKind::Context => row,
+        }
+    });
+    let body = if text.trim().is_empty() {
+        vec![
+            div()
+                .px_2()
+                .text_color(theme.muted_foreground)
+                .child("No change"),
+        ]
+    } else {
+        rows.collect()
+    };
+    div()
+        .id(id)
+        .max_h(max_height)
+        .min_h(px(24.))
+        .overflow_scroll()
+        .py_1()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .font_family(theme.mono_font_family.clone())
+        .text_xs()
+        .children(body)
+        .children((more > 0).then(|| {
+            div()
+                .px_2()
+                .text_color(theme.muted_foreground)
+                .child(format!("… {more} more lines"))
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two files; the first hunk removes a line that starts with `--`.
+    const DIFF: &str = "--- live/configmap/cfg\n+++ applied/configmap/cfg\n@@ -1,4 +1,3 @@\n apiVersion: v1\n data:\n-  mode: fast\n--- not a header\n+  mode: slow\n\\ No newline at end of file\n--- live/svc/web\n+++ applied/svc/web\n@@ -2 +2 @@\n-a\n+b\n";
+
+    #[test]
+    fn classifies_lines() {
+        use DiffLineKind::{Added, Context, Header, Hunk, Note, Removed};
+        let kinds: Vec<DiffLineKind> = lines(DIFF).into_iter().map(|l| l.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                Header, Header, Hunk, Context, Context, Removed, Removed, Added, Note, Header,
+                Header, Hunk, Removed, Added,
+            ]
+        );
+        assert_eq!(stats(DIFF), (2, 3));
+        assert_eq!(stats(""), (0, 0));
+        assert_eq!(hunk_counts("@@ -1,4 +1,3 @@"), Some((4, 3)));
+        assert_eq!(hunk_counts("@@ -2 +2 @@ fn x"), Some((1, 1)));
+    }
+}

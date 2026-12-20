@@ -9,6 +9,8 @@
 //!   `approval.*` actions; the app words what only it knows through an
 //!   [`ApprovalPresenter`](approvals::ApprovalPresenter).
 //! - [`status`]: status-bar pieces (the backend lamp, the approvals badge).
+//! - [`diff`]: a unified diff, classified and drawn (approval cards,
+//!   dry runs, confirm dialogs).
 //! - [`grid`]: a data grid's model (columns, rows of JSON values, TSV and
 //!   JSON copies); its widget is [`ui::grid`].
 //! - [`connection`]: the app's handle on its backend ([`AppConnection`]):
@@ -24,6 +26,7 @@
 
 pub mod approvals;
 pub mod connection;
+pub mod diff;
 pub mod grid;
 pub mod palette;
 pub mod runtime;

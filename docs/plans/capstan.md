@@ -1,10 +1,10 @@
 # Capstan: a Kubernetes console agents can't hurt prod with
 
-Status: **waves 1 and 2 built (December 2026).** The third app on the
-Windlass kernel, after Dispatcher and Quarry (`docs/plans/windlass.md`).
-This file holds the product brief (copied from the product-3 research of
-2026-12-20, its sources kept and numbered `[n]` as there), what waves 1
-and 2 built and decided, and the waves ahead. Kernel friction found on the way:
+Status: **waves 1 and 2 built, and wave 3's desktop app (December
+2026).** The third app on the Windlass kernel, after Dispatcher and Quarry
+(`docs/plans/windlass.md`). This file holds the product brief (copied from
+the product-3 research of 2026-12-20, its sources kept and numbered `[n]`
+as there), what waves 1 to 3 built and decided, and the waves ahead. Kernel friction found on the way:
 `docs/plans/capstan-friction.md`.
 
 Why Capstan was picked over the other candidates (a dev-services manager,
@@ -250,6 +250,84 @@ first five minutes.
   alive, and lets it exit once stopped. The kind suite adds nginx: `exec`
   (`echo`, `env` masked, stderr and exit 4, stdin, a timeout) and an HTTP
   GET through a forward to `svc/web` (port 8080 → named port `http`).
+
+## Wave 3: the desktop app, as built
+
+Branch `capstan/app` (C3-A). `crates/capstan-app`, binary `capstan-app`
+(`0.0.1`, `publish = false`, `release = false`), on `windlass-ui` and
+`capstan-core` only. Run it with `cargo run -p capstan-app`.
+
+- **Connection.** `windlass_ui::AppConnection` with Capstan's identity:
+  the daemon first (started with `capstan daemon start`, the `capstan`
+  binary next to the app or on `PATH`, replaced when outdated), else an
+  embedded registry (the user's kubeconfig, `capstan.toml`, policy file
+  and product-masked audit log, an interactive broker) on a
+  `RuntimeBackend`; `CAPSTAN_NO_DAEMON=1` forces it. The window calls
+  only Capstan's actions, as `Caller::Ui`: it never opens a kube client.
+- **Header and context picker.** The context shown is always in the
+  header, with its badge: red **PROD** for a context tagged `prod` (or
+  `production`), yellow **PROD?** for one that is prod by its name, server
+  URL, `unknown_is_prod` or an unusable capstan.toml, and the header's
+  border in the same colour. The picker (⌘⇧K) lists every context with its
+  badge, server URL, user, tags and why it is prod; switching is a click on
+  "Use" (and a notice saying where it went), "Tag…" sets tags
+  (`context.tag`, user-only). The first context is the one shown last
+  (`$CAPSTAN_APP_CONFIG`, else `<config>/capstan/app.json`), else the
+  kubeconfig's current.
+- **Resource browser.** Kinds on the left (Pods, Deployments,
+  StatefulSets, Services, ConfigMaps, Secrets, Ingresses, Jobs, Nodes,
+  Events), a namespace select (with "All namespaces", which adds the
+  NAMESPACE column), and the virtualized grid of `resource.list`'s
+  columns. Refresh with ⌘R; auto-refresh every 5 s (a header checkbox;
+  remembered) while the window is drawn and the browser shown; the picked
+  row stays picked across refreshes.
+- **Detail.** The picked object's YAML (`resource.get`, Secret values and
+  credential-looking env values masked) and events; Logs (`log.read`: the
+  container, tail, since, previous; "follow" re-reads every 2 s); Exec (a
+  command line, quoted words, no shell and no terminal, over `pod.exec`:
+  stdout, stderr, exit code, what was masked). A Secret's "Reveal…" asks
+  first, then calls `resource.reveal` (user-only) and shows the values in
+  a warning box until another object is picked.
+- **Changes.** On a workload: Scale… (the replicas, then a confirm with
+  `replicas 3 → 5`), Restart, Undo (the current revision), Forward…,
+  Delete… (a confirm; on a prod context, the object's name typed). The
+  apply panel (⌘2): paste a manifest, "Dry run" (`resource.apply` with
+  `dry_run`) shows the summary and the server-side diff, and "Apply…" is
+  enabled only for the manifest that was dry-run; it confirms with the
+  same diff (`ui::open_diff_confirm_dialog`) and applies.
+- **Port forwards** (⌘3): `port.list`'s forwards (URL, target, pod and
+  port, who started it, connections, last error, prod badge) with "Open in
+  browser" and Stop (`port.stop`). They run in the daemon, so they outlive
+  the window.
+- **Approvals.** The shell's stack with `CapstanPresenter`: the context
+  (and cluster host; PROD emphasized, with its reason), acting user,
+  namespace ("protected" emphasized), object or selector count, verb (dry
+  runs marked), the change summary, and for `resource.apply` the masked
+  diff on the card (`ApprovalPresenter::diff`, a `windlass-ui` addition,
+  friction C12). An approved change re-reads the table and forwards.
+- **Status bar, palette, settings.** Daemon or embedded, the context and
+  namespace (red on prod), forwards, auto-refresh, the approvals badge.
+  The palette (⌘K) has every Capstan action (its input inferred from the
+  context, namespace and picked object; reads with everything they need
+  run at once) and the UI commands ("Show Pods", "Switch Context…", ...).
+  Settings (⌘,) is the kernel's frame (where actions run, policy, audit,
+  the app config) plus a Kubernetes section (kubeconfig files read,
+  capstan.toml and its error, the shown context's protected namespaces)
+  and the context tags, each with a user-only Untag (`context.tag` with
+  `[]`, after a confirm that says what it does to a prod-looking name).
+- **Tests** (`src/app/tests.rs`, GPUI on the embedded registry over
+  `FakeApi`; temp kubeconfig and capstan.toml, no policy or audit file,
+  no daemon, no app config, nothing read from the environment): the prod
+  badges and an explicit switch; pods listed in the grid (and every
+  namespace, and a pod's logs); a Secret's YAML masked (and revealed only
+  on request, dropped with the selection); the user's scale running
+  without an approval and the table showing `3/5`; an agent's apply
+  raising a card with its context and diff, applying once allowed; the
+  user's dry run then apply; exec output; a forward listed, then stopped.
+- **Not yet:** a watch instead of polling, multi-pod log follow with
+  search, "copy as `capstan` command", CRD kinds in the list (they work
+  from the palette), an interactive shell, and opening a forward in
+  Dispatcher or Quarry (the mesh, C3-B).
 
 ## Product brief: Capstan
 
