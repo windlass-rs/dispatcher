@@ -1,12 +1,13 @@
 //! [`RegistryApp`]: the [`DaemonApp`] of an app whose daemon serves its
 //! registry and nothing else (optionally MCP over HTTP too, with the
 //! `mcp-http` feature), so the app writes no [`DaemonApp`](crate::DaemonApp)
-//! of its own.
+//! of its own. Work the app runs outside jobs (a [`BackgroundWork`] in the
+//! registry's services) is its [`busy`](crate::DaemonApp::busy).
 
 use std::sync::Arc;
 
 use windlass_core::Product;
-use windlass_core::action::Registry;
+use windlass_core::action::{BackgroundWork, Registry};
 use windlass_protocol::{Backend, NoRuntime, RegistryBackend, WireEvent};
 
 #[cfg(not(feature = "mcp-http"))]
@@ -82,6 +83,19 @@ where
     fn backend(&self) -> Arc<dyn Backend<Event = P::Event>> {
         Arc::clone(&self.backend)
     }
+
+    fn busy(&self) -> Vec<String> {
+        background_work(&self.registry)
+    }
+}
+
+/// The registry's [`BackgroundWork`] service, if the app installed one.
+fn background_work<P: Product>(registry: &Registry<P>) -> Vec<String> {
+    registry
+        .services()
+        .get::<BackgroundWork>()
+        .map(|work| work.busy())
+        .unwrap_or_default()
 }
 
 #[cfg(feature = "mcp-http")]
@@ -178,11 +192,59 @@ mod mcp {
             }
         }
 
+        fn busy(&self) -> Vec<String> {
+            super::background_work(&self.registry)
+        }
+
         /// A replacement wouldn't serve MCP over HTTP.
         fn pinned(&self) -> Option<String> {
             self.mcp
                 .is_some()
                 .then(|| "serving MCP over HTTP".to_owned())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use windlass_core::Product;
+    use windlass_core::action::{BackgroundWork, Registry};
+
+    use super::RegistryApp;
+    use crate::DaemonApp;
+
+    #[derive(Debug)]
+    enum Forwarder {}
+
+    impl Product for Forwarder {
+        type Event = windlass_core::events::Event;
+        windlass_core::cli_product_texts!(program: "forwarder", env_prefix: "FORWARDER");
+    }
+
+    /// The app's work outside jobs keeps the daemon busy; without it the
+    /// daemon is as busy as before.
+    #[tokio::test]
+    async fn background_work_is_busy() {
+        let plain = RegistryApp::new(Registry::<Forwarder>::builder().build()).unwrap();
+        assert!(plain.busy().is_empty());
+
+        let running = Arc::new(AtomicUsize::new(1));
+        let seen = Arc::clone(&running);
+        let registry = Registry::<Forwarder>::builder()
+            .service(BackgroundWork::new(move || {
+                let n = seen.load(Ordering::SeqCst);
+                (n > 0)
+                    .then(|| format!("{n} port forward"))
+                    .into_iter()
+                    .collect()
+            }))
+            .build();
+        let app = RegistryApp::new(registry).unwrap();
+        assert_eq!(app.busy(), ["1 port forward"]);
+        running.store(0, Ordering::SeqCst);
+        assert!(app.busy().is_empty());
     }
 }

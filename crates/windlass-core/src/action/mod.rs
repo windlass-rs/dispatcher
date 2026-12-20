@@ -31,6 +31,7 @@ mod redact;
 mod registry;
 mod resolve;
 mod target;
+mod work;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -66,6 +67,7 @@ pub use redact::{
 pub use registry::{ActionCatalog, Invocation, Registry, RegistryBuilder};
 pub use resolve::{ResolveContext, ResolveFn, Resolvers, TargetResolver};
 pub use target::{ApprovalTarget, TargetCheck};
+pub use work::BackgroundWork;
 
 /// How far an action's effects reach. Serialized in `snake_case`.
 ///
