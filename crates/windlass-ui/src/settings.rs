@@ -526,11 +526,7 @@ pub fn section_body(section: &SettingsSection, window: &mut Window, cx: &mut App
 
 /// The nav for `sections`, `active` highlighted; a click calls `select`
 /// with the section's index.
-fn nav_for(
-    sections: &[SettingsSection],
-    active: usize,
-    select: OnSelect,
-) -> Vec<AnyElement> {
+fn nav_for(sections: &[SettingsSection], active: usize, select: OnSelect) -> Vec<AnyElement> {
     sections
         .iter()
         .enumerate()

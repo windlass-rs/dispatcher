@@ -276,6 +276,11 @@ async fn through_the_fake_api() {
             && err.message.contains("capstan daemon start"),
         "{err:?}"
     );
+    assert_eq!(
+        err.details.as_ref().map(|d| &d["mesh"]),
+        Some(&json!({ "app": "capstan", "state": "not_running" })),
+        "{err:?}"
+    );
 
     // The cluster: Service shop/postgres → pod postgres-1:5432, routed to
     // the backend. eks-production is prod (by its name).
@@ -371,6 +376,23 @@ async fn through_the_fake_api() {
         forwards[0]["started_by"], "MCP client \"app:quarry\"",
         "{list}"
     );
+
+    // The user's own call on the prod one: no forward runs, so Quarry asks
+    // Capstan for one, which asks its user (on a prod context, every
+    // time). Nobody answers here: Capstan refuses, and the error says it
+    // was Capstan, so the app can word it and offer a retry.
+    let err = quarry
+        .call(user(), "connection.test", json!({ "connection": "pgprod" }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Denied, "{err:?}");
+    let details = err.details.clone().unwrap_or_default();
+    assert_eq!(
+        details["mesh"],
+        json!({ "app": "capstan", "state": "denied" }),
+        "{err:?}"
+    );
+    assert_eq!(details["action"], "port.forward", "{err:?}");
     capstan.stop().await;
 }
 

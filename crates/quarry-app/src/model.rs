@@ -13,6 +13,7 @@ use quarry_core::{
     schema::TableInfo,
     workspace::SavedQuery,
 };
+use windlass_core::action::{ActionError, ErrorCode};
 use windlass_ui::grid::{GridColumn, GridData};
 
 // ---------------------------------------------------------------- loading
@@ -47,11 +48,17 @@ impl<T> Load<T> {
 pub enum ConnStatus {
     #[default]
     Unknown,
+    /// Through Capstan (`via`) and not tested: the window never connects
+    /// one on its own, since that asks Capstan for a port forward (and
+    /// Capstan may ask its user). Expanding it, or running a query on it,
+    /// connects.
+    NotConnected,
     Testing,
     Ok {
         version: String,
         elapsed_ms: u64,
     },
+    /// What went wrong, in words for the user ([`error_text`]).
     Failed(String),
 }
 
@@ -62,6 +69,58 @@ impl ConnStatus {
             elapsed_ms: out.elapsed_ms,
         }
     }
+
+    /// What a connection starts as: untested, and for one through Capstan
+    /// not connected (nothing asks Capstan until the user does something).
+    pub fn initial(summary: &ConnectionSummary) -> Self {
+        if summary.via.is_some() {
+            ConnStatus::NotConnected
+        } else {
+            ConnStatus::Testing
+        }
+    }
+}
+
+/// An action error in words for the user: Capstan's errors (a connection
+/// through a Capstan forward; `details.mesh`, quarry-core's `capstan`)
+/// say what happened and that a retry is possible; other errors keep
+/// their message, after the code when it says something.
+pub fn error_text(error: &ActionError) -> String {
+    if let Some(text) = capstan_error_text(error) {
+        return text;
+    }
+    match error.code {
+        ErrorCode::Internal | ErrorCode::InvalidInput | ErrorCode::NotFound => {
+            error.message.clone()
+        }
+        code => format!("{code}: {}", error.message),
+    }
+}
+
+/// [`error_text`] for an error from Capstan, `None` for any other.
+fn capstan_error_text(error: &ActionError) -> Option<String> {
+    let mesh = error.details.as_ref()?.get("mesh")?;
+    if mesh.get("app").and_then(|a| a.as_str()) != Some("capstan") {
+        return None;
+    }
+    let text = match mesh.get("state").and_then(|s| s.as_str()) {
+        Some("not_running") => {
+            "Capstan isn't running. Open Capstan (or run `capstan daemon start`), then retry."
+                .to_owned()
+        }
+        Some("unreachable") => {
+            "Quarry can't reach Capstan. Check that it runs, then retry.".to_owned()
+        }
+        Some("denied") => "Capstan didn't allow the port forward. Retry to ask again.".to_owned(),
+        _ => {
+            let message = error
+                .message
+                .strip_prefix("Capstan: ")
+                .unwrap_or(&error.message);
+            format!("Capstan couldn't open the port forward: {message}. Retry")
+        }
+    };
+    Some(text)
 }
 
 #[derive(Debug)]
@@ -261,13 +320,29 @@ pub fn rows(workspaces: &[WorkspaceNode]) -> Vec<Row> {
 fn connection_rows(root: &Path, conn: &ConnNode, out: &mut Vec<Row>) {
     let name = &conn.summary.name;
     let id = NodeId::Connection(root.to_path_buf(), name.clone());
+    let mut detail = connection_detail(&conn.summary);
+    if conn.summary.via.is_some() {
+        detail.push_str(match conn.status {
+            ConnStatus::Testing => " · through Capstan · connecting…",
+            ConnStatus::Ok { .. } => " · through Capstan",
+            _ => " · through Capstan · not connected",
+        });
+    }
     let mut row = Row::new(id.clone(), 1, RowKind::Connection, name.clone())
-        .detail(connection_detail(&conn.summary))
+        .detail(detail)
         .expandable(conn.expanded);
     row.status = Some(conn.status.clone());
     row.prod = conn.summary.prod;
     out.push(row);
-    if !conn.expanded || !load_rows(&conn.tables, &id, 2, out) {
+    if !conn.expanded {
+        return;
+    }
+    if !load_rows(&conn.tables, &id, 2, out) {
+        // A failed load (a denied forward, a server down): clicking the
+        // line tries again.
+        if let (Load::Failed(_), Some(note)) = (&conn.tables, out.last_mut()) {
+            note.detail = "Click to retry".to_owned();
+        }
         return;
     }
     for (t, table) in conn.tables.loaded().into_iter().flatten().enumerate() {
@@ -654,6 +729,70 @@ mod tests {
             neon_api_key_stored: false,
             via: None,
         }
+    }
+
+    #[test]
+    fn capstan_errors_read_as_words() {
+        let capstan = |code: ErrorCode, state: &str, message: &str| {
+            ActionError::new(code, message)
+                .with_details(json!({ "mesh": { "app": "capstan", "state": state } }))
+        };
+        assert_eq!(
+            error_text(&capstan(
+                ErrorCode::Denied,
+                "denied",
+                "Capstan: the user denied port.forward"
+            )),
+            "Capstan didn't allow the port forward. Retry to ask again."
+        );
+        assert!(
+            error_text(&capstan(ErrorCode::Failed, "not_running", "needs Capstan"))
+                .starts_with("Capstan isn't running.")
+        );
+        assert_eq!(
+            error_text(&capstan(
+                ErrorCode::NotFound,
+                "failed",
+                "Capstan: no Service shop/postgres"
+            )),
+            "Capstan couldn't open the port forward: no Service shop/postgres. Retry"
+        );
+        // Anything else keeps its message (and a telling code).
+        assert_eq!(
+            error_text(&ActionError::new(
+                ErrorCode::Denied,
+                "the user denied query.run"
+            )),
+            "denied: the user denied query.run"
+        );
+        assert_eq!(
+            error_text(&ActionError::new(ErrorCode::NotFound, "no table")),
+            "no table"
+        );
+    }
+
+    #[test]
+    fn a_connection_through_capstan_starts_not_connected() {
+        let mut via = summary("k8s");
+        via.path = None;
+        via.engine = Engine::Postgres;
+        via.via = Some("capstan://kind-dev/shop/service/postgres:5432".into());
+        assert_eq!(ConnStatus::initial(&via), ConnStatus::NotConnected);
+        assert_eq!(ConnStatus::initial(&summary("local")), ConnStatus::Testing);
+        let root = PathBuf::from("/w");
+        let mut ws = WorkspaceNode::new(root.clone());
+        ws.expanded = true;
+        ws.queries = Load::Loaded(vec![]);
+        ws.connections = Load::Loaded(vec![ConnNode {
+            summary: via,
+            expanded: true,
+            status: ConnStatus::Failed("Capstan didn't allow the port forward.".into()),
+            tables: Load::Failed("Capstan didn't allow the port forward.".into()),
+        }]);
+        let all = rows(std::slice::from_ref(&ws));
+        assert_eq!(all[1].detail, "postgres · through Capstan · not connected");
+        assert_eq!(all[2].kind, RowKind::Error);
+        assert_eq!(all[2].detail, "Click to retry");
     }
 
     #[test]
