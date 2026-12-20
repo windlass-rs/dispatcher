@@ -101,7 +101,8 @@ functions, how it connects and what it can enforce on the server, its
   release binaries include it. Without it, `engine = "duckdb"` connections
   fail with "rebuild with `--features duckdb`"; classification and the
   policy work either way (sqlparser's DuckDB dialect is pure Rust). CI
-  builds and tests it in the `quarry (databases)` job only.
+  builds and tests it only in the `quarry (duckdb)` job: when the engine or
+  the duckdb dependency changes, nightly and on manual runs.
   - Reads open the file with access mode `READ_ONLY` and
     `enable_external_access = false` (no files, URLs, other databases or
     extensions besides the database itself), extension autoloading off and

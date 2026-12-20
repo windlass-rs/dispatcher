@@ -591,11 +591,11 @@ and every piece is opt-in.
     "display_name": "Quarry",
     "version": "0.0.1",
     "protocol_version": 1,
-    "socket": "/Users/me/Library/Application Support/quarry/daemon.sock",
+    "socket": "/Users/me/Library/Application Support/quarry/quarry.sock",
     "pid": 4242,
     "started_ms": 1766150000000,
     "exe": "/opt/homebrew/bin/quarry",
-    "mcp": ["/opt/homebrew/bin/quarry", "--socket", "/Users/me/Library/Application Support/quarry/daemon.sock", "mcp"]
+    "mcp": ["/opt/homebrew/bin/quarry", "--socket", "/Users/me/Library/Application Support/quarry/quarry.sock", "mcp"]
   }
   ```
 
@@ -4638,18 +4638,58 @@ cost money to run or serve teams:
   `DISPATCHER_TEST_CHROME=1` and checks that no Chrome is left behind.
 - **App:** `#[gpui::test]` for view-model logic such as palette filtering and
   editor-to-patch conversion. No pixel tests in M1.
-- **CI (GitHub Actions):** a matrix of `ubuntu-latest` and `macos-latest`
-  running fmt, clippy and tests. It uses `Swatinem/rust-cache`, and on Linux
-  installs the GPUI system packages.
-  - fmt: `cargo fmt --check`
-  - clippy: `cargo clippy --workspace --all-targets -- -D warnings`
-  - tests: `cargo test --workspace`
+- **CI (GitHub Actions, `.github/workflows/ci.yml`):** a matrix of
+  `ubuntu-latest` and `macos-latest` running clippy and tests, plus fmt. On
+  Linux it installs the GPUI system packages. The required checks are `fmt`,
+  `clippy + test (ubuntu-latest)` and `clippy + test (macos-latest)`; they
+  always run and report under those names, and skip their cargo steps when
+  no Rust changed.
+  - fmt: `cargo fmt --all --check`
+  - clippy: `cargo clippy <packages> --all-targets -- -D warnings`
+  - tests: `cargo test <packages>`
+  - **Tested by product.** The repository holds several products on one
+    kernel, and testing all of them on every PR took 7 to 15 minutes. A
+    `changes` job sorts a PR's files, and `<packages>` is what they touch:
+    - kernel (`crates/windlass-*`, the root `Cargo.toml` and `Cargo.lock`,
+      `rust-toolchain.toml`, `clippy.toml`, `rustfmt.toml`): `--workspace`.
+      A kernel change is never tested by product.
+    - Dispatcher (`crates/dispatcher-*`, `tests/`, `examples/demo-workspace/`,
+      `README.md`): the `dispatcher-*` crates.
+    - Quarry (`crates/quarry-*`): the `quarry-*` crates.
+    - examples (`examples/notes/`): `windlass-example-notes`.
+    - Two products or more: `--workspace` (a union of package sets resolves
+      dependency features of its own, which nothing caches). None: nothing.
+    - The merge queue (`merge_group`), pushes to `main` and manual runs
+      (`workflow_dispatch`) test the whole workspace, so the queue, which
+      tests each PR merged with the latest `main`, stays the full safety net.
+      It costs about as much as a full run did before (the same jobs, with a
+      warmer cache). If the queue gets too slow, the alternative is to give it
+      the same product sets, computed from the PR's diff against `main`.
+  - **Caches** (`Swatinem/rust-cache`, 10 GB for the whole repository, least
+    recently used evicted first): saved only from `main`, restored everywhere
+    (a PR's own caches can't be used by other PRs and used to push `main`'s
+    out). `clippy + test` keeps one cache per OS (`shared-key: workspace`),
+    and `quarry (databases)` restores the Linux one. One product's crates
+    alone resolve some dependency features differently from the workspace,
+    so `main`, when it saves a new cache, also builds each product's set into
+    it. Debug info is off in CI (`CARGO_PROFILE_{DEV,TEST}_DEBUG=0`): smaller
+    caches, faster links.
   - The default build has no `impersonate` (§14), so no BoringSSL, cmake or
-    libclang. A separate `impersonate` job (Linux, not required) installs
-    `cmake clang libclang-dev` and runs clippy and tests on
-    `dispatcher-http`, `dispatcher-host` and `dispatcher-cli` with
-    `--features dispatcher-cli/impersonate`, so both configurations stay
-    green.
+    libclang. A separate `impersonate` job (Linux, not required, when
+    Dispatcher or the kernel changes) installs `cmake clang libclang-dev` and
+    runs clippy and tests on `dispatcher-http`, `dispatcher-host` and
+    `dispatcher-cli` with `--features dispatcher-cli/impersonate`, so both
+    configurations stay green.
+  - `quarry (databases)` (not required, when Quarry or the kernel changes)
+    runs Quarry's tests against Postgres, MySQL and MariaDB service
+    containers. DuckDB, quarry-core's opt-in `duckdb` feature, compiles
+    DuckDB's C++ (about half an hour without a cache), so `quarry (duckdb)`
+    has its own job and cache: when the DuckDB engine, the `Engine` trait
+    (`engine/mod.rs`) or its tests change, or a `Cargo.toml`/`Cargo.lock`
+    line names duckdb; nightly (`schedule`); on manual runs; never in the
+    merge queue.
+  - `generated docs drift check` (Quarry, examples, kernel or
+    `docs/generated/`) and the extension job (`extension/`) are not required.
 
 ## 12. Website and generated docs
 
@@ -4832,9 +4872,15 @@ checklist and every secret are in `docs/releasing.md`.
   branch commits stay free-form. Linting only the title (not every commit)
   is what squash merging makes possible.
   - Nothing is published to crates.io, so release-plz runs `git_only`
-    (the last version is the last `v*` tag) with semver checks off. All
-    crates share one version (one group), one tag and one changelog, written
-    for `dispatcher-cli` with every crate's commits included.
+    (the last version is the last `v*` tag) with semver checks off. The
+    `dispatcher-*` and `windlass-*` kernel crates share one version (one
+    group), one tag and one changelog, written for `dispatcher-cli` with
+    every crate's commits included; Quarry, the mesh tool and the examples
+    are `release = false`. In `git_only` mode release-plz looks every
+    package up in the last tag's checkout, so a crate newer than that tag
+    needs `git_only = false` until it is released (`docs/releasing.md`,
+    "Adding a crate"); `release-plz-check.yml` runs `release-plz update`
+    on PRs that touch the manifests to catch this before `main`.
   - release-plz creates no GitHub Release; release.yml does, with the
     assets and the changelog section as notes. The tag is pushed with a
     token (`RELEASE_PLZ_TOKEN`), because a tag pushed with `GITHUB_TOKEN`

@@ -66,14 +66,57 @@ What counts:
 
 - A commit belongs to a crate when it changes files packaged with it: under
   `crates/<name>/`, or the root `README.md`, which every crate includes.
-  All crates are one version group: a change in any of them bumps the shared
-  version, and the changelog lists commits from all of them.
+  The `dispatcher-*` and `windlass-*` kernel crates are one version group
+  (`dispatcher`): a change in any of them bumps the shared version, and the
+  changelog lists commits from all of them. Quarry, the `windlass` mesh tool
+  (`windlass-mesh`) and the notes example have versions of their own and
+  are `release = false`: release-plz never releases them.
 - Only `feat`, `fix`, `perf`, `refactor` and `revert` commits (or any `!`
   breaking one of those) open a release PR. `docs`, `chore`, `ci`, `test`,
   `build` and `style` don't, and only `docs` commits that touch a crate
   are listed in the changelog (when a release happens anyway). Changes
   only to other files (`docs/`, the site, the extension, CI) never release
   and aren't listed.
+
+### Adding a crate
+
+Every workspace member needs a `[[package]]` entry in `release-plz.toml`:
+`version_group = "dispatcher"` (and a line in dispatcher-cli's
+`changelog_include`) for a crate that ships inside Dispatcher, or
+`release = false` for anything else.
+
+A crate that isn't in the last `v*` tag yet also needs `git_only = false`.
+In `git_only` mode release-plz finds each package's last release from the
+tag (`v{{ version }}` matches the shared tag for every crate), checks that
+tag out and looks the package up there to compare it with its released
+sources; a crate created after the tag isn't there, and the whole run fails
+with `cannot find package "<name>" in workspace ".../worktree"`.
+`release = false` doesn't skip that lookup. Out of `git_only`, a private
+crate isn't compared at all: it still gets the bumped version (it inherits
+`[workspace.package] version`), and its commits still reach the changelog
+when they also touch another crate of the group, but a commit that only
+touches it doesn't open a release PR. So, for a crate in the version group,
+remove `git_only = false` once the release that first contains it is
+tagged; for a `release = false` crate, keep it.
+
+This is what broke the release PR from #91 (the first `windlass-*` crate,
+after v0.1.2) until the fix: every Release-plz run on `main` failed with
+`cannot find package "windlass-core"`. The kernel crates carry
+`git_only = false` until v0.1.3 is tagged.
+
+[`release-plz-check.yml`](../.github/workflows/release-plz-check.yml) runs
+on PRs that touch `Cargo.toml`, `Cargo.lock`, a crate's or example's
+`Cargo.toml` or `release-plz.toml`: it checks that every workspace member
+has an entry and runs `release-plz update` (no token, no push), so a
+config that would break the release PR fails on the PR. It isn't a
+required check; don't merge past it. To run it locally, with the same
+version as CI (`version` in `release-plz.yml`):
+
+```sh
+cargo binstall release-plz@0.5.0   # or download it from the release-plz GitHub release
+release-plz update                 # on a clean tree; edits Cargo.toml, Cargo.lock, CHANGELOG.md
+git diff --stat && git checkout .  # see what the release PR would change, then undo it
+```
 
 ### Version bumps while we're at 0.x
 
@@ -117,7 +160,9 @@ the end of the file.
 1. **Before merging the release PR.** Check the version and read the
    changelog section; reword entries on the PR's branch if needed (the
    section is regenerated if another PR lands on `main` before you merge,
-   so edit just before merging). CI runs on the release PR too.
+   so edit just before merging). CI runs on the release PR too, on the whole
+   workspace (it changes `Cargo.toml` and `Cargo.lock`, which count as the
+   kernel; ARCHITECTURE.md §11).
 2. **Local bundle (optional).** `scripts/bundle-mac.sh --native-only` builds
    an ad-hoc signed app and DMG in `target/bundle/` in a few minutes.
 3. **Dry run (optional).** Actions, Release, Run workflow, on `main` with
