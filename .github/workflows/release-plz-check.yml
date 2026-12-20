@@ -1,0 +1,63 @@
+name: Release-plz check
+
+# Catches, on the PR, a change that would break the release PR on main
+# (docs/releasing.md, "Adding a crate"): runs `release-plz update` (local
+# only: no token, no push, no PR) with the release-plz version that
+# release-plz.yml uses, and checks that every workspace member has a
+# `[[package]]` entry in release-plz.toml. Not a required check.
+
+on:
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/*/Cargo.toml
+      - examples/*/Cargo.toml
+      - release-plz.toml
+      - .github/workflows/release-plz.yml
+      - .github/workflows/release-plz-check.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-plz-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: release-plz update
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # release-plz reads the v* tags and the history since the last one.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install release-plz
+        uses: taiki-e/install-action@v2
+        with:
+          # Keep in step with `version` in release-plz.yml.
+          tool: release-plz@0.5.0
+      - name: Every workspace member is in release-plz.toml
+        run: |
+          members=$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.packages[].name' | sort)
+          configured=$(grep -A1 '^\[\[package\]\]' release-plz.toml | sed -n 's/^name = "\(.*\)"$/\1/p' | sort)
+          missing=$(comm -23 <(echo "$members") <(echo "$configured"))
+          if [ -n "$missing" ]; then
+            for name in $missing; do
+              echo "::error file=release-plz.toml::No [[package]] entry for workspace member \"$name\". Add one: in the dispatcher version group, or release = false (docs/releasing.md, Adding a crate)."
+            done
+            exit 1
+          fi
+      - name: Run release-plz update (no push)
+        run: |
+          if ! release-plz update; then
+            echo "::error file=release-plz.toml::release-plz update failed, so the release PR on main would fail too. A crate newer than the last v* tag needs git_only = false in release-plz.toml (docs/releasing.md, Adding a crate)."
+            exit 1
+          fi
+          echo "What the release PR would change:"
+          git diff --stat

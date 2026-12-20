@@ -4832,9 +4832,15 @@ checklist and every secret are in `docs/releasing.md`.
   branch commits stay free-form. Linting only the title (not every commit)
   is what squash merging makes possible.
   - Nothing is published to crates.io, so release-plz runs `git_only`
-    (the last version is the last `v*` tag) with semver checks off. All
-    crates share one version (one group), one tag and one changelog, written
-    for `dispatcher-cli` with every crate's commits included.
+    (the last version is the last `v*` tag) with semver checks off. The
+    `dispatcher-*` and `windlass-*` kernel crates share one version (one
+    group), one tag and one changelog, written for `dispatcher-cli` with
+    every crate's commits included; Quarry, the mesh tool and the examples
+    are `release = false`. In `git_only` mode release-plz looks every
+    package up in the last tag's checkout, so a crate newer than that tag
+    needs `git_only = false` until it is released (`docs/releasing.md`,
+    "Adding a crate"); `release-plz-check.yml` runs `release-plz update`
+    on PRs that touch the manifests to catch this before `main`.
   - release-plz creates no GitHub Release; release.yml does, with the
     assets and the changelog section as notes. The tag is pushed with a
     token (`RELEASE_PLZ_TOKEN`), because a tag pushed with `GITHUB_TOKEN`
