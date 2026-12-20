@@ -9,6 +9,10 @@ name: Release-plz
 #   release.yml (build, sign, GitHub Release, Homebrew tap). Nothing goes to
 #   crates.io and release-plz creates no GitHub Release of its own.
 #
+# release-plz-check.yml runs `release-plz update` on PRs that touch the
+# manifests or release-plz.toml, so a config that would break these jobs
+# fails there first (docs/releasing.md, "Adding a crate").
+#
 # Both use the RELEASE_PLZ_TOKEN secret, not GITHUB_TOKEN: a tag pushed with
 # GITHUB_TOKEN doesn't start other workflows (release.yml would never run),
 # and neither does a PR it opens (CI wouldn't run on the release PR).
@@ -50,6 +54,8 @@ jobs:
         uses: release-plz/action@v0.5
         with:
           command: release
+          # Keep in step with release-plz-check.yml.
+          version: 0.5.0
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
 
@@ -83,5 +89,6 @@ jobs:
         uses: release-plz/action@v0.5
         with:
           command: release-pr
+          version: 0.5.0
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
