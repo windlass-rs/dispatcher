@@ -1,65 +1,190 @@
 name: CI
 
-# No `on.paths` filter: the jobs below always exist and are skipped when no
-# Rust input changed, so skipped checks count as passing under branch
-# protection instead of never reporting.
+# No `on.paths` filter: the jobs below always exist and skip what didn't
+# change, so skipped checks count as passing under branch protection instead
+# of never reporting.
 #
-# `merge_group`: PRs merge through the merge queue, which tests each one merged
-# with the latest main and needs the required checks (fmt, clippy + test
-# (ubuntu-latest), clippy + test (macos-latest)) to report on it by name.
+# What runs (ARCHITECTURE.md §11): the `changes` job sorts the PR's files by
+# product, and the required jobs (fmt, clippy + test (ubuntu-latest),
+# clippy + test (macos-latest)) lint and test only those products' crates:
+#
+#   kernel      crates/windlass-*, the root Cargo.toml and Cargo.lock, the
+#               toolchain and lint config: the whole workspace
+#   dispatcher  crates/dispatcher-*, tests/, examples/demo-workspace/,
+#               README.md: the dispatcher-* crates
+#   quarry      crates/quarry-*: the quarry-* crates
+#   examples    examples/notes/: windlass-example-notes
+#
+# More than one product, the merge queue (`merge_group`), pushes to main and
+# manual runs test the whole workspace: the queue, which tests each PR merged
+# with the latest main and must see the required checks by name, stays the
+# full safety net.
+#
+# The DuckDB engine (quarry-core's opt-in `duckdb` feature, which compiles
+# DuckDB's C++) has its own job, `quarry (duckdb)`: when its files or the
+# duckdb dependency change, nightly and on manual runs; never in the queue.
 on:
   push:
     branches: [main]
   pull_request:
   merge_group:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 concurrency:
   # Queue runs get their own ref (gh-readonly-queue/main/pr-N-...), so PR
-  # pushes never cancel them; only superseded PR runs are cancelled.
-  group: ci-${{ github.ref }}
+  # pushes never cancel them; only superseded PR runs are cancelled. The
+  # event is in the group so a nightly run never waits on, or cancels a
+  # pending, push run on main.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
   pull-requests: read # dorny/paths-filter lists the PR's files through the API
 
+# No other CARGO_* or RUST_* variables at job level: Swatinem/rust-cache puts
+# them in its cache key, and the jobs that share a cache need the same key.
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # No debug info: smaller caches (the repository has 10 GB for all of them)
+  # and faster links. Panics still print their message and location.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   changes:
     runs-on: ubuntu-latest
-    # A merge group has no PR file list: everything runs in the queue.
     outputs:
-      rust: ${{ github.event_name == 'merge_group' || steps.filter.outputs.rust == 'true' }}
-      extension: ${{ github.event_name == 'merge_group' || steps.filter.outputs.extension == 'true' }}
-      generated: ${{ github.event_name == 'merge_group' || steps.filter.outputs.generated == 'true' }}
+      # `-p ...` for the products that changed, `--workspace`, or empty
+      # (nothing to lint or test).
+      packages: ${{ steps.scope.outputs.packages }}
+      # The product package sets, for the cache warm-up on main.
+      dispatcher-packages: ${{ steps.scope.outputs.dispatcher-packages }}
+      quarry-packages: ${{ steps.scope.outputs.quarry-packages }}
+      examples-packages: ${{ steps.scope.outputs.examples-packages }}
+      rust: ${{ steps.scope.outputs.rust }}
+      dispatcher: ${{ steps.scope.outputs.dispatcher }}
+      quarry: ${{ steps.scope.outputs.quarry }}
+      generated-docs: ${{ steps.scope.outputs.generated-docs }}
+      duckdb: ${{ steps.scope.outputs.duckdb }}
+      extension: ${{ steps.scope.outputs.extension }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # HEAD^1 is the base: of the PR merge commit, or the previous
+          # commit on main (squash merges). For the duckdb check below.
+          fetch-depth: 2
       - uses: dorny/paths-filter@v3
         id: filter
-        if: github.event_name != 'merge_group'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
           filters: |
-            rust:
-              - 'crates/**'
-              - 'examples/**'
+            kernel:
+              - 'crates/windlass-*/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'rustfmt.toml'
               - 'clippy.toml'
+            dispatcher:
+              - 'crates/dispatcher-*/**'
               - 'tests/**'
-              - '.github/workflows/ci.yml'
+              # Compiled into dispatcher-host (`init --example`).
+              - 'examples/demo-workspace/**'
+              # oneoff.rs checks the agents guide embedded in it.
+              - 'README.md'
+            quarry:
+              - 'crates/quarry-*/**'
+            examples:
+              - 'examples/notes/**'
+            duckdb:
+              - 'crates/quarry-core/src/engine/duckdb*'
+              # The Engine trait it implements.
+              - 'crates/quarry-core/src/engine/mod.rs'
+              - 'crates/quarry-core/tests/duckdb*'
             extension:
               - 'extension/**'
               # store.test.ts checks the dev key against DEV_EXTENSION_ID.
               - 'crates/dispatcher-browser/src/wire.rs'
-              - '.github/workflows/ci.yml'
             generated:
               - 'docs/generated/**'
               - 'scripts/generated-docs.sh'
+      - name: Decide what runs
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          KERNEL: ${{ steps.filter.outputs.kernel }}
+          DISPATCHER: ${{ steps.filter.outputs.dispatcher }}
+          QUARRY: ${{ steps.filter.outputs.quarry }}
+          EXAMPLES: ${{ steps.filter.outputs.examples }}
+          DUCKDB: ${{ steps.filter.outputs.duckdb }}
+          EXTENSION: ${{ steps.filter.outputs.extension }}
+          GENERATED: ${{ steps.filter.outputs.generated }}
+        run: |
+          set -euo pipefail
+          pkgs() { for d in "$@"; do printf -- '-p %s ' "$(basename "$d")"; done; }
+          dispatcher_pkgs=$(pkgs crates/dispatcher-*/)
+          quarry_pkgs=$(pkgs crates/quarry-*/)
+          examples_pkgs="-p windlass-example-notes"
+
+          # Everything (but DuckDB) in the queue, on main and on manual
+          # runs; nothing Rust on the nightly schedule.
+          all=false
+          case "$EVENT" in
+            merge_group | push | workflow_dispatch) all=true ;;
+            schedule) KERNEL=false DISPATCHER=false QUARRY=false EXAMPLES=false ;;
+          esac
+          [ "$KERNEL" = true ] && all=true
+          if $all; then DISPATCHER=true QUARRY=true EXAMPLES=true; fi
+
+          products=0 packages=""
+          if [ "$DISPATCHER" = true ]; then products=$((products + 1)); packages="$packages$dispatcher_pkgs"; fi
+          if [ "$QUARRY" = true ]; then products=$((products + 1)); packages="$packages$quarry_pkgs"; fi
+          if [ "$EXAMPLES" = true ]; then products=$((products + 1)); packages="$packages$examples_pkgs"; fi
+          # Two products: the whole workspace, whose build main caches
+          # (a union of package sets would resolve features of its own).
+          if $all || [ "$products" -gt 1 ]; then packages="--workspace"; fi
+
+          # DuckDB: its files, or a Cargo.toml/Cargo.lock line naming it
+          # (the duckdb crates' own entries; other lock changes under it
+          # wait for the nightly run).
+          duckdb=${DUCKDB:-false}
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
+            if git diff HEAD^1 HEAD -- Cargo.toml Cargo.lock 'crates/*/Cargo.toml' \
+              | grep -qiE '^[-+].*duckdb'; then
+              duckdb=true
+            fi
+          fi
+          case "$EVENT" in
+            schedule | workflow_dispatch) duckdb=true ;;
+            merge_group) duckdb=false ;;
+          esac
+
+          extension=${EXTENSION:-false} generated=${GENERATED:-false}
+          case "$EVENT" in merge_group | workflow_dispatch) extension=true generated=true ;; esac
+          rust=false
+          [ -n "$packages" ] && rust=true
+          generated_docs=false
+          if [ "$generated" = true ] || [ "$QUARRY" = true ] || [ "$EXAMPLES" = true ]; then
+            generated_docs=true
+          fi
+          [ "$EVENT" = schedule ] && generated_docs=false extension=false
+
+          {
+            echo "packages=$packages"
+            echo "dispatcher-packages=$dispatcher_pkgs"
+            echo "quarry-packages=$quarry_pkgs"
+            echo "examples-packages=$examples_pkgs"
+            echo "rust=$rust"
+            echo "dispatcher=$DISPATCHER"
+            echo "quarry=$QUARRY"
+            echo "generated-docs=$generated_docs"
+            echo "duckdb=$duckdb"
+            echo "extension=$extension"
+          } | tee -a "$GITHUB_OUTPUT"
 
   extension:
     needs: changes
@@ -90,32 +215,35 @@ jobs:
     # No job-level `if`: the conflict-marker check covers every file, docs
     # included, so the job always runs and only the cargo steps skip.
     env:
-      RUST_CHANGED: ${{ needs.changes.outputs.rust }}
+      RUN_CARGO: ${{ needs.changes.outputs.rust }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: No merge-conflict markers
         run: scripts/check-conflict-markers.sh
       - name: Install toolchain (from rust-toolchain.toml)
-        if: env.RUST_CHANGED == 'true'
+        if: env.RUN_CARGO == 'true'
         run: rustup show active-toolchain || rustup toolchain install
-      - if: env.RUST_CHANGED == 'true'
+      - if: env.RUN_CARGO == 'true'
         run: cargo fmt --all --check
 
   # The reference docs of the apps on the Windlass kernel and of the kernel's
   # own actions (windlass-docs), committed under docs/generated/: rebuilt
-  # from the code and compared. Not a required check; the fix is
-  # `scripts/generated-docs.sh` and a commit.
+  # from the code and compared. Builds notes and quarry, so it runs when
+  # they, the kernel or docs/generated/ change. Not a required check; the
+  # fix is `scripts/generated-docs.sh` and a commit.
   generated-docs:
     name: generated docs drift check
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.generated == 'true'
+    if: needs.changes.outputs.generated-docs == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: scripts/generated-docs.sh --check
 
   check:
@@ -126,7 +254,7 @@ jobs:
     # "clippy + test (ubuntu-latest)" / "(macos-latest)" checks, which then
     # block the merge. The job always runs and its steps skip instead.
     env:
-      RUST_CHANGED: ${{ needs.changes.outputs.rust }}
+      PACKAGES: ${{ needs.changes.outputs.packages }}
     strategy:
       fail-fast: false
       matrix:
@@ -134,24 +262,48 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        if: env.RUST_CHANGED == 'true'
+        if: env.PACKAGES != ''
       # GPUI's packages. No cmake or libclang: BoringSSL only comes with the
       # non-default `impersonate` feature (the `impersonate` job below).
       - name: Install system dependencies
-        if: env.RUST_CHANGED == 'true' && runner.os == 'Linux'
+        if: env.PACKAGES != '' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libfontconfig-dev \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
       - name: Install toolchain (from rust-toolchain.toml)
-        if: env.RUST_CHANGED == 'true'
+        if: env.PACKAGES != ''
         run: rustup show active-toolchain || rustup toolchain install
+      # One cache per OS, saved only from main, where the whole workspace
+      # (and below, each product on its own) is built; PRs and queue runs
+      # restore it. `quarry (databases)` shares the Linux one.
       - uses: Swatinem/rust-cache@v2
-        if: env.RUST_CHANGED == 'true'
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-        if: env.RUST_CHANGED == 'true'
-      - run: cargo test --workspace --locked
-        if: env.RUST_CHANGED == 'true'
+        id: cache
+        if: env.PACKAGES != ''
+        with:
+          shared-key: workspace
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy $PACKAGES --all-targets --locked -- -D warnings
+        if: env.PACKAGES != ''
+      - run: cargo test $PACKAGES --locked
+        if: env.PACKAGES != ''
+      # A product's crates alone resolve some dependencies' features
+      # differently from the whole workspace (and rebuild them), so on main,
+      # when the cache is about to be saved anew, build each product's set
+      # too: PRs that touch one product then start fully cached.
+      - name: Warm the cache for single-product runs
+        if: >-
+          env.PACKAGES != '' && github.ref == 'refs/heads/main' &&
+          github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          DISPATCHER_PACKAGES: ${{ needs.changes.outputs.dispatcher-packages }}
+          QUARRY_PACKAGES: ${{ needs.changes.outputs.quarry-packages }}
+          EXAMPLES_PACKAGES: ${{ needs.changes.outputs.examples-packages }}
+        run: |
+          for set in "$DISPATCHER_PACKAGES" "$QUARRY_PACKAGES" "$EXAMPLES_PACKAGES"; do
+            cargo clippy $set --all-targets --locked -- -D warnings
+            cargo test $set --locked --no-run
+          done
 
   # The impersonated transport (`--features impersonate`, ARCHITECTURE.md §6)
   # is off by default and in release builds; build and test it here so it
@@ -160,7 +312,7 @@ jobs:
   impersonate:
     name: clippy + test (impersonate)
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.dispatcher == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -172,6 +324,8 @@ jobs:
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: >-
           cargo clippy -p dispatcher-http -p dispatcher-host -p dispatcher-cli
           --features dispatcher-cli/impersonate --all-targets --locked -- -D warnings
@@ -179,15 +333,15 @@ jobs:
           cargo test -p dispatcher-http -p dispatcher-host -p dispatcher-cli
           --features dispatcher-cli/impersonate --locked
 
-  # Quarry against real databases: Postgres, MySQL and MariaDB, plus the
-  # opt-in DuckDB engine
+  # Quarry against real databases: Postgres, MySQL and MariaDB
   # (crates/quarry-core/tests/{postgres,mysql}.rs and the CLI tests skip
-  # their parts without QUARRY_TEST_{POSTGRES,MYSQL,MARIADB}_URL). Runs on
-  # merge groups too (`changes` says rust there). Not a required check.
+  # their parts without QUARRY_TEST_{POSTGRES,MYSQL,MARIADB}_URL), without
+  # DuckDB (`quarry (duckdb)`). When Quarry or the kernel changes, and in the
+  # queue. Not a required check.
   quarry-databases:
     name: quarry (databases)
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.quarry == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -230,9 +384,10 @@ jobs:
       QUARRY_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
       QUARRY_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/quarry
       QUARRY_TEST_MARIADB_URL: mysql://root:root@127.0.0.1:3307/quarry
+      QUARRY_PACKAGES: ${{ needs.changes.outputs.quarry-packages }}
     steps:
       - uses: actions/checkout@v4
-      # The same packages as `check`, so this job builds like the others.
+      # The same packages as `check`, whose Linux cache this job restores.
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -240,10 +395,36 @@ jobs:
             libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
-      # The DuckDB engine is an opt-in feature (it compiles DuckDB's C++),
-      # built and tested only here; its own cache key keeps the build.
+      # `check`'s Linux cache (main builds Quarry's package set into it), so
+      # never saved from here.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: duckdb
-      - run: cargo test -p quarry-core -p quarry-cli --locked --features quarry-core/duckdb,quarry-cli/duckdb
-      - run: cargo clippy -p quarry-core --features duckdb --all-targets --locked -- -D warnings
+          shared-key: workspace
+          save-if: false
+      # Quarry's whole package set, as `check` builds it: the same features,
+      # so the cached dependencies fit.
+      - run: cargo test $QUARRY_PACKAGES --locked
+
+  # The opt-in DuckDB engine (quarry-core and quarry-cli's `duckdb` feature).
+  # Compiling DuckDB's C++ takes most of half an hour without a cache, so it
+  # runs only when its engine, its tests or the duckdb dependency change,
+  # nightly and on manual runs, never in the merge queue. Its own cache,
+  # saved from main (the nightly run). Not a required check.
+  quarry-duckdb:
+    name: quarry (duckdb)
+    needs: changes
+    if: needs.changes.outputs.duckdb == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: >-
+          cargo clippy -p quarry-core -p quarry-cli
+          --features quarry-core/duckdb,quarry-cli/duckdb --all-targets --locked -- -D warnings
+      - run: >-
+          cargo test -p quarry-core -p quarry-cli
+          --features quarry-core/duckdb,quarry-cli/duckdb --locked
