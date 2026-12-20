@@ -226,6 +226,8 @@ pub async fn place(
             object,
         });
     }
+    // Namespaces first, as their objects need them (stable otherwise).
+    out.sort_by_key(|p| p.kind.kind() != "Namespace");
     Ok(out)
 }
 
@@ -256,14 +258,21 @@ pub async fn apply(
     for p in planned {
         let api = conn.api(&p.kind, p.namespace.as_deref());
         let live = api.get_opt(&p.name).await.map_err(kube_error)?;
-        let result = api
-            .patch(&p.name, &params, &Patch::Apply(&p.object))
-            .await
-            .map_err(kube_error)?;
+        let result = match api.patch(&p.name, &params, &Patch::Apply(&p.object)).await {
+            Ok(result) => serde_json::to_value(&result).unwrap_or(Value::Null),
+            // A dry run can't place an object in a namespace the same
+            // manifest creates: show it as written.
+            Err(kube::Error::Api(status))
+                if !commit && status.code == 404 && creates_namespace(planned, p) =>
+            {
+                p.object.clone()
+            }
+            Err(e) => return Err(kube_error(e)),
+        };
         let mut before = live
             .as_ref()
             .map(|l| diff::prune(&serde_json::to_value(l).unwrap_or(Value::Null)));
-        let mut after = diff::prune(&serde_json::to_value(&result).unwrap_or(Value::Null));
+        let mut after = diff::prune(&result);
         mask::mask_pair(before.as_mut(), &mut after);
         let d = diff::unified(before.as_ref(), Some(&after), &p.path());
         text.push_str(&d.text);
@@ -284,6 +293,16 @@ pub async fn apply(
     }
     preview.diff.text = text;
     Ok(preview)
+}
+
+/// Whether `p`'s namespace is one `planned` creates (and doesn't exist
+/// yet, since a dry run failed on it).
+fn creates_namespace(planned: &[Planned], p: &Planned) -> bool {
+    p.namespace.as_ref().is_some_and(|ns| {
+        planned
+            .iter()
+            .any(|o| o.kind.kind() == "Namespace" && &o.name == ns)
+    })
 }
 
 /// The names of the objects of `kind` in `namespace` that `selector`
