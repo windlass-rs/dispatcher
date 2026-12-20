@@ -3,9 +3,15 @@
 #
 # - Nothing is published to crates.io: versions come from git tags
 #   (`git_only`), and release.yml builds and publishes the GitHub Release.
-# - Every crate shares `[workspace.package] version`, so all of them are one
-#   version group; only dispatcher-cli creates the tag and writes the root
-#   CHANGELOG.md, with every other crate's commits included.
+# - The dispatcher-* and windlass-* crates share `[workspace.package]
+#   version`, so they are one version group; only dispatcher-cli creates the
+#   tag and writes the root CHANGELOG.md, with the others' commits included.
+#   Quarry, the windlass mesh tool and the notes example have versions of
+#   their own and are `release = false`.
+# - Every workspace member needs a `[[package]]` entry here, and a crate
+#   newer than the last tag needs `git_only = false` (docs/releasing.md,
+#   "Adding a crate"); .github/workflows/release-plz-check.yml fails on PRs
+#   that would break this.
 # - Commits are attributed to a crate by the files they touch in its package
 #   (`crates/<name>/`, plus the root README.md every crate includes); a
 #   change only to docs/, the site, the extension or CI never releases.
@@ -95,66 +101,95 @@ version_group = "dispatcher"
 
 # The Windlass kernel ships inside Dispatcher until it has its own repo and
 # release flow (docs/plans/windlass.md, wave 4).
+#
+# `git_only = false`: these crates are newer than the last tag (v0.1.2). In
+# `git_only` mode release-plz checks out that tag to compare each package
+# with its released sources and fails ("cannot find package ... in
+# workspace") when the package isn't there. Out of `git_only`, a private
+# crate isn't compared at all: it still inherits the bumped version, and
+# its commits still reach the changelog when they also touch another crate
+# of the group. Remove these lines once the first tag that contains the
+# crate exists (v0.1.3), so a change to the kernel alone releases
+# Dispatcher again (docs/releasing.md, "Adding a crate").
 [[package]]
 name = "windlass-cli"
 version_group = "dispatcher"
+git_only = false
 
 [[package]]
 name = "windlass-core"
 version_group = "dispatcher"
+git_only = false
 
 [[package]]
 name = "windlass-daemon"
 version_group = "dispatcher"
+git_only = false
 
 [[package]]
 name = "windlass-docs"
 version_group = "dispatcher"
+git_only = false
 
 [[package]]
 name = "windlass-keychain"
 version_group = "dispatcher"
+git_only = false
 
 [[package]]
 name = "windlass-mcp"
 version_group = "dispatcher"
+git_only = false
 
 [[package]]
 name = "windlass-protocol"
 version_group = "dispatcher"
+git_only = false
 
 [[package]]
 name = "windlass-ui"
 version_group = "dispatcher"
+git_only = false
 
+# Not released by release-plz. `release = false` alone isn't enough:
+# release-plz still looks up every `git_only` package's last tag and fails
+# when the crate isn't in it, so these are also `git_only = false` (nothing
+# to look up; docs/releasing.md, "Adding a crate").
+#
 # Quarry (docs/plans/windlass.md): its own versions, never
 # released with Dispatcher.
 [[package]]
 name = "quarry-core"
 release = false
+git_only = false
 
 [[package]]
 name = "quarry-cli"
 release = false
+git_only = false
 
 [[package]]
 name = "quarry-daemon"
 release = false
+git_only = false
 
 [[package]]
 name = "quarry-app"
 release = false
+git_only = false
 
 # The app mesh's `windlass` tool: its own version, not released with
 # Dispatcher (yet).
 [[package]]
 name = "windlass-mesh"
 release = false
+git_only = false
 
 # The Windlass example app (examples/notes): never released.
 [[package]]
 name = "windlass-example-notes"
 release = false
+git_only = false
 
 [changelog]
 # release.yml takes the release notes from the section whose heading starts
