@@ -13,11 +13,9 @@ use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
-use windlass_core::action::{ActionError, CancellationToken, ErrorCode};
+use windlass_core::action::{ActionError, Caller, CancellationToken, ErrorCode};
 
 use crate::ops::Conn;
 
@@ -41,59 +39,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// One forward, running or stopped. The typed record other apps discover
-/// through `port.list` (Dispatcher could use `url` as an environment's
-/// base URL).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ForwardInfo {
-    /// What `port.stop` takes.
-    pub id: String,
-    pub context: String,
-    pub namespace: String,
-    /// What was asked for: `service/api`, `deployment/api`, `pod/api-7d9f`.
-    pub target: String,
-    /// The port asked for (a Service's own port, for a Service).
-    pub port: u16,
-    /// The pod the connections go to.
-    pub pod: String,
-    /// Its port.
-    pub pod_port: u16,
-    /// Always on 127.0.0.1.
-    pub local_port: u16,
-    /// `127.0.0.1:54321`.
-    pub address: String,
-    /// `http://127.0.0.1:54321`.
-    pub url: String,
-    /// The context is prod.
-    pub prod: bool,
-    /// Who started it (`Claude Code`, `you`).
-    pub started_by: String,
-    /// Unix milliseconds.
-    pub started_ms: u64,
-    /// It stops after this long without a connection.
-    pub idle_timeout_secs: u64,
-    /// Connections so far.
-    pub connections: u64,
-    /// Connections open now.
-    pub active: u64,
-    /// The last connection's end (or the start), Unix milliseconds.
-    pub last_used_ms: u64,
-    /// The last connection's error (`connection refused`, ...).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_error: Option<String>,
-    /// Why it stopped; absent while it runs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stopped: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stopped_ms: Option<u64>,
-}
-
-impl ForwardInfo {
-    /// `service/api on kind-dev at 127.0.0.1:54321`.
-    pub fn phrase(&self) -> String {
-        format!("{} on {} at {}", self.target, self.context, self.address)
-    }
-}
+pub use capstan_api::ForwardInfo;
 
 /// What to forward, worked out by `port.forward`.
 #[derive(Debug, Clone)]
@@ -108,11 +54,15 @@ pub struct Plan {
     pub local_port: u16,
     pub prod: bool,
     pub started_by: String,
+    /// The agent (or other app) that started it; `None` for the user's own
+    /// clients. Agents may stop only their own forwards without asking.
+    pub owner: Option<Caller>,
     pub idle: Duration,
 }
 
 struct Running {
     info: Arc<Mutex<ForwardInfo>>,
+    owner: Option<Caller>,
     stop: CancellationToken,
 }
 
@@ -168,6 +118,20 @@ impl Forwards {
                 && f.port == plan.port
                 && (plan.local_port == 0 || plan.local_port == f.local_port)
         })
+    }
+
+    /// The running forwards `port.stop` would stop (forward `id`, or every
+    /// one with `all`), each with who started it (`None`: the user).
+    pub fn owned(&self, id: Option<&str>, all: bool) -> Vec<(ForwardInfo, Option<Caller>)> {
+        let state = self.lock();
+        let mut out: Vec<(ForwardInfo, Option<Caller>)> = state
+            .running
+            .iter()
+            .filter(|(key, _)| all || id == Some(key.as_str()))
+            .map(|(_, r)| (locked(&r.info).clone(), r.owner.clone()))
+            .collect();
+        out.sort_by_key(|(f, _)| (f.started_ms, f.id.clone()));
+        out
     }
 
     /// What keeps the daemon busy: one phrase per running forward.
@@ -263,6 +227,7 @@ impl Forwards {
             id.clone(),
             Running {
                 info: Arc::clone(&shared),
+                owner: plan.owner.clone(),
                 stop: stop.clone(),
             },
         );

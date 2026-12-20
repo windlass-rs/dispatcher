@@ -67,6 +67,11 @@ pub const CONTEXTS: &[(&str, &str)] = &[
 
 impl Kube {
     pub fn new() -> Self {
+        Self::with_policy(None)
+    }
+
+    /// With the user's rules `policy` (a `policy.toml`'s text).
+    pub fn with_policy(policy: Option<&str>) -> Self {
         let fake = FakeApi::start();
         let dir = tempfile::tempdir().unwrap();
         let kubeconfig = dir.path().join("kubeconfig");
@@ -81,10 +86,15 @@ impl Kube {
         )
         .unwrap();
         let audit = Arc::new(Audit::default());
+        let policy_file = policy.map(|text| {
+            let path = dir.path().join("policy.toml");
+            std::fs::write(&path, text).unwrap();
+            path
+        });
         let registry = capstan_core::registry(Options {
             clusters: Arc::new(Clusters::at(vec![kubeconfig.clone()])),
             config: ConfigStore::new(Some(config.clone())),
-            policy_file: None,
+            policy_file,
             audit: Some(Arc::clone(&audit) as Arc<dyn AuditSink>),
             broker: ApprovalBroker::no_responder(),
         })

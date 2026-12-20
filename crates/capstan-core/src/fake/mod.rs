@@ -8,7 +8,8 @@
 //! `scale` subresource, pod logs (`tailLines`, `previous`) and `/version`,
 //! and over WebSockets (the channel protocols kube speaks) `exec` and
 //! `portforward` ([`stream`]). Every request is recorded
-//! ([`FakeApi::requests`]). It is not a conformance-grade server: apply
+//! ([`FakeApi::requests`]). A pod port can be served by a real server
+//! ([`FakeApi::route`]). It is not a conformance-grade server: apply
 //! merges rather than tracking field owners.
 
 use std::collections::{BTreeMap, HashMap};
@@ -40,6 +41,8 @@ struct Store {
     previous_logs: HashMap<(String, String), String>,
     requests: Vec<String>,
     version: u64,
+    /// Pod ports served by a real server: (pod, port) → its address.
+    routes: HashMap<(String, u16), SocketAddr>,
 }
 
 type Shared = Arc<Mutex<Store>>;
@@ -167,6 +170,14 @@ impl FakeApi {
         }
     }
 
+    /// Serves pod `pod`'s port `port` from a real server at `to`: a port
+    /// forward to it connects there and relays the bytes both ways, so a
+    /// test can put a real server (an HTTP mock, a database) behind a
+    /// forward. Other ports keep the built-in answer.
+    pub fn route(&self, pod: &str, port: u16, to: SocketAddr) {
+        lock(&self.state).routes.insert((pod.to_owned(), port), to);
+    }
+
     /// Every request so far: `METHOD /path?query`.
     pub fn requests(&self) -> Vec<String> {
         lock(&self.state).requests.clone()
@@ -179,6 +190,7 @@ impl FakeApi {
         store.logs.clear();
         store.previous_logs.clear();
         store.requests.clear();
+        store.routes.clear();
     }
 }
 

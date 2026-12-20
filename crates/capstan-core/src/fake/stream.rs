@@ -43,6 +43,9 @@ enum Session {
         ports: Vec<u16>,
         /// The container ports the pod declares (empty: any port answers).
         declared: Vec<u16>,
+        /// A real server for each port, if one serves it
+        /// ([`FakeApi::route`](super::FakeApi::route)).
+        routes: Vec<Option<std::net::SocketAddr>>,
     },
 }
 
@@ -148,7 +151,7 @@ pub(super) fn upgrade(state: &Shared, req: &mut Request) -> Response {
             )
         }
         "portforward" => {
-            let ports = query
+            let ports: Vec<u16> = query
                 .iter()
                 .filter(|(k, _)| k == "ports")
                 .flat_map(|(_, v)| v.split(',').map(str::to_owned).collect::<Vec<_>>())
@@ -161,11 +164,16 @@ pub(super) fn upgrade(state: &Shared, req: &mut Request) -> Response {
                 .filter_map(|p| p.get("containerPort").and_then(Value::as_u64))
                 .filter_map(|p| u16::try_from(p).ok())
                 .collect();
+            let routes = ports
+                .iter()
+                .map(|p| store.routes.get(&(name.clone(), *p)).copied())
+                .collect();
             (
                 Session::Forward {
                     pod: name,
                     ports,
                     declared,
+                    routes,
                 },
                 V4,
             )
@@ -197,7 +205,11 @@ pub(super) fn upgrade(state: &Shared, req: &mut Request) -> Response {
                 pod,
                 ports,
                 declared,
-            } => forward(ws, &pod, &ports, &declared).await,
+                routes,
+            } => match routes.as_slice() {
+                [Some(to)] => relay(ws, ports[0], *to).await,
+                _ => forward(ws, &pod, &ports, &declared).await,
+            },
         }
     });
     Response::builder()
@@ -383,6 +395,59 @@ async fn exec(ws: Ws, command: &[String], stdin: bool, env: &[(String, String)],
     };
     let _ = tx.send(frame(3, status.to_string().as_bytes())).await;
     let _ = tx.send(Message::Close(None)).await;
+}
+
+/// One port-forward connection to a real server at `to`: the port's two
+/// channels announced, then the data channel relayed both ways until
+/// either side closes.
+async fn relay(ws: Ws, port: u16, to: std::net::SocketAddr) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut tx, mut rx) = ws.split();
+    for channel in [0u8, 1] {
+        if tx.send(frame(channel, &port.to_le_bytes())).await.is_err() {
+            return;
+        }
+    }
+    let Ok(stream) = tokio::net::TcpStream::connect(to).await else {
+        let message = format!("error forwarding port {port}: failed to connect to {to}");
+        let _ = tx.send(frame(1, message.as_bytes())).await;
+        let _ = tx.send(Message::Close(None)).await;
+        return;
+    };
+    let (mut read, mut write) = stream.into_split();
+    let upstream = async {
+        while let Some(Ok(message)) = rx.next().await {
+            match message {
+                Message::Binary(bytes) if bytes.len() > 1 && bytes[0] == 0 => {
+                    if write.write_all(&bytes[1..]).await.is_err() {
+                        break;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        let _ = write.shutdown().await;
+    };
+    let downstream = async {
+        let mut buf = vec![0u8; 16 * 1024];
+        loop {
+            match read.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(frame(0, &buf[..n])).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = tx.send(Message::Close(None)).await;
+    };
+    // The server's answer ends the connection (or the client closes it).
+    tokio::select! {
+        () = downstream => {}
+        () = async { upstream.await; std::future::pending::<()>().await } => {}
+    }
 }
 
 /// One port-forward connection: each port's two channels announced, then

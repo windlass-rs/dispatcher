@@ -64,19 +64,15 @@ fn user_only(cx: &ActionContext, what: &str) -> Result<(), ActionError> {
     }
 }
 
-/// Where every call but `context.list` happens.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct On {
-    /// The kubeconfig context (`capstan contexts` lists them). Always
-    /// named: there is no default context.
-    pub context: String,
-    /// The namespace. Default: the context's, else `default`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
+pub use capstan_api::On;
+
+/// [`On`]'s namespace on a connection.
+pub(crate) trait OnExt {
+    fn namespace<'a>(&'a self, conn: &'a Conn) -> &'a str;
 }
 
-impl On {
-    pub(crate) fn namespace<'a>(&'a self, conn: &'a Conn) -> &'a str {
+impl OnExt for On {
+    fn namespace<'a>(&'a self, conn: &'a Conn) -> &'a str {
         self.namespace
             .as_deref()
             .unwrap_or_else(|| conn.info.default_namespace())
@@ -85,59 +81,7 @@ impl On {
 
 // ---------------------------------------------------------------- contexts
 
-#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
-pub struct ContextListInput {
-    /// Also ask each cluster for its version (5 s timeout each), to tell
-    /// which ones answer.
-    #[serde(default)]
-    pub check: bool,
-}
-
-/// One context, with Capstan's view of it.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct ContextRow {
-    pub name: String,
-    pub cluster: String,
-    pub server: String,
-    /// The kubeconfig user it acts as (a name, never a credential).
-    pub user: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
-    pub current: bool,
-    pub tags: Vec<String>,
-    /// Prod contexts: every change asks the user, every time, and agents
-    /// can't delete there.
-    pub prod: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prod_reason: Option<String>,
-    /// capstan.toml's tags were written for another server or user: they
-    /// don't apply (a stale `prod` still does).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stale: bool,
-    /// Agents never change anything in these.
-    pub protected_namespaces: Vec<String>,
-    /// With `check`: whether the cluster answered.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reachable: Option<bool>,
-    /// With `check`: the server's version, or why it didn't answer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ContextListOutput {
-    /// The kubeconfig files read.
-    pub kubeconfig: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current: Option<String>,
-    pub contexts: Vec<ContextRow>,
-    /// capstan.toml, where tags and protected namespaces live.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config: Option<String>,
-    /// Why capstan.toml can't be used (every context is then prod).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_error: Option<String>,
-}
+pub use capstan_api::{ContextListInput, ContextListOutput, ContextRow};
 
 pub(crate) fn context_row(
     info: &crate::clusters::ContextInfo,

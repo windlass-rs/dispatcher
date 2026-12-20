@@ -175,6 +175,14 @@ name = "capstan-cli"
 release = false
 git_only = false
 
+# Capstan's contract for other apps (types, and typed mesh calls). Dispatcher
+# links it, but its behavior there comes from dispatcher-host, whose commits
+# are Dispatcher's; the contract keeps Capstan's version.
+[[package]]
+name = "capstan-api"
+release = false
+git_only = false
+
 # The app mesh's `windlass` tool: its own version, not released with
 # Dispatcher (yet).
 [[package]]

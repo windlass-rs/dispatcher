@@ -104,6 +104,10 @@ jobs:
               - 'crates/quarry-*/**'
             capstan:
               - 'crates/capstan-*/**'
+            # Capstan's contract crate: Dispatcher and Quarry build on it
+            # (their mesh integrations), so they are tested too.
+            contract:
+              - 'crates/capstan-api/**'
             examples:
               - 'examples/notes/**'
             duckdb:
@@ -126,6 +130,7 @@ jobs:
           DISPATCHER: ${{ steps.filter.outputs.dispatcher }}
           QUARRY: ${{ steps.filter.outputs.quarry }}
           CAPSTAN: ${{ steps.filter.outputs.capstan }}
+          CONTRACT: ${{ steps.filter.outputs.contract }}
           EXAMPLES: ${{ steps.filter.outputs.examples }}
           DUCKDB: ${{ steps.filter.outputs.duckdb }}
           EXTENSION: ${{ steps.filter.outputs.extension }}
@@ -146,6 +151,7 @@ jobs:
             schedule) KERNEL=false DISPATCHER=false QUARRY=false CAPSTAN=false EXAMPLES=false ;;
           esac
           [ "$KERNEL" = true ] && all=true
+          if [ "${CONTRACT:-false}" = true ]; then DISPATCHER=true QUARRY=true; fi
           if $all; then DISPATCHER=true QUARRY=true CAPSTAN=true EXAMPLES=true; fi
 
           products=0 packages=""

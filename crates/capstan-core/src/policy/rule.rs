@@ -36,7 +36,7 @@ windlass_core::policy_rule! {
         pub kind: Option<OneOrMany>,
         /// Verbs: `contexts`, `list`, `get`, `logs`, `events`, `diff`,
         /// `apply`, `delete`, `scale`, `restart`, `undo`, `reveal`, `tag`,
-        /// `exec`, `forward`.
+        /// `exec`, `forward`, `stop`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub verb: Option<OneOrMany>,
         /// Whether the call is a dry run (`resource.apply` with `dry_run`).
@@ -49,6 +49,10 @@ windlass_core::policy_rule! {
         /// `false`: the context isn't in the kubeconfig.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub known: Option<bool>,
+        /// `port.stop`: whether every forward it stops was started by the
+        /// same caller.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub own: Option<bool>,
     }
 }
 
@@ -125,6 +129,9 @@ impl Rule for CapstanRule {
         }
         if let Some(bulk) = self.bulk {
             out.push(Arc::new(Flag::new("bulk", bulk, |t| t.bulk)));
+        }
+        if let Some(own) = self.own {
+            out.push(Arc::new(Flag::new("own", own, |t| t.own)));
         }
         Ok(out)
     }
