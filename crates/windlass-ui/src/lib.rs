@@ -28,13 +28,22 @@
 //! The app reaches its backend through an [`ActionClient`].
 
 pub mod approvals;
+pub mod button;
+pub mod caption;
+pub mod chip;
+pub mod code;
 pub mod connection;
 pub mod diff;
+pub mod empty;
 pub mod grid;
+pub mod inspector;
+pub mod nav;
+pub mod page;
 pub mod palette;
 pub mod runtime;
 pub mod settings;
 pub mod status;
+pub mod table;
 pub mod theme;
 pub mod ui;
 

@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::{
     grid::{GridData, GridSelection, cell_text},
+    theme,
     ui::{ActiveTheme as _, v_flex},
 };
 
@@ -83,7 +84,7 @@ pub fn select_row(state: &Entity<GridState>, row: usize, cx: &mut App) {
 
 /// The grid element.
 pub fn grid(state: &Entity<GridState>) -> impl IntoElement {
-    DataTable::new(state).stripe(true).bordered(false)
+    DataTable::new(state).stripe(false).bordered(false)
 }
 
 /// The width a column starts with: its longest name or sampled cell, in
@@ -141,13 +142,20 @@ impl TableDelegate for GridDelegate {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let column = self.data.columns.get(col_ix).cloned().unwrap_or_default();
+        // Column names keep their case (they are the data's own).
         v_flex()
             .w_full()
-            .child(div().truncate().child(column.name))
+            .font_family(theme::MONO_FONT_FAMILY)
+            .text_size(theme::TEXT_CAPTION)
+            .child(
+                div()
+                    .truncate()
+                    .text_color(theme::TEXT_2)
+                    .child(column.name),
+            )
             .children(column.detail.map(|detail| {
                 div()
                     .truncate()
-                    .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(detail)
             }))
@@ -168,7 +176,12 @@ impl TableDelegate for GridDelegate {
         }
         // One line per cell: newlines would break the row height.
         let text = text.replace(['\n', '\r'], " ");
-        let cell = div().w_full().truncate().child(text);
+        let cell = div()
+            .w_full()
+            .truncate()
+            .font_family(theme::MONO_FONT_FAMILY)
+            .text_size(theme::TEXT_MONO)
+            .child(text);
         if null {
             cell.text_color(cx.theme().muted_foreground)
         } else {
@@ -189,11 +202,7 @@ impl TableDelegate for GridDelegate {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        crate::ui::h_flex()
-            .size_full()
-            .justify_center()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child("No rows")
+        let _ = cx;
+        crate::empty::EmptyState::new("No rows")
     }
 }

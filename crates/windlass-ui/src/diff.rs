@@ -1,10 +1,13 @@
 //! A unified diff, read-only: its lines classified (pure, [`lines`]) and
-//! drawn ([`diff_view`]): additions green, removals red, hunk headers
-//! muted, in the monospace font, scrolling inside a box. Approval cards
-//! show one when the app's presenter has a diff
-//! ([`ApprovalPresenter::diff`](crate::approvals::ApprovalPresenter::diff)),
+//! drawn ([`diff_view`]): additions on the soft success fill, removals on
+//! the soft danger fill, headers and hunk lines in
+//! [`TEXT_3`](crate::theme::TEXT_3), in Geist Mono 12/20, scrolling inside
+//! a hairline box. Approval cards show one when the app's presenter has a
+//! diff ([`ApprovalPresenter::diff`](crate::approvals::ApprovalPresenter::diff)),
 //! and an app can put one anywhere (a dry run's result, a confirm
 //! dialog: [`ui::open_diff_confirm_dialog`](crate::ui::open_diff_confirm_dialog)).
+//! [`CodeView::diff`](crate::code::CodeView::diff) draws the same lines
+//! with the code view's chrome (copy button, no box).
 //!
 //! The text is the app's own: the view escapes nothing and computes no
 //! diff, so whatever masking the app did (Secret values, say) is what the
@@ -15,7 +18,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use crate::ui::ActiveTheme as _;
+use crate::theme;
 
 /// The most lines drawn; the rest is summed up in a last line.
 pub const MAX_LINES: usize = 2000;
@@ -106,65 +109,77 @@ pub fn stats(text: &str) -> (usize, usize) {
         })
 }
 
+/// One diff line, drawn: its fill and text color by kind, `pad` on each
+/// side.
+pub(crate) fn diff_row(line: DiffLine, pad: Pixels) -> Div {
+    let row = div()
+        .px(pad)
+        .whitespace_nowrap()
+        .child(if line.text.is_empty() {
+            " ".to_owned()
+        } else {
+            line.text
+        });
+    match line.kind {
+        DiffLineKind::Added => row
+            .bg(theme::SUCCESS_SOFT_BG)
+            .text_color(theme::SUCCESS_SOFT_TEXT),
+        DiffLineKind::Removed => row
+            .bg(theme::DANGER_SOFT_BG)
+            .text_color(theme::DANGER_SOFT_TEXT),
+        DiffLineKind::Hunk | DiffLineKind::Header | DiffLineKind::Note => {
+            row.text_color(theme::TEXT_3)
+        }
+        DiffLineKind::Context => row.text_color(theme::SYNTAX_PLAIN),
+    }
+}
+
+/// The drawn rows of `text`: at most [`MAX_LINES`], then a "more lines"
+/// note; "No change" for an empty diff.
+pub(crate) fn diff_rows(text: &str, pad: Pixels) -> Vec<Div> {
+    if text.trim().is_empty() {
+        return vec![div().px(pad).text_color(theme::TEXT_3).child("No change")];
+    }
+    let all = lines(text);
+    let more = all.len().saturating_sub(MAX_LINES);
+    let mut rows: Vec<Div> = all
+        .into_iter()
+        .take(MAX_LINES)
+        .map(|line| diff_row(line, pad))
+        .collect();
+    if more > 0 {
+        rows.push(
+            div()
+                .px(pad)
+                .text_color(theme::TEXT_3)
+                .child(format!("… {more} more lines")),
+        );
+    }
+    rows
+}
+
 /// The diff, drawn in a scrolling box at most `max_height` tall. `id` must
 /// be unique in the window (it keys the scroll position).
 pub fn diff_view(
     id: impl Into<ElementId>,
     text: &str,
     max_height: Pixels,
-    cx: &App,
+    _cx: &App,
 ) -> Stateful<Div> {
-    let theme = cx.theme();
-    let all = lines(text);
-    let more = all.len().saturating_sub(MAX_LINES);
-    let rows = all.into_iter().take(MAX_LINES).map(|line| {
-        let row = div()
-            .px_2()
-            .whitespace_nowrap()
-            .child(if line.text.is_empty() {
-                " ".to_owned()
-            } else {
-                line.text
-            });
-        match line.kind {
-            DiffLineKind::Added => row
-                .text_color(theme.success)
-                .bg(theme.success.opacity(0.12)),
-            DiffLineKind::Removed => row.text_color(theme.danger).bg(theme.danger.opacity(0.12)),
-            DiffLineKind::Hunk => row.text_color(theme.info),
-            DiffLineKind::Header | DiffLineKind::Note => row.text_color(theme.muted_foreground),
-            DiffLineKind::Context => row,
-        }
-    });
-    let body = if text.trim().is_empty() {
-        vec![
-            div()
-                .px_2()
-                .text_color(theme.muted_foreground)
-                .child("No change"),
-        ]
-    } else {
-        rows.collect()
-    };
     div()
         .id(id)
         .max_h(max_height)
         .min_h(px(24.))
         .overflow_scroll()
-        .py_1()
-        .rounded(theme.radius)
+        .py(theme::SPACE_6)
+        .rounded(theme::RADIUS)
         .border_1()
-        .border_color(theme.border)
-        .bg(theme.muted)
-        .font_family(theme.mono_font_family.clone())
-        .text_xs()
-        .children(body)
-        .children((more > 0).then(|| {
-            div()
-                .px_2()
-                .text_color(theme.muted_foreground)
-                .child(format!("… {more} more lines"))
-        }))
+        .border_color(theme::BORDER)
+        .bg(theme::BG)
+        .font_family(theme::MONO_FONT_FAMILY)
+        .text_size(theme::TEXT_MONO)
+        .line_height(px(20.))
+        .children(diff_rows(text, theme::SPACE_10))
 }
 
 #[cfg(test)]
@@ -189,5 +204,12 @@ mod tests {
         assert_eq!(stats(""), (0, 0));
         assert_eq!(hunk_counts("@@ -1,4 +1,3 @@"), Some((4, 3)));
         assert_eq!(hunk_counts("@@ -2 +2 @@ fn x"), Some((1, 1)));
+    }
+
+    #[test]
+    fn rows_are_capped() {
+        let long: String = (0..MAX_LINES + 5).map(|i| format!("+{i}\n")).collect();
+        assert_eq!(diff_rows(&long, px(0.)).len(), MAX_LINES + 1);
+        assert_eq!(diff_rows("  \n", px(0.)).len(), 1, "No change");
     }
 }
