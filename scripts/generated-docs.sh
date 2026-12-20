@@ -5,6 +5,7 @@
 #
 #   docs/generated/notes/     `notes docs export` (examples/notes)
 #   docs/generated/quarry/    `quarry docs export`
+#   docs/generated/capstan/   `capstan docs export`
 #   docs/generated/windlass/  approval.* and policy.* (windlass-docs example)
 #
 # Dispatcher's reference stays in site/generated/ (scripts/docs-export.sh).
@@ -25,24 +26,28 @@ esac
 # cached one), then run the exports with HOME and the apps' paths in a
 # scratch directory: each export builds its app's registry in-process, and
 # must not touch the user's config, audit log or keychain.
-cargo build --quiet --locked -p windlass-example-notes --bin notes -p quarry-cli --bin quarry
+cargo build --quiet --locked -p windlass-example-notes --bin notes -p quarry-cli --bin quarry \
+  -p capstan-cli --bin capstan
 cargo build --quiet --locked -p windlass-docs --example kernel-reference
 bin="${CARGO_TARGET_DIR:-target}/debug"
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 isolated() {
-  env -u QUARRY_WORKSPACE HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" \
+  env -u QUARRY_WORKSPACE -u KUBECONFIG HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" \
     XDG_STATE_HOME="$scratch/state" \
     NOTES_AUDIT_LOG="$scratch/notes-audit.jsonl" NOTES_POLICY_FILE="$scratch/notes-policy.toml" \
     QUARRY_AUDIT_LOG="$scratch/quarry-audit.jsonl" QUARRY_POLICY_FILE="$scratch/quarry-policy.toml" \
-    QUARRY_SECRETS=memory "$@"
+    QUARRY_SECRETS=memory \
+    CAPSTAN_AUDIT_LOG="$scratch/capstan-audit.jsonl" CAPSTAN_POLICY_FILE="$scratch/capstan-policy.toml" \
+    CAPSTAN_CONFIG="$scratch/capstan.toml" "$@"
 }
 
 out=docs/generated
-rm -rf "$out/notes" "$out/quarry" "$out/windlass"
+rm -rf "$out/notes" "$out/quarry" "$out/capstan" "$out/windlass"
 isolated "$bin/notes" docs export --out "$out/notes"
 isolated "$bin/quarry" docs export --out "$out/quarry"
+isolated "$bin/capstan" docs export --out "$out/capstan"
 isolated "$bin/examples/kernel-reference" "$out/windlass"
 
 if $check; then

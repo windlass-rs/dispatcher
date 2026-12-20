@@ -163,6 +163,18 @@ name = "quarry-app"
 release = false
 git_only = false
 
+# Capstan (docs/plans/capstan.md): its own versions, never released with
+# Dispatcher.
+[[package]]
+name = "capstan-core"
+release = false
+git_only = false
+
+[[package]]
+name = "capstan-cli"
+release = false
+git_only = false
+
 # The app mesh's `windlass` tool: its own version, not released with
 # Dispatcher (yet).
 [[package]]

@@ -1,0 +1,48 @@
+name: Capstan
+
+# Capstan against a real Kubernetes cluster (kind): crates/capstan-core/
+# tests/kind.rs, gated on CAPSTAN_TEST_KUBECONFIG and ignored elsewhere.
+# The default suite (a fake API) runs in ci.yml's `check` job like every
+# crate's. This job runs only when Capstan's crates change, or by hand; it
+# is never in the merge queue and not a required check.
+on:
+  pull_request:
+    paths:
+      - 'crates/capstan-*/**'
+      - '.github/workflows/capstan.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/capstan-*/**'
+  workflow_dispatch:
+
+concurrency:
+  group: capstan-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  kind:
+    name: capstan (kind)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: capstan-test
+      - name: The cluster's kubeconfig
+        run: kind get kubeconfig --name capstan-test > "$RUNNER_TEMP/kind.kubeconfig"
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: capstan-kind
+      - run: cargo test -p capstan-core --test kind --locked -- --ignored --nocapture
+        env:
+          CAPSTAN_TEST_KUBECONFIG: ${{ runner.temp }}/kind.kubeconfig

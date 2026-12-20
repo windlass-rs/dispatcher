@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Your Capstan settings ($CAPSTAN_CONFIG, else <config dir>/capstan/capstan.toml): context tags (which contexts are prod), bound to where each context points, and protected namespaces. Written by `capstan tag`; agents can't change it.",
+  "properties": {
+    "contexts": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "One context's settings, bound to where it pointed when they were set.",
+        "properties": {
+          "protected_namespaces": {
+            "description": "More namespaces agents may never change, on this context only.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server": {
+            "description": "The cluster's server URL when the entry was written.",
+            "type": "string"
+          },
+          "tags": {
+            "default": [],
+            "description": "`prod` (or `production`) makes the context prod; other tags are\nlabels (`staging`, `dev`). An empty list on a context whose name says\nprod is the user's \"this is not prod\".",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "user": {
+            "description": "The kubeconfig user when the entry was written.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "user"
+        ],
+        "type": "object"
+      },
+      "description": "Per-context settings, by kubeconfig context name.",
+      "type": "object"
+    },
+    "protected_namespaces": {
+      "description": "Namespaces agents may never change on any context, on top of\n`kube-system`, `kube-public` and `kube-node-lease`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "unknown_is_prod": {
+      "description": "Treat every context without a (matching) entry as prod, whatever\nits name. For cautious users; default `false`.",
+      "type": "boolean"
+    }
+  },
+  "title": "ConfigFile",
+  "type": "object",
+  "x-windlass-file": "capstan.toml"
+}

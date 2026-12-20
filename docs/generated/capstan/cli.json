@@ -1,0 +1,1781 @@
+{
+  "about": "The Kubernetes console your coding agent can't hurt prod with",
+  "after_help": null,
+  "args": [
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "Print the action's JSON output instead of text",
+      "id": "json",
+      "long": "json",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": false,
+      "value_names": []
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "Run actions in the daemon, starting it if needed. Default: the daemon if one is running, else in this process",
+      "id": "daemon",
+      "long": "daemon",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": false,
+      "value_names": []
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "Run actions in this process, even if a daemon is running",
+      "id": "no_daemon",
+      "long": "no-daemon",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": false,
+      "value_names": []
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "More logging on stderr (repeat for more)",
+      "id": "verbose",
+      "long": "verbose",
+      "long_help": null,
+      "multiple": true,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": "v",
+      "takes_value": false,
+      "value_names": []
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "The kubeconfig context. Default: the kubeconfig's current context (printed on stderr); agents must always name one",
+      "id": "context",
+      "long": "context",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": true,
+      "value_names": [
+        "CONTEXT"
+      ]
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "The namespace. Default: the context's, else `default`",
+      "id": "namespace",
+      "long": "namespace",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": "n",
+      "takes_value": true,
+      "value_names": [
+        "NAMESPACE"
+      ]
+    },
+    {
+      "defaults": [],
+      "env": null,
+      "global": true,
+      "help": "The daemon's socket. Default: $CAPSTAN_SOCKET, else the per-user socket",
+      "id": "socket",
+      "long": "socket",
+      "long_help": null,
+      "multiple": false,
+      "positional": false,
+      "possible_values": [],
+      "required": false,
+      "short": null,
+      "takes_value": true,
+      "value_names": [
+        "PATH"
+      ]
+    }
+  ],
+  "long_about": null,
+  "name": "capstan",
+  "path": "capstan",
+  "subcommands": [
+    {
+      "about": "List the kubeconfig's contexts: which are prod, their tags and protected namespaces",
+      "after_help": "Examples:\n  capstan contexts\n  capstan contexts --check",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Also ask each cluster for its version",
+          "id": "check",
+          "long": "check",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
+      "long_about": null,
+      "name": "contexts",
+      "path": "capstan contexts",
+      "subcommands": []
+    },
+    {
+      "about": "List objects of a kind as a table, or show one (Secret values masked)",
+      "after_help": "Examples:\n  capstan get pods\n  capstan get deploy -A -l app=api\n  capstan get secret db -o json",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "A kind, plural or short name: pods, deploy, svc, ...",
+          "id": "kind",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "KIND"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "One object (default: list them)",
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Every namespace",
+          "id": "all_namespaces",
+          "long": "all-namespaces",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "A",
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "A label selector",
+          "id": "selector",
+          "long": "selector",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "l",
+          "takes_value": true,
+          "value_names": [
+            "SELECTOR"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "A field selector",
+          "id": "field_selector",
+          "long": "field-selector",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "FIELD_SELECTOR"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "yaml (default) or json, for one object",
+          "id": "output",
+          "long": "output",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [
+            {
+              "help": null,
+              "name": "yaml"
+            },
+            {
+              "help": null,
+              "name": "json"
+            }
+          ],
+          "required": false,
+          "short": "o",
+          "takes_value": true,
+          "value_names": [
+            "OUTPUT"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "At most this many rows",
+          "id": "limit",
+          "long": "limit",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "LIMIT"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "get",
+      "path": "capstan get",
+      "subcommands": []
+    },
+    {
+      "about": "Show one object with its events",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "kind",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "KIND"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "describe",
+      "path": "capstan describe",
+      "subcommands": []
+    },
+    {
+      "about": "Print a pod's (or a workload's pods') last log lines",
+      "after_help": "Examples:\n  capstan logs api-7d9f-x2\n  capstan logs deployment/api --since 10m --grep error",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "A pod, or kind/name of a workload (deployment/api)",
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "container",
+          "long": "container",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "c",
+          "takes_value": true,
+          "value_names": [
+            "CONTAINER"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The last lines of each pod (default 200)",
+          "id": "tail",
+          "long": "tail",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TAIL"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Only lines newer than this: 30s, 10m, 2h",
+          "id": "since",
+          "long": "since",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "SINCE"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The previous (crashed) container's logs",
+          "id": "previous",
+          "long": "previous",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "p",
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Only lines containing this text",
+          "id": "grep",
+          "long": "grep",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "GREP"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "logs",
+      "path": "capstan logs",
+      "subcommands": []
+    },
+    {
+      "about": "List recent events",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Only one object's: kind/name",
+          "id": "object",
+          "long": "for",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "KIND/NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "all_namespaces",
+          "long": "all-namespaces",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "A",
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "limit",
+          "long": "limit",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "LIMIT"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "events",
+      "path": "capstan events",
+      "subcommands": []
+    },
+    {
+      "about": "Show what applying a manifest would change (server-side dry run)",
+      "after_help": "Example:\n  capstan diff -f deploy.yaml",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The manifest (`-`: stdin)",
+          "id": "file",
+          "long": "file",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": "f",
+          "takes_value": true,
+          "value_names": [
+            "FILE"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "force",
+          "long": "force",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
+      "long_about": null,
+      "name": "diff",
+      "path": "capstan diff",
+      "subcommands": []
+    },
+    {
+      "about": "Server-side apply a manifest (agents: asks you, with the diff)",
+      "after_help": "Examples:\n  capstan apply -f deploy.yaml --dry-run\n  capstan apply -f deploy.yaml",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The manifest (`-`: stdin)",
+          "id": "file",
+          "long": "file",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": "f",
+          "takes_value": true,
+          "value_names": [
+            "FILE"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Only show the diff",
+          "id": "dry_run",
+          "long": "dry-run",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Take over fields another manager owns",
+          "id": "force",
+          "long": "force",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
+      "long_about": null,
+      "name": "apply",
+      "path": "capstan apply",
+      "subcommands": []
+    },
+    {
+      "about": "Delete an object, or every object a label selector matches",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "kind",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "KIND"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "selector",
+          "long": "selector",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "l",
+          "takes_value": true,
+          "value_names": [
+            "SELECTOR"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "delete",
+      "path": "capstan delete",
+      "subcommands": []
+    },
+    {
+      "about": "Set a Deployment's, StatefulSet's or ReplicaSet's replicas",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "kind",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "KIND"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "replicas",
+          "long": "replicas",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "REPLICAS"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "scale",
+      "path": "capstan scale",
+      "subcommands": []
+    },
+    {
+      "about": "Rollout restart a Deployment, StatefulSet or DaemonSet",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "kind",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "KIND"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "restart",
+      "path": "capstan restart",
+      "subcommands": []
+    },
+    {
+      "about": "Roll a Deployment back to its previous revision",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "to_revision",
+          "long": "to-revision",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TO_REVISION"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "undo",
+      "path": "capstan undo",
+      "subcommands": []
+    },
+    {
+      "about": "Tag a context (`prod` makes it prod; no tags on a prod-looking context marks it as not prod), and protect namespaces. For you only",
+      "after_help": "Examples:\n  capstan tag eks-shop prod\n  capstan tag kind-dev dev --protect payments\n  capstan tag eks-sandbox-prod    # not prod after all",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "context",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "CONTEXT"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "tags",
+          "long": null,
+          "long_help": null,
+          "multiple": true,
+          "positional": true,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "TAGS"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "A namespace agents may never change on this context (repeat)",
+          "id": "protect",
+          "long": "protect",
+          "long_help": null,
+          "multiple": true,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAMESPACE"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Clear the context's own protected namespaces",
+          "id": "clear_protected",
+          "long": "clear-protected",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
+      "long_about": null,
+      "name": "tag",
+      "path": "capstan tag",
+      "subcommands": []
+    },
+    {
+      "about": "Show a Secret's values. For you only",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "name",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "NAME"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": null,
+          "id": "key",
+          "long": "key",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "KEY"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "reveal",
+      "path": "capstan reveal",
+      "subcommands": []
+    },
+    {
+      "about": "List every action (`capstan call` invokes one), or export their schemas",
+      "after_help": null,
+      "args": [],
+      "long_about": null,
+      "name": "actions",
+      "path": "capstan actions",
+      "subcommands": [
+        {
+          "about": "Every action with its side effect; `--json` adds the schemas",
+          "after_help": null,
+          "args": [],
+          "long_about": null,
+          "name": "list",
+          "path": "capstan actions list",
+          "subcommands": []
+        },
+        {
+          "about": "Write every action's id, side effect and input/output JSON Schemas, with the app's name and version, as one JSON document (format 1), for client and docs generators",
+          "after_help": "Examples:\n  capstan actions export --out actions.json\n  capstan actions export | jq '.actions[].id'",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The file to write (its directory is created). Default: stdout",
+              "id": "out",
+              "long": "out",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "FILE"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "export",
+          "path": "capstan actions export",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "Invoke any action with JSON input and print its JSON output",
+      "after_help": "Examples:\n  capstan actions list\n  capstan call ACTION_ID --input '{\"name\": \"value\"}'\n  echo '{\"name\": \"value\"}' | capstan call ACTION_ID --input -\n\nOn error, the ActionError { code, message, details } is printed as JSON on\nstderr. Exit codes: 0 ok; 2 invalid_input or not_found; 3 approval_required\nor an approval nobody answered; 1 anything else.",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The action id (see `capstan actions list`)",
+          "id": "action",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "ACTION_ID"
+          ]
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The input as JSON, or `-` for stdin. Default: `{}`",
+          "id": "input",
+          "long": "input",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "i",
+          "takes_value": true,
+          "value_names": [
+            "JSON|-"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "call",
+      "path": "capstan call",
+      "subcommands": []
+    },
+    {
+      "about": "Start, stop and inspect the background daemon, where agents' calls wait for your approval",
+      "after_help": null,
+      "args": [],
+      "long_about": null,
+      "name": "daemon",
+      "path": "capstan daemon",
+      "subcommands": [
+        {
+          "about": "Run the daemon in the foreground (`-v` for more logging)",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Exit after this many seconds without clients or running work, or `never`. Default: 1800",
+              "id": "idle_timeout",
+              "long": "idle-timeout",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "SECS|never"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Also serve MCP over streamable HTTP on this loopback address (default 127.0.0.1:7380), with the bearer token in `mcp-token` next to the socket and an origin guard (`capstan mcp config --http` writes a client's config). Turns the idle timeout off unless --idle-timeout is given",
+              "id": "mcp_http",
+              "long": "mcp-http",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ADDR"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "run",
+          "path": "capstan daemon run",
+          "subcommands": []
+        },
+        {
+          "about": "Start the daemon in the background (does nothing if it runs)",
+          "after_help": "Examples:\n  capstan daemon start\n  capstan daemon start --idle-timeout never",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Exit after this many seconds without clients or running work, or `never`. Default: 1800",
+              "id": "idle_timeout",
+              "long": "idle-timeout",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "SECS|never"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "start",
+          "path": "capstan daemon start",
+          "subcommands": []
+        },
+        {
+          "about": "Ask the daemon to exit and wait until it has",
+          "after_help": null,
+          "args": [],
+          "long_about": null,
+          "name": "stop",
+          "path": "capstan daemon stop",
+          "subcommands": []
+        },
+        {
+          "about": "Stop the daemon (if it runs), then start it",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Exit after this many seconds without clients or running work, or `never`. Default: 1800",
+              "id": "idle_timeout",
+              "long": "idle-timeout",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "SECS|never"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "restart",
+          "path": "capstan daemon restart",
+          "subcommands": []
+        },
+        {
+          "about": "Whether the daemon runs, and what it is doing. Exits 3 if it isn't running",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Print the `daemon.status` result as JSON, plus `running`, `socket`, `log` and this CLI's build (`cli`). Not running: `{ running: false, socket, log, cli }`, exit 3",
+              "id": "json",
+              "long": "json",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            }
+          ],
+          "long_about": null,
+          "name": "status",
+          "path": "capstan daemon status",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "Answer the approvals agents and MCP clients wait for (needs the daemon)",
+      "after_help": null,
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": true,
+          "help": "Every Windlass app running on this computer, not only Capstan: list, watch, allow and deny their approvals in one place (ids are `<app>:<id>`)",
+          "id": "all_apps",
+          "long": "all-apps",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
+      "long_about": null,
+      "name": "approvals",
+      "path": "capstan approvals",
+      "subcommands": [
+        {
+          "about": "List pending approvals (the default)",
+          "after_help": null,
+          "args": [],
+          "long_about": null,
+          "name": "list",
+          "path": "capstan approvals list",
+          "subcommands": []
+        },
+        {
+          "about": "Prompt for each pending and new approval until Ctrl-C",
+          "after_help": "Examples:\n  capstan approvals watch\n  capstan approvals watch --rex   # in a Rex split beside this pane\n  yes y | capstan approvals watch   # allow everything (careful)",
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Open the watcher in a Rex split to the right of this pane (inside Rex), else watch here",
+              "id": "rex",
+              "long": "rex",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            }
+          ],
+          "long_about": null,
+          "name": "watch",
+          "path": "capstan approvals watch",
+          "subcommands": []
+        },
+        {
+          "about": "Allow a pending approval",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The approval id (from `list`)",
+              "id": "id",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ID"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Also allow what the approval's grant covers until the daemon restarts",
+              "id": "session",
+              "long": "session",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            }
+          ],
+          "long_about": null,
+          "name": "allow",
+          "path": "capstan approvals allow",
+          "subcommands": []
+        },
+        {
+          "about": "Deny a pending approval",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The approval id (from `list`)",
+              "id": "id",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ID"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Told to the caller (the agent sees it)",
+              "id": "reason",
+              "long": "reason",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "TEXT"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "deny",
+          "path": "capstan approvals deny",
+          "subcommands": []
+        },
+        {
+          "about": "List session grants (from `allow --session`)",
+          "after_help": null,
+          "args": [],
+          "long_about": null,
+          "name": "grants",
+          "path": "capstan approvals grants",
+          "subcommands": []
+        },
+        {
+          "about": "Remove a session grant, so the caller is asked again",
+          "after_help": null,
+          "args": [
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The grant id (from `grants`)",
+              "id": "grant_id",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "GRANT_ID"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "revoke",
+          "path": "capstan approvals revoke",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "List and explain the approval rules agents are held to; add your own in policy.toml",
+      "after_help": null,
+      "args": [],
+      "long_about": null,
+      "name": "policy",
+      "path": "capstan policy",
+      "subcommands": [
+        {
+          "about": "List the rules in the order they are checked: fixed, yours, built-in. The first that matches an agent's call decides",
+          "after_help": "Example:\n  capstan policy rules",
+          "args": [],
+          "long_about": null,
+          "name": "rules",
+          "path": "capstan policy rules",
+          "subcommands": []
+        },
+        {
+          "about": "Explain what the rules would decide if an agent made a call: the decision, the rule, the prompt, and every rule checked. Runs nothing",
+          "after_help": "Examples:\n  capstan policy test ACTION_ID '{\"name\": \"value\"}'\n  capstan policy test --caller mcp:cursor ACTION_ID",
+          "args": [
+            {
+              "defaults": [
+                "agent-cli:claude-code"
+              ],
+              "env": null,
+              "global": false,
+              "help": "Who calls: agent-cli:<harness>, mcp:<client> or agent:<session>",
+              "id": "caller",
+              "long": "caller",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CALLER"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The action's id",
+              "id": "action",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": true,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ACTION"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Its input as JSON",
+              "id": "input",
+              "long": null,
+              "long_help": null,
+              "multiple": false,
+              "positional": true,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "JSON"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "test",
+          "path": "capstan policy test",
+          "subcommands": []
+        }
+      ]
+    },
+    {
+      "about": "Connect the coding agents on this machine to Capstan (MCP configs)",
+      "after_help": "Examples:\n  capstan setup\n  capstan setup --yes\n  capstan setup --print\n  capstan setup --project --yes",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Don't ask before each change",
+          "id": "yes",
+          "long": "yes",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": "y",
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Only print the commands that would configure each agent",
+          "id": "print",
+          "long": "print",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        },
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Configure the project (the git root around the current directory) instead of every project for this user",
+          "id": "project",
+          "long": "project",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": false,
+          "value_names": []
+        }
+      ],
+      "long_about": null,
+      "name": "setup",
+      "path": "capstan setup",
+      "subcommands": []
+    },
+    {
+      "about": "Print a shell completion script",
+      "after_help": "Example:\n  capstan completions zsh > ~/.zfunc/_capstan",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "The shell",
+          "id": "shell",
+          "long": null,
+          "long_help": null,
+          "multiple": false,
+          "positional": true,
+          "possible_values": [
+            {
+              "help": null,
+              "name": "bash"
+            },
+            {
+              "help": null,
+              "name": "elvish"
+            },
+            {
+              "help": null,
+              "name": "fish"
+            },
+            {
+              "help": null,
+              "name": "powershell"
+            },
+            {
+              "help": null,
+              "name": "zsh"
+            }
+          ],
+          "required": true,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "SHELL"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "completions",
+      "path": "capstan completions",
+      "subcommands": []
+    },
+    {
+      "about": "Serve Capstan to an MCP client over stdio; `mcp config` prints or writes a client's config",
+      "after_help": "Examples:\n  capstan mcp\n  capstan mcp --tools all\n  capstan mcp --no-daemon\n  capstan mcp config --client claude-code --apply",
+      "args": [
+        {
+          "defaults": [],
+          "env": null,
+          "global": false,
+          "help": "Tool groups to offer: a comma-separated list of core, ops, or all. Default: core",
+          "id": "tools",
+          "long": "tools",
+          "long_help": null,
+          "multiple": false,
+          "positional": false,
+          "possible_values": [],
+          "required": false,
+          "short": null,
+          "takes_value": true,
+          "value_names": [
+            "GROUPS"
+          ]
+        }
+      ],
+      "long_about": null,
+      "name": "mcp",
+      "path": "capstan mcp",
+      "subcommands": [
+        {
+          "about": "Print an MCP client's config for Capstan, or merge it into the client's config file (`--apply`)",
+          "after_help": "Examples:\n  capstan mcp config --client claude-code\n  capstan mcp config --client codex --apply\n  capstan mcp config --client cursor --apply --project --yes\n  capstan mcp config --client claude-code --tools all --apply\n  capstan mcp config --client vscode --http",
+          "args": [
+            {
+              "defaults": [
+                "generic"
+              ],
+              "env": null,
+              "global": false,
+              "help": "The MCP client",
+              "id": "client",
+              "long": "client",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [
+                {
+                  "help": null,
+                  "name": "claude-code"
+                },
+                {
+                  "help": null,
+                  "name": "codex"
+                },
+                {
+                  "help": null,
+                  "name": "grok"
+                },
+                {
+                  "help": null,
+                  "name": "cursor"
+                },
+                {
+                  "help": null,
+                  "name": "vscode"
+                },
+                {
+                  "help": null,
+                  "name": "claude-desktop"
+                },
+                {
+                  "help": null,
+                  "name": "generic"
+                }
+              ],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "CLIENT"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Write the config into the client's config file (shows a diff and asks first). For Claude Code, runs `claude mcp add` when the `claude` CLI is installed",
+              "id": "apply",
+              "long": "apply",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "With --apply: configure the project (the git root around the current directory) instead of every project for this user",
+              "id": "project",
+              "long": "project",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "With --apply: don't ask. Without a terminal, --apply only prints unless --yes is given",
+              "id": "yes",
+              "long": "yes",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": "y",
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Use the daemon's streamable HTTP endpoint (start it with `capstan daemon run --mcp-http`) instead of stdio",
+              "id": "http",
+              "long": "http",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": false,
+              "value_names": []
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "The daemon's MCP HTTP address, with --http. Default: 127.0.0.1:7380",
+              "id": "addr",
+              "long": "addr",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "ADDR"
+              ]
+            },
+            {
+              "defaults": [],
+              "env": null,
+              "global": false,
+              "help": "Tool groups the client gets (written as `mcp --tools ...`, or `?tools=...` on the URL with --http)",
+              "id": "tools",
+              "long": "tools",
+              "long_help": null,
+              "multiple": false,
+              "positional": false,
+              "possible_values": [],
+              "required": false,
+              "short": null,
+              "takes_value": true,
+              "value_names": [
+                "GROUPS"
+              ]
+            }
+          ],
+          "long_about": null,
+          "name": "config",
+          "path": "capstan mcp config",
+          "subcommands": []
+        }
+      ]
+    }
+  ]
+}

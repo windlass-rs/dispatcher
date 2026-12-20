@@ -112,7 +112,8 @@ pub fn dim() -> Style {
 /// `? MCP client "c" wants to send POST https://… Asked by builtin:ask: …`
 /// then `Allow request.send? [y]es once / [s]ession for write requests to
 /// api.example.com in prod / [n]o: `. Without `grantable` the session choice
-/// isn't offered (it would count as once).
+/// isn't offered (it would count as once). A target with a `detail`
+/// string (a diff, say) shows it under the prompt ([`detail_lines`]).
 pub fn print_approval_prompt(p: &PendingApproval) {
     let mut err = anstream::stderr();
     let q = style(AnsiColor::Yellow).bold();
@@ -128,8 +129,14 @@ pub fn print_approval_prompt(p: &PendingApproval) {
         let _ = err.flush();
         return;
     }
-    if p.context.as_ref().is_some_and(|c| c.target.is_some()) {
+    if let Some(target) = p.context.as_ref().and_then(|c| c.target.as_ref()) {
         let _ = writeln!(err, "{q}?{q:#} {}", p.summary);
+        if let Some(detail) = target.to_json().get("detail").and_then(Value::as_str) {
+            let d = dim();
+            for line in detail_lines(detail) {
+                let _ = writeln!(err, "  {d}{line}{d:#}");
+            }
+        }
     } else {
         let _ = writeln!(
             err,
@@ -153,6 +160,29 @@ pub fn print_approval_prompt(p: &PendingApproval) {
     };
     let _ = write!(err, "{q}Allow {action}?{q:#} [y]es once / {session}[n]o: ");
     let _ = err.flush();
+}
+
+/// The most lines of a target's `detail` the prompt shows.
+pub const DETAIL_LINES: usize = 60;
+
+/// A target's `detail` (multi-line text a policy resolved for the
+/// approval, like a diff) as the prompt shows it: each line with control
+/// and bidi characters escaped and cut at 300 characters, at most
+/// [`DETAIL_LINES`] lines, then how many more there are.
+pub fn detail_lines(detail: &str) -> Vec<String> {
+    let lines: Vec<&str> = detail.lines().collect();
+    let mut out: Vec<String> = lines
+        .iter()
+        .take(DETAIL_LINES)
+        .map(|line| windlass_core::text::sanitize(line, 300))
+        .collect();
+    if lines.len() > DETAIL_LINES {
+        out.push(format!(
+            "… {} more lines (`approvals list --json` shows them all)",
+            lines.len() - DETAIL_LINES
+        ));
+    }
+    out
 }
 
 /// An answer to the approval prompt: `y`/`yes`, `s`/`session`, `n`/`no`.
@@ -202,6 +232,24 @@ mod tests {
         assert_eq!(parse_answer(" s "), Some(ApprovalDecision::AllowSession));
         assert_eq!(parse_answer("no"), Some(ApprovalDecision::Deny));
         assert_eq!(parse_answer("maybe"), None);
+    }
+
+    #[test]
+    fn detail_lines_are_escaped_and_capped() {
+        assert_eq!(
+            detail_lines("-  a: 1\n+  a: \u{202e}2"),
+            ["-  a: 1", "+  a: \\u{202e}2"]
+        );
+        let long = (0..70)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let lines = detail_lines(&long);
+        assert_eq!(lines.len(), DETAIL_LINES + 1);
+        assert!(
+            lines[DETAIL_LINES].starts_with("… 10 more lines"),
+            "{lines:?}"
+        );
     }
 
     #[test]

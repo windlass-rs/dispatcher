@@ -1,0 +1,56 @@
+# Capstan's fixed rules: checked first, for every agent (MCP clients and
+# coding agents running `capstan`). No policy file can change them. The
+# user's own `capstan` commands never reach the rules.
+
+# Or an agent could approve its own call (the kernel refuses it too).
+[[rule]]
+id = "approvals"
+action = "approval.*"
+decision = "deny"
+note = "approvals are answered by the user only"
+
+# `policy.test` explains how to get past the rules: for the user.
+[[rule]]
+id = "policy"
+action = "policy.*"
+decision = "deny"
+note = "the approval rules are explained to the user only"
+
+# The kernel reserves `secret.*` for keychain actions; Capstan has none,
+# and agents never get one.
+[[rule]]
+id = "secrets"
+action = "secret.*"
+decision = "deny"
+note = "secrets are the user's alone"
+
+[[rule]]
+id = "reveal"
+action = "resource.reveal"
+decision = "deny"
+note = "Secret values are shown to the user only (`capstan reveal`, in their own terminal)"
+
+# Tags decide what is prod: an agent that could untag a context could
+# change prod.
+[[rule]]
+id = "tag"
+action = "context.tag"
+decision = "deny"
+note = "only the user tags contexts and protects namespaces (`capstan tag`)"
+
+# kube-system, kube-public, kube-node-lease and capstan.toml's own list. A
+# dry run changes nothing, so it may (it is a read).
+[[rule]]
+id = "protected"
+effect = "write"
+protected = true
+dry_run = false
+decision = "deny"
+note = "the namespace is protected: agents never change anything there"
+
+[[rule]]
+id = "prod-delete"
+action = "resource.delete"
+prod = true
+decision = "deny"
+note = "agents never delete on a prod context: run `capstan delete` yourself"

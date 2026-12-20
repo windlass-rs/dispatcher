@@ -13,6 +13,8 @@ name: CI
 #   dispatcher  crates/dispatcher-*, tests/, examples/demo-workspace/,
 #               README.md: the dispatcher-* crates
 #   quarry      crates/quarry-*: the quarry-* crates
+#   capstan     crates/capstan-*: the capstan-* crates (the real-cluster
+#               suite is its own workflow, capstan.yml)
 #   examples    examples/notes/: windlass-example-notes
 #
 # More than one product, the merge queue (`merge_group`), pushes to main and
@@ -64,10 +66,12 @@ jobs:
       # The product package sets, for the cache warm-up on main.
       dispatcher-packages: ${{ steps.scope.outputs.dispatcher-packages }}
       quarry-packages: ${{ steps.scope.outputs.quarry-packages }}
+      capstan-packages: ${{ steps.scope.outputs.capstan-packages }}
       examples-packages: ${{ steps.scope.outputs.examples-packages }}
       rust: ${{ steps.scope.outputs.rust }}
       dispatcher: ${{ steps.scope.outputs.dispatcher }}
       quarry: ${{ steps.scope.outputs.quarry }}
+      capstan: ${{ steps.scope.outputs.capstan }}
       generated-docs: ${{ steps.scope.outputs.generated-docs }}
       duckdb: ${{ steps.scope.outputs.duckdb }}
       extension: ${{ steps.scope.outputs.extension }}
@@ -98,6 +102,8 @@ jobs:
               - 'README.md'
             quarry:
               - 'crates/quarry-*/**'
+            capstan:
+              - 'crates/capstan-*/**'
             examples:
               - 'examples/notes/**'
             duckdb:
@@ -119,6 +125,7 @@ jobs:
           KERNEL: ${{ steps.filter.outputs.kernel }}
           DISPATCHER: ${{ steps.filter.outputs.dispatcher }}
           QUARRY: ${{ steps.filter.outputs.quarry }}
+          CAPSTAN: ${{ steps.filter.outputs.capstan }}
           EXAMPLES: ${{ steps.filter.outputs.examples }}
           DUCKDB: ${{ steps.filter.outputs.duckdb }}
           EXTENSION: ${{ steps.filter.outputs.extension }}
@@ -128,6 +135,7 @@ jobs:
           pkgs() { for d in "$@"; do printf -- '-p %s ' "$(basename "$d")"; done; }
           dispatcher_pkgs=$(pkgs crates/dispatcher-*/)
           quarry_pkgs=$(pkgs crates/quarry-*/)
+          capstan_pkgs=$(pkgs crates/capstan-*/)
           examples_pkgs="-p windlass-example-notes"
 
           # Everything (but DuckDB) in the queue, on main and on manual
@@ -135,14 +143,15 @@ jobs:
           all=false
           case "$EVENT" in
             merge_group | push | workflow_dispatch) all=true ;;
-            schedule) KERNEL=false DISPATCHER=false QUARRY=false EXAMPLES=false ;;
+            schedule) KERNEL=false DISPATCHER=false QUARRY=false CAPSTAN=false EXAMPLES=false ;;
           esac
           [ "$KERNEL" = true ] && all=true
-          if $all; then DISPATCHER=true QUARRY=true EXAMPLES=true; fi
+          if $all; then DISPATCHER=true QUARRY=true CAPSTAN=true EXAMPLES=true; fi
 
           products=0 packages=""
           if [ "$DISPATCHER" = true ]; then products=$((products + 1)); packages="$packages$dispatcher_pkgs"; fi
           if [ "$QUARRY" = true ]; then products=$((products + 1)); packages="$packages$quarry_pkgs"; fi
+          if [ "$CAPSTAN" = true ]; then products=$((products + 1)); packages="$packages$capstan_pkgs"; fi
           if [ "$EXAMPLES" = true ]; then products=$((products + 1)); packages="$packages$examples_pkgs"; fi
           # Two products: the whole workspace, whose build main caches
           # (a union of package sets would resolve features of its own).
@@ -168,7 +177,7 @@ jobs:
           rust=false
           [ -n "$packages" ] && rust=true
           generated_docs=false
-          if [ "$generated" = true ] || [ "$QUARRY" = true ] || [ "$EXAMPLES" = true ]; then
+          if [ "$generated" = true ] || [ "$QUARRY" = true ] || [ "$CAPSTAN" = true ] || [ "$EXAMPLES" = true ]; then
             generated_docs=true
           fi
           [ "$EVENT" = schedule ] && generated_docs=false extension=false
@@ -177,10 +186,12 @@ jobs:
             echo "packages=$packages"
             echo "dispatcher-packages=$dispatcher_pkgs"
             echo "quarry-packages=$quarry_pkgs"
+            echo "capstan-packages=$capstan_pkgs"
             echo "examples-packages=$examples_pkgs"
             echo "rust=$rust"
             echo "dispatcher=$DISPATCHER"
             echo "quarry=$QUARRY"
+            echo "capstan=$CAPSTAN"
             echo "generated-docs=$generated_docs"
             echo "duckdb=$duckdb"
             echo "extension=$extension"
@@ -229,8 +240,8 @@ jobs:
 
   # The reference docs of the apps on the Windlass kernel and of the kernel's
   # own actions (windlass-docs), committed under docs/generated/: rebuilt
-  # from the code and compared. Builds notes and quarry, so it runs when
-  # they, the kernel or docs/generated/ change. Not a required check; the
+  # from the code and compared. Builds notes, quarry and capstan, so it runs
+  # when they, the kernel or docs/generated/ change. Not a required check; the
   # fix is `scripts/generated-docs.sh` and a commit.
   generated-docs:
     name: generated docs drift check
@@ -298,9 +309,10 @@ jobs:
         env:
           DISPATCHER_PACKAGES: ${{ needs.changes.outputs.dispatcher-packages }}
           QUARRY_PACKAGES: ${{ needs.changes.outputs.quarry-packages }}
+          CAPSTAN_PACKAGES: ${{ needs.changes.outputs.capstan-packages }}
           EXAMPLES_PACKAGES: ${{ needs.changes.outputs.examples-packages }}
         run: |
-          for set in "$DISPATCHER_PACKAGES" "$QUARRY_PACKAGES" "$EXAMPLES_PACKAGES"; do
+          for set in "$DISPATCHER_PACKAGES" "$QUARRY_PACKAGES" "$CAPSTAN_PACKAGES" "$EXAMPLES_PACKAGES"; do
             cargo clippy $set --all-targets --locked -- -D warnings
             cargo test $set --locked --no-run
           done
