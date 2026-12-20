@@ -956,3 +956,34 @@ was only testable deterministically with a hook in product code
 call after the check). A kernel-level test seam ("after the policy hands
 off") would serve every product's race tests.
 
+
+## Connections through Capstan (`fix/quarry-capstan-startup`)
+
+### C1. A mesh call can't say the user asked for it (open)
+
+Opening the Quarry app tested every connection, and for one through
+Capstan (`via`) that asked Capstan for a port forward: Capstan saw
+`app:quarry`, which it asks about as it would an agent, so a card the user
+never asked for appeared in Capstan's window (and on a prod context it
+asks every time). Fixed on Quarry's side: the app never connects a `via`
+connection on its own (no `connection.test` at startup or on refresh; it
+shows "through Capstan · not connected" until the user expands it or runs
+a query), errors from Capstan carry `details.mesh` (`quarry_core::capstan::
+from_capstan`) so the app words them ("Capstan didn't allow the port
+forward") and a click retries.
+
+Still open: an explicit action in Quarry's window (a `Caller::Ui`, which
+uses a running forward with `Reuse::Running`) still reaches Capstan as
+`app:quarry` when no forward runs, so Capstan asks its user, as for an
+agent through Quarry. That is the safe default (the callee sees the
+calling app, never that app's caller: ARCHITECTURE.md §2b), but the user
+then approves in one app what they just did in another. Telling the two
+apart needs a design decision: the calling app vouching for "on behalf of
+its user" would let any app that's compromised or driven by an agent
+claim it; options are a per-call flag that the callee honors only from a
+verified app connection plus a user rule (`mcp:app:quarry` trusted for
+`port.forward` on non-prod), or a cross-app user-presence token (the
+calling app's approval id, checked by the callee against that app's
+audit). Until then, the user can trust Quarry in Capstan's `policy.toml`
+(`caller = "mcp:app:quarry"`, `action = "port.forward"`, `prod = false`,
+`decision = "allow"`); prod forwards keep asking.

@@ -19,6 +19,11 @@
 //!   adds `prod` from Capstan's answer to `context.list`, asked before every
 //!   agent call is decided ([`CapstanMesh::refresh`]). When Capstan can't
 //!   say (not running, an unknown context), the connection counts as prod.
+//! - **Errors.** Every error from Capstan carries `details.mesh`:
+//!   `{ "app": "capstan", "state": ... }`, the state `not_running`,
+//!   `unreachable`, `denied` (Capstan's policy or its user refused the
+//!   forward) or `failed` (anything else Capstan answered), so a client can
+//!   word it and offer a retry ([`from_capstan`]).
 //! - **Trust.** The password is bound to the service, not to the forward's
 //!   local port ([`crate::trust::connection_fingerprint`]).
 
@@ -27,7 +32,8 @@ use std::net::SocketAddr;
 use std::sync::{Mutex, PoisonError};
 
 use capstan_api::client::{self as capstan, Reuse};
-use windlass_core::action::ActionError;
+use serde_json::{Value, json};
+use windlass_core::action::{ActionError, ErrorCode};
 use windlass_protocol::mesh::Link;
 
 use crate::workspace::ServiceRef;
@@ -115,7 +121,7 @@ impl CapstanMesh {
         let what = format!("connection {connection:?} (via {})", service.identity());
         let info = capstan::forward(&self.link, service, reuse)
             .await
-            .map_err(|e| capstan::into_action_error(e, &what))?;
+            .map_err(|e| from_capstan(capstan::into_action_error(e, &what)))?;
         self.remember(&service.context, info.prod);
         // Capstan binds loopback only: anything else isn't the forward the
         // call's approvals and the password's binding were about.
@@ -136,5 +142,67 @@ impl CapstanMesh {
             address,
             prod: info.prod,
         })
+    }
+}
+
+/// An error Capstan answered (or Capstan not answering), marked as Capstan's:
+/// `details.mesh` is `{ "app": "capstan", "state": ... }` (see the module
+/// docs). `not_running` and `unreachable` come marked from `capstan-api`;
+/// Capstan's own answers become `denied` or `failed`, and their details
+/// (an approval id, its outcome) stay.
+pub fn from_capstan(mut error: ActionError) -> ActionError {
+    let mut details = match error.details.take() {
+        Some(Value::Object(map)) => map,
+        Some(other) => {
+            let mut map = serde_json::Map::new();
+            map.insert("capstan".into(), other);
+            map
+        }
+        None => serde_json::Map::new(),
+    };
+    if !details.contains_key("mesh") {
+        let state = if error.code == ErrorCode::Denied {
+            "denied"
+        } else {
+            "failed"
+        };
+        details.insert(
+            "mesh".into(),
+            json!({ "app": capstan_api::APP, "state": state }),
+        );
+    }
+    error.details = Some(Value::Object(details));
+    error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capstan_errors_are_marked() {
+        let denied = from_capstan(
+            ActionError::denied("Capstan: the user denied port.forward")
+                .with_details(json!({ "approval_id": "a1", "outcome": "deny" })),
+        );
+        assert_eq!(
+            denied.details,
+            Some(json!({
+                "approval_id": "a1",
+                "outcome": "deny",
+                "mesh": { "app": "capstan", "state": "denied" },
+            }))
+        );
+        let failed = from_capstan(ActionError::not_found("Capstan: no such Service"));
+        assert_eq!(
+            failed.details,
+            Some(json!({ "mesh": { "app": "capstan", "state": "failed" } }))
+        );
+        let not_running = ActionError::failed("needs Capstan")
+            .with_details(json!({ "mesh": { "app": "capstan", "state": "not_running" } }));
+        assert_eq!(
+            from_capstan(not_running.clone()).details,
+            not_running.details
+        );
     }
 }
