@@ -19,6 +19,7 @@ duckdb = ["dep:duckdb"]
 
 [dependencies]
 windlass-core = { path = "../windlass-core" }
+dirs.workspace = true
 duckdb = { workspace = true, optional = true }
 futures.workspace = true
 # The Neon API (`branch.*`), over rustls.

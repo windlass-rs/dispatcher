@@ -30,10 +30,52 @@ use windlass_core::secrets::Secret;
 /// The Neon API's base URL.
 pub const DEFAULT_API_URL: &str = "https://console.neon.tech/api/v2";
 
-/// Overrides [`DEFAULT_API_URL`] (a proxy, a test server). Read once, when
-/// the registry is built; never from a workspace file, which an agent could
-/// edit to send the key elsewhere.
+/// Overrides [`DEFAULT_API_URL`] in debug builds only (tests' fake API).
+/// A release build ignores it: whoever sets a process's environment (an
+/// agent running `quarry branch list`, say) would otherwise send the stored
+/// API key to a server of its choosing. Never read from a workspace file
+/// either, which an agent could edit. A user who needs another URL (a
+/// proxy) sets it in their settings file ([`settings_path`]).
 pub const API_URL_VAR: &str = "QUARRY_NEON_API_URL";
+
+/// The user's Quarry settings: `<user config dir>/quarry/config.toml`,
+/// outside every workspace and never from an environment variable that
+/// names the file. Quarry reads `[neon] api_url` from it.
+pub fn settings_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|d| d.join("quarry").join("config.toml"))
+}
+
+/// The settings file's shape (other keys are ignored).
+#[derive(Debug, Default, Deserialize)]
+struct Settings {
+    #[serde(default)]
+    neon: NeonSettings,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct NeonSettings {
+    api_url: Option<String>,
+}
+
+/// The Neon API's base URL: in debug builds (`honour_env`), `env` (the
+/// value of [`API_URL_VAR`]) first; then `[neon] api_url` from the user's
+/// settings file `settings`; else [`DEFAULT_API_URL`]. A settings file that
+/// doesn't parse is ignored.
+pub fn api_url(
+    honour_env: bool,
+    env: Option<String>,
+    settings: Option<&std::path::Path>,
+) -> String {
+    let set = |url: Option<String>| url.filter(|u| !u.trim().is_empty());
+    if honour_env && let Some(url) = set(env) {
+        return url;
+    }
+    let configured = settings
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| toml::from_str::<Settings>(&text).ok())
+        .and_then(|s| set(s.neon.api_url));
+    configured.unwrap_or_else(|| DEFAULT_API_URL.to_owned())
+}
 
 /// How long one API call may take.
 const API_TIMEOUT: Duration = Duration::from_secs(30);
@@ -187,12 +229,15 @@ impl NeonApi {
         Self { base_url, http }
     }
 
-    /// [`API_URL_VAR`] if set, else [`DEFAULT_API_URL`].
-    pub fn from_env() -> Self {
-        match std::env::var(API_URL_VAR) {
-            Ok(url) if !url.trim().is_empty() => Self::new(url),
-            _ => Self::default(),
-        }
+    /// The API the user set up ([`api_url`]): [`API_URL_VAR`] in debug
+    /// builds only, else `[neon] api_url` in the settings file
+    /// ([`settings_path`]), else [`DEFAULT_API_URL`].
+    pub fn configured() -> Self {
+        Self::new(api_url(
+            cfg!(debug_assertions),
+            std::env::var(API_URL_VAR).ok(),
+            settings_path().as_deref(),
+        ))
     }
 
     pub fn base_url(&self) -> &str {
@@ -501,6 +546,33 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// The review's finding: `QUARRY_NEON_API_URL` came from the caller's
+    /// environment, so an agent could send the stored API key to its own
+    /// server. A release build ignores it; the user's settings file counts.
+    #[test]
+    fn the_api_url_comes_from_the_user_not_the_environment() {
+        let evil = Some("http://127.0.0.1:9".to_owned());
+        assert_eq!(api_url(false, evil.clone(), None), DEFAULT_API_URL);
+        assert_eq!(api_url(true, evil.clone(), None), "http://127.0.0.1:9");
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = tmp.path().join("config.toml");
+        std::fs::write(
+            &settings,
+            "[neon]\napi_url = \"https://neon-proxy.internal/api/v2\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            api_url(false, evil.clone(), Some(&settings)),
+            "https://neon-proxy.internal/api/v2"
+        );
+        std::fs::write(&settings, "[neon\n").unwrap();
+        assert_eq!(api_url(false, evil, Some(&settings)), DEFAULT_API_URL);
+        assert_eq!(
+            api_url(false, None, Some(&tmp.path().join("missing.toml"))),
+            DEFAULT_API_URL
+        );
+    }
 
     #[test]
     fn points_in_time() {

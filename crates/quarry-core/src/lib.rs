@@ -52,7 +52,7 @@ pub fn register(
     builder.insert_service::<Arc<dyn SecretStore>>(secrets);
     // A test or the app may have installed its own (another API URL).
     if builder.get_service::<neon::NeonApi>().is_none() {
-        builder.insert_service(neon::NeonApi::from_env());
+        builder.insert_service(neon::NeonApi::configured());
     }
     if builder.get_service::<neon::NeonState>().is_none() {
         builder.insert_service(neon::NeonState::new());

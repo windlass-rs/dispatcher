@@ -157,8 +157,12 @@ project_id = "autumn-disk-484331"
 # branch = "br-..."   # default: the project's default branch
 ```
 
-Actions, through the Neon API (`reqwest`, rustls; no SDK;
-`$QUARRY_NEON_API_URL` overrides the base URL, never a workspace file):
+Actions, through the Neon API (`reqwest`, rustls; no SDK). Another base
+URL (a proxy) is `[neon] api_url` in `<config dir>/quarry/config.toml`,
+your own settings file; never a workspace file, and never an environment
+variable in a release build (`$QUARRY_NEON_API_URL` is for debug builds'
+tests), since whoever sets the environment of a `quarry` process could
+otherwise send it the API key:
 
 - `branch.list`: id, name, parent, default, protected, and which one the
   connection points at.
