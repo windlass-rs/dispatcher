@@ -914,7 +914,7 @@ async fn neon_branch_decisions_are_pinned() {
             agent(),
             "connection.use_branch",
             json!({ "connection": "scratch", "branch": "agent/try" }),
-            "allow",
+            "ASK",
         ),
         (
             "use another branch",
@@ -970,9 +970,14 @@ async fn neon_branch_decisions_are_pinned() {
          (via the CLI) wants to reset the Neon branch \"br-dev-2\" of \"scratch\" to its parent \
          (its changes are lost) | deleting or resetting a branch agents didn't create asks \
          every time",
+        "use an agent branch: ask builtin:use-branch scope=never target=neon_branch: Claude \
+         Code (via the CLI) wants to point the connection \"scratch\" at the Neon branch \
+         \"agent/try\" | pointing a connection at a branch changes what every later call \
+         on it touches: asks every time",
         "use another branch: ask builtin:use-branch scope=never target=neon_branch: Claude Code \
          (via the CLI) wants to point the connection \"scratch\" at the Neon branch \"dev\" | \
-         pointing a connection at another branch asks every time",
+         pointing a connection at a branch changes what every later call on it touches: asks \
+         every time",
         "use on prod: ask builtin:prod scope=never target=neon_branch: Claude Code (via the CLI) \
          wants to point the connection \"main\" at the Neon branch \"agent/try\" | connection \
          \"main\" is tagged prod: every agent call asks",

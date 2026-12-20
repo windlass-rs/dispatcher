@@ -502,9 +502,8 @@ impl Action for ConnectionUseBranch {
     const DESCRIPTION: &'static str = "Points a Neon connection at a branch: writes the \
         branch's endpoint as `host` and the branch as `[neon] branch` in \
         connections/<name>.toml (nothing changes in Neon). Its password stays the same: \
-        branches keep their parent's roles. Agents may point a connection at branches named \
-        `agent/*` or ones they created in this session; others ask every time, and so does any \
-        connection tagged prod.";
+        branches keep their parent's roles. It changes what every later call on the connection \
+        touches, so agents are asked every time.";
     const SIDE_EFFECT: SideEffect = SideEffect::Write;
     type Input = BranchInput;
     type Output = UseBranchOutput;

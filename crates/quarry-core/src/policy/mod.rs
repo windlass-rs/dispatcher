@@ -31,8 +31,7 @@
 //! | `builtin:prod` | any call on a connection tagged `prod` or `production` | ask, every time |
 //! | `builtin:branch-create` | `branch.create` of any other name | ask; a session grant covers that connection |
 //! | `builtin:branches` | other `branch.delete`/`branch.reset` | ask, every time |
-//! | `builtin:use-agent-branch`, `builtin:use-session-branch` | `connection.use_branch` to an `agent/*` branch, or one the caller created in this session | allow |
-//! | `builtin:use-branch` | other `connection.use_branch` | ask, every time |
+//! | `builtin:use-branch` | `connection.use_branch` (it rewrites the user's connection file, whatever the branch) | ask, every time |
 //! | `builtin:reads` | a read (`connection.test`, `schema.describe`, `query.explain`, a `query.run` that only reads) | allow |
 //! | `builtin:write`, `builtin:ddl` | a `query.run` that writes or changes the schema | ask; a session grant covers that connection and kind |
 //! | `builtin:unknown` | a `query.run` whose SQL is unknown, doesn't parse or calls a function with side effects (`classify::DANGEROUS_FUNCTIONS`) | ask, every time |
@@ -718,8 +717,6 @@ mod tests {
                 "builtin:prod",
                 "builtin:branch-create",
                 "builtin:branches",
-                "builtin:use-agent-branch",
-                "builtin:use-session-branch",
                 "builtin:use-branch",
                 "builtin:reads",
                 "builtin:write",

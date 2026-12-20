@@ -56,6 +56,10 @@ connection tagged prod.")]
     },
     /// Point the connection at a branch: rewrites `host` and `[neon] branch`
     /// in connections/<CONNECTION>.toml.
+    #[command(
+        after_help = "Every later call on the connection, yours included, hits that \
+branch, so agents are asked every time."
+    )]
     Use {
         connection: String,
         /// The branch's id (`br-...`) or name.

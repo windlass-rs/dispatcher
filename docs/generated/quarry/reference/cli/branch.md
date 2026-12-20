@@ -99,4 +99,8 @@ quarry branch use <CONNECTION> <BRANCH>
 | `<CONNECTION>` |  |
 | `<BRANCH>` | The branch's id (`br-...`) or name. |
 
+```text
+Every later call on the connection, yours included, hits that branch, so agents are asked every time.
+```
+
 The [global options](/reference/cli/quarry/#global-options) work with every command.

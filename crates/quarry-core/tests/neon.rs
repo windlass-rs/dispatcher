@@ -471,15 +471,17 @@ async fn agents_delete_what_they_created_in_this_session() {
         .await;
     assert_eq!(asked.as_deref(), Some("builtin:branches"));
     assert_eq!(result.unwrap_err().code, ErrorCode::Denied);
+    // Repointing the connection asks, even to the caller's own branch: it
+    // changes what every later call on it touches.
     let (asked, result) = f
         .answered(
             agent(),
             "connection.use_branch",
             json!({ "connection": "scratch", "branch": "br-try-index" }),
-            ApprovalDecision::Deny,
+            ApprovalDecision::AllowOnce,
         )
         .await;
-    assert_eq!(asked, None);
+    assert_eq!(asked.as_deref(), Some("builtin:use-branch"));
     result.unwrap();
     let (asked, result) = f
         .answered(

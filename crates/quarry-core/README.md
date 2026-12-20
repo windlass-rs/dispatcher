@@ -183,8 +183,7 @@ What agents may do (rules in `policy/builtin.toml` and `fixed.toml`):
 | `branch.create` of another name | ask; a session grant covers that connection |
 | `branch.delete`, `branch.reset` of any other branch | ask, every time |
 | `branch.delete`, `branch.reset` of the default branch | deny (`fixed:default-branch`) |
-| `connection.use_branch` to an `agent/*` branch or one the caller created in this session | allow (on a connection tagged `prod`: ask) |
-| other `connection.use_branch` | ask, every time |
+| `connection.use_branch` | ask, every time (it rewrites your connection file: every later call on it, yours included, hits that branch) |
 
 A session is the life of the process that runs the actions: the daemon,
 or one in-process `quarry` command (so outside the daemon only `agent/*`
@@ -204,7 +203,7 @@ quarry connection password scratch && quarry connection password scratch --neon-
 
 # The agent:
 quarry branch create neon agent/add-orders-index     # asks once: neon is tagged prod
-quarry branch use scratch agent/add-orders-index     # agent/*, untagged: no question
+quarry branch use scratch agent/add-orders-index     # repoints your connection: asks every time
 quarry query run scratch --file migrations/0042_orders_index.sql   # DDL: asks once per session
 quarry query run scratch 'EXPLAIN SELECT * FROM orders WHERE customer_id = 7'
 quarry branch delete neon agent/add-orders-index
@@ -215,8 +214,8 @@ quarry query run neon --file migrations/0042_orders_index.sql
 
 To let agents run DDL on `scratch` without asking, add a rule to your
 `policy.toml` (`connection = "scratch"`, `kind = ["write", "ddl"]`,
-`decision = "allow"`): it only ever points at throwaway branches, since
-pointing it at any other branch asks.
+`decision = "allow"`): it only points where you let it, since pointing it
+at any branch asks.
 
 ## Safety, in layers
 

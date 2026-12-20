@@ -16,7 +16,7 @@ sidebar:
 ## Details
 
 - Its password stays the same: branches keep their parent's roles.
-- Agents may point a connection at branches named `agent/*` or ones they created in this session; others ask every time, and so does any connection tagged prod.
+- It changes what every later call on the connection touches, so agents are asked every time.
 
 ## Example
 
