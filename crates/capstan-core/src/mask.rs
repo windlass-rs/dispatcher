@@ -187,18 +187,25 @@ pub fn mask_text(text: &str, values: &[String]) -> (String, usize) {
 
 /// A command's arguments as approvals and the audit log show them: the
 /// value of a credential-looking `NAME=value` or `--password=value`, the
-/// argument after a credential-looking flag (`--token VALUE`), and the
-/// same inside a shell script argument (`sh -c "..."`), masked.
+/// argument after a credential-looking flag (`--token VALUE`) or header
+/// name (`Authorization: Bearer VALUE`, the scheme kept), and the same
+/// inside a shell script argument (`sh -c "..."`), masked.
 pub fn redact_command(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
-    let mut after_flag = false;
+    let mut mask_next = false;
     for arg in args {
-        if after_flag && !arg.starts_with('-') {
-            out.push(MASK.to_owned());
-            after_flag = false;
+        // A word of a script may carry its quotes.
+        let bare = arg.trim_matches(|c| c == '"' || c == '\'');
+        if mask_next && !arg.starts_with('-') {
+            if is_auth_scheme(bare) {
+                out.push(arg.clone());
+            } else {
+                out.push(arg.replacen(bare, MASK, 1));
+                mask_next = false;
+            }
             continue;
         }
-        after_flag = false;
+        mask_next = false;
         if arg.contains(char::is_whitespace) {
             // A script: its words, masked the same way.
             let words: Vec<String> = arg.split_whitespace().map(str::to_owned).collect();
@@ -210,17 +217,30 @@ pub fn redact_command(args: &[String]) -> Vec<String> {
             });
             continue;
         }
-        if let Some((key, value)) = arg.split_once('=') {
+        if let Some((key, value)) = bare.split_once('=') {
             if is_credential_name(key) && !value.is_empty() {
-                out.push(format!("{key}={MASK}"));
+                out.push(arg.replacen(bare, &format!("{key}={MASK}"), 1));
                 continue;
             }
-        } else if arg.starts_with('-') && is_credential_name(arg) {
-            after_flag = true;
+        } else {
+            // `--token VALUE`, `Authorization: ...`, `Bearer VALUE`.
+            let names_one = (arg.starts_with('-') || bare.ends_with(':'))
+                && is_credential_name(bare.trim_end_matches(':'));
+            let scheme = ["bearer", "basic"]
+                .iter()
+                .any(|s| bare.eq_ignore_ascii_case(s));
+            mask_next = names_one || scheme;
         }
         out.push(arg.clone());
     }
     out
+}
+
+/// An HTTP authorization scheme, kept in front of the value it carries.
+fn is_auth_scheme(word: &str) -> bool {
+    ["bearer", "basic", "digest", "token"]
+        .iter()
+        .any(|s| word.eq_ignore_ascii_case(s))
 }
 
 /// Arguments as one line, quoted where a shell would need it.
@@ -374,6 +394,11 @@ mod tests {
             "DB_PASSWORD=x",
             "sh -c 'curl -H x --api-key k'",
             "plain",
+            "sh -c 'wget --header \"Authorization: Bearer s3cr3t\" x'",
+            "-H",
+            "X-Api-Token: abc",
+            "Bearer",
+            "xyz",
         ]
         .iter()
         .map(|s| (*s).to_owned())
@@ -388,8 +413,13 @@ mod tests {
                 "-c",
                 "select 1",
                 "DB_PASSWORD=••••",
-                "sh -c 'curl -H x --api-key ••••",
+                "sh -c 'curl -H x --api-key ••••'",
                 "plain",
+                "sh -c 'wget --header \"Authorization: Bearer ••••\" x'",
+                "-H",
+                "X-Api-Token: ••••",
+                "Bearer",
+                "••••",
             ]
         );
         let input =
