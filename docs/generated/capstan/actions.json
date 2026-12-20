@@ -1706,7 +1706,7 @@
       "title": "Test Approval Rules"
     },
     {
-      "description": "Forwards a local port on 127.0.0.1 to a pod, a Service (`svc/api`) or a workload, and returns its URL; it keeps running (in the daemon) until `port.stop`, its pod goes away, or 30 minutes without a connection. Agents: asks the user (on prod, every time); never in a protected namespace.",
+      "description": "Forwards a local port on 127.0.0.1 to a pod, a Service (`svc/api`) or a workload, and returns its address (and `url`: `http://` when the port looks like HTTP, else `tcp://`); it keeps running (in the daemon) until `port.stop`, its pod goes away, or 30 minutes without a connection. Agents: asks the user (on prod, every time); never in a protected namespace.",
       "id": "port.forward",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1879,7 +1879,7 @@
             "type": "string"
           },
           "url": {
-            "description": "`http://127.0.0.1:54321`.",
+            "description": "`http://127.0.0.1:54321` (or `https://`) when the port looks like\nHTTP (its name or appProtocol says so, or a well-known HTTP port),\nelse `tcp://127.0.0.1:54321`: connect to `address`.",
             "type": "string"
           }
         },
@@ -2045,7 +2045,7 @@
                   "type": "string"
                 },
                 "url": {
-                  "description": "`http://127.0.0.1:54321`.",
+                  "description": "`http://127.0.0.1:54321` (or `https://`) when the port looks like\nHTTP (its name or appProtocol says so, or a well-known HTTP port),\nelse `tcp://127.0.0.1:54321`: connect to `address`.",
                   "type": "string"
                 }
               },
@@ -2181,7 +2181,7 @@
                   "type": "string"
                 },
                 "url": {
-                  "description": "`http://127.0.0.1:54321`.",
+                  "description": "`http://127.0.0.1:54321` (or `https://`) when the port looks like\nHTTP (its name or appProtocol says so, or a well-known HTTP port),\nelse `tcp://127.0.0.1:54321`: connect to `address`.",
                   "type": "string"
                 }
               },
@@ -2352,7 +2352,7 @@
                   "type": "string"
                 },
                 "url": {
-                  "description": "`http://127.0.0.1:54321`.",
+                  "description": "`http://127.0.0.1:54321` (or `https://`) when the port looks like\nHTTP (its name or appProtocol says so, or a well-known HTTP port),\nelse `tcp://127.0.0.1:54321`: connect to `address`.",
                   "type": "string"
                 }
               },
@@ -2390,7 +2390,7 @@
       "title": "Stop Port Forward"
     },
     {
-      "description": "Server-side applies a manifest (YAML or JSON); call it with `dry_run: true` first, which returns the diff against the live objects, changes nothing and needs no approval. A real apply (field manager capstan) asks the user, showing that diff; on a prod context it asks every time, and protected namespaces (kube-system...) are refused.",
+      "description": "Server-side applies a manifest (YAML or JSON); call it with `dry_run: true` first, which returns the diff against the live objects, changes nothing and needs no approval. A real apply (field manager capstan) asks the user, showing that diff; on a prod context it asks every time, and protected namespaces (kube-system...) are refused. Fields another manager owns (kubectl, Helm) are taken over, like `kubectl apply --server-side --force-conflicts`, and listed in `objects[].takes_over` and the summary. It applies only the change that was previewed: if the objects changed since, it fails with a conflict.",
       "id": "resource.apply",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2403,11 +2403,6 @@
           "dry_run": {
             "default": false,
             "description": "Only a server-side dry run: returns the diff, changes nothing, needs\nno approval. Do this first.",
-            "type": "boolean"
-          },
-          "force": {
-            "default": false,
-            "description": "Take over fields another manager owns (server-side apply conflicts).",
             "type": "boolean"
           },
           "manifest": {
@@ -2479,6 +2474,31 @@
                   "format": "uint",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "takes_over": {
+                  "description": "Fields this apply takes over from other field managers (the\nserver-side apply conflicts it forces; see `resource.apply`).",
+                  "items": {
+                    "description": "Fields of an object another field manager owned, which an apply takes\nover (`kubectl apply --server-side --force-conflicts`).",
+                    "properties": {
+                      "fields": {
+                        "description": "`.data.feature_x`, `.spec.replicas`.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "manager": {
+                        "description": "Who owned them: `kubectl-create`, `kubectl-client-side-apply`,\n`helm`, a controller...",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "manager",
+                      "fields"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -2589,7 +2609,7 @@
       "title": "Delete Resource"
     },
     {
-      "description": "Server-side dry-run applies a manifest and returns the unified diff against the live objects (what `resource.apply` would change). Changes nothing.",
+      "description": "Server-side dry-run applies a manifest and returns the unified diff against the live objects (what `resource.apply` would change, with the fields it would take over from other field managers). Changes nothing.",
       "id": "resource.diff",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2598,11 +2618,6 @@
           "context": {
             "description": "The kubeconfig context (`capstan contexts` lists them). Always\nnamed: there is no default context.",
             "type": "string"
-          },
-          "force": {
-            "default": false,
-            "description": "Take over fields another manager owns (server-side apply conflicts).",
-            "type": "boolean"
           },
           "manifest": {
             "description": "YAML (one or more `---` documents) or JSON. Objects without a\nnamespace go to `namespace`.",
@@ -2673,6 +2688,31 @@
                   "format": "uint",
                   "minimum": 0,
                   "type": "integer"
+                },
+                "takes_over": {
+                  "description": "Fields this apply takes over from other field managers (the\nserver-side apply conflicts it forces; see `resource.apply`).",
+                  "items": {
+                    "description": "Fields of an object another field manager owned, which an apply takes\nover (`kubectl apply --server-side --force-conflicts`).",
+                    "properties": {
+                      "fields": {
+                        "description": "`.data.feature_x`, `.spec.replicas`.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "manager": {
+                        "description": "Who owned them: `kubectl-create`, `kubectl-client-side-apply`,\n`helm`, a controller...",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "manager",
+                      "fields"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [

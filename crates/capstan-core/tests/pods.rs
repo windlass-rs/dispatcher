@@ -294,6 +294,41 @@ async fn forwards_run_until_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_database_forward_is_an_address_not_a_url() {
+    let k = Kube::new();
+    k.fake.put(json!({
+        "apiVersion": "v1", "kind": "Pod",
+        "metadata": { "name": "pg-0", "namespace": "default", "labels": { "app": "pg" } },
+        "spec": { "containers": [{ "name": "postgres", "image": "postgres:17",
+            "ports": [{ "name": "postgres", "containerPort": 5432 }] }] },
+        "status": { "phase": "Running", "conditions": [{ "type": "Ready", "status": "True" }] },
+    }));
+    k.fake.put(json!({
+        "apiVersion": "v1", "kind": "Service",
+        "metadata": { "name": "pg", "namespace": "default" },
+        "spec": { "selector": { "app": "pg" }, "ports": [{ "port": 5432, "targetPort": 5432 }] },
+    }));
+    let out = k
+        .ok(
+            "port.forward",
+            json!({ "context": "kind-dev", "name": "svc/pg" }),
+        )
+        .await;
+    let address = out["address"].as_str().unwrap().to_owned();
+    assert_eq!(out["url"], format!("tcp://{address}"), "{out}");
+    assert!(
+        out["note"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{address} forwards")),
+        "{out}"
+    );
+    let list = k.ok("port.list", json!({})).await;
+    assert_eq!(list["forwards"][0]["url"], format!("tcp://{address}"));
+    k.ok("port.stop", json!({ "all": true })).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn forwards_end_with_their_pod_or_when_idle() {
     let k = Kube::new();
     web(&k);

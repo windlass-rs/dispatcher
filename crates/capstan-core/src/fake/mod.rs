@@ -10,7 +10,12 @@
 //! `portforward` ([`stream`]). Every request is recorded
 //! ([`FakeApi::requests`]). A pod port can be served by a real server
 //! ([`FakeApi::route`]). It is not a conformance-grade server: apply
-//! merges rather than tracking field owners.
+//! merges, and field ownership is a simple model: objects stored with
+//! [`FakeApi::put_as`] and applied ones record each leaf field's manager,
+//! an apply that changes a field another manager owns fails with the
+//! API server's conflict (`Apply failed with 1 conflict: ...`) unless it
+//! forces (`force=true`), and an apply's `metadata.resourceVersion` is a
+//! precondition. Lists are single fields; merge patches record no owner.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
@@ -40,6 +45,8 @@ struct Store {
     logs: HashMap<(String, String), String>,
     previous_logs: HashMap<(String, String), String>,
     requests: Vec<String>,
+    /// Field owners: an object's leaf fields (`.data.a`) → its manager.
+    owners: BTreeMap<Key, BTreeMap<String, String>>,
     version: u64,
     /// Pod ports served by a real server: (pod, port) → its address.
     routes: HashMap<(String, u16), SocketAddr>,
@@ -140,7 +147,37 @@ impl FakeApi {
         };
         let _ = def;
         let object = stamp(&mut store, object, None);
+        store.owners.remove(&key);
         store.objects.insert(key, object);
+    }
+
+    /// Stores `object` as [`FakeApi::put`] does, every field owned by
+    /// `manager` (as `kubectl create` or Helm would leave it).
+    pub fn put_as(&self, manager: &str, object: Value) {
+        let Some((_, key)) = key_of(&object) else {
+            return;
+        };
+        let owners = leaves(&object)
+            .into_iter()
+            .map(|(path, _)| (path, manager.to_owned()))
+            .collect();
+        self.put(object);
+        lock(&self.state).owners.insert(key, owners);
+    }
+
+    /// The manager of `field` (`.data.a`) of a stored object, if any.
+    pub fn owner(&self, kind: &str, namespace: &str, name: &str, field: &str) -> Option<String> {
+        let def = BUILTIN.iter().find(|d| d.kind == kind)?;
+        let key = Key {
+            plural: def.plural.into(),
+            namespace: if def.namespaced {
+                namespace.into()
+            } else {
+                String::new()
+            },
+            name: name.into(),
+        };
+        lock(&self.state).owners.get(&key)?.get(field).cloned()
     }
 
     /// The stored object of `kind` (a built-in kind name), if any.
@@ -187,6 +224,7 @@ impl FakeApi {
     pub fn clear(&self) {
         let mut store = lock(&self.state);
         store.objects.clear();
+        store.owners.clear();
         store.logs.clear();
         store.previous_logs.clear();
         store.requests.clear();
@@ -448,6 +486,77 @@ fn merge(base: &mut Value, patch: &Value, nulls_delete: bool) {
     }
 }
 
+/// An object's leaf fields as `(.a.b, value)`, without the identity and
+/// server-set ones (apiVersion, kind, name, namespace, resourceVersion,
+/// ...) and status. Lists are leaves.
+fn leaves(object: &Value) -> Vec<(String, Value)> {
+    fn walk(prefix: &str, v: &Value, out: &mut Vec<(String, Value)>) {
+        match v {
+            Value::Object(map) if !map.is_empty() => {
+                for (k, v) in map {
+                    walk(&format!("{prefix}.{k}"), v, out);
+                }
+            }
+            _ => out.push((prefix.to_owned(), v.clone())),
+        }
+    }
+    const SKIP: &[&str] = &[
+        ".apiVersion",
+        ".kind",
+        ".status",
+        ".metadata.name",
+        ".metadata.namespace",
+        ".metadata.resourceVersion",
+        ".metadata.uid",
+        ".metadata.creationTimestamp",
+        ".metadata.managedFields",
+        ".metadata.generation",
+    ];
+    let mut out = Vec::new();
+    walk("", object, &mut out);
+    out.retain(|(path, _)| {
+        !SKIP
+            .iter()
+            .any(|s| path == s || path.starts_with(&format!("{s}.")))
+    });
+    out
+}
+
+/// The value at a `.a.b` path.
+fn at<'a>(object: &'a Value, path: &str) -> Option<&'a Value> {
+    path.trim_start_matches('.')
+        .split('.')
+        .try_fold(object, |v, k| v.get(k))
+}
+
+/// The API server's message for `conflicts` (manager, field): `Apply
+/// failed with 1 conflict: conflict with "kubectl-create" using v1:
+/// .data.a`, or one `conflicts with "m" using v1:` block per manager with
+/// `- .field` lines.
+fn conflict_message(conflicts: &[(String, String)]) -> String {
+    let n = conflicts.len();
+    if let [(manager, field)] = conflicts {
+        return format!(
+            "Apply failed with 1 conflict: conflict with \"{manager}\" using v1: {field}"
+        );
+    }
+    let mut by: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (manager, field) in conflicts {
+        by.entry(manager).or_default().push(field);
+    }
+    let blocks: Vec<String> = by
+        .iter()
+        .map(|(manager, fields)| {
+            let lines: Vec<String> = fields.iter().map(|f| format!("- {f}")).collect();
+            format!(
+                "conflicts with \"{manager}\" using v1:\n{}",
+                lines.join("\n")
+            )
+        })
+        .collect();
+    format!("Apply failed with {n} conflicts: {}", blocks.join("\n"))
+}
+
 async fn handle(State(state): State<Shared>, mut req: Request) -> Response {
     if req.headers().contains_key(header::SEC_WEBSOCKET_KEY) {
         return stream::upgrade(&state, &mut req);
@@ -583,7 +692,10 @@ async fn handle(State(state): State<Shared>, mut req: Request) -> Response {
                     None => not_found(def, &name),
                 },
                 (None, Method::DELETE) => match store.objects.remove(&key) {
-                    Some(v) => json_response(StatusCode::OK, &v),
+                    Some(v) => {
+                        store.owners.remove(&key);
+                        json_response(StatusCode::OK, &v)
+                    }
                     None => not_found(def, &name),
                 },
                 (None, Method::PUT) => {
@@ -611,9 +723,44 @@ async fn handle(State(state): State<Shared>, mut req: Request) -> Response {
                         }
                         json!({ "apiVersion": api_version(def), "kind": def.kind, "metadata": meta })
                     });
+                    let manager = q.get("fieldManager").cloned().unwrap_or_default();
+                    if apply && let Some(live) = &live {
+                        let want = patch.pointer("/metadata/resourceVersion");
+                        if want.is_some() && want != live.pointer("/metadata/resourceVersion") {
+                            return status(
+                                409,
+                                "Conflict",
+                                &format!(
+                                    "Operation cannot be fulfilled on {} \"{name}\": the object \
+                                     has been modified; please apply your changes to the latest \
+                                     version and try again",
+                                    def.plural
+                                ),
+                            );
+                        }
+                        let owners = store.owners.get(&key);
+                        let conflicts: Vec<(String, String)> = leaves(&patch)
+                            .into_iter()
+                            .filter_map(|(path, value)| {
+                                let owner = owners?.get(&path)?;
+                                (owner != &manager && at(live, &path) != Some(&value))
+                                    .then(|| (owner.clone(), path))
+                            })
+                            .collect();
+                        let force = q.get("force").is_some_and(|v| v == "true");
+                        if !conflicts.is_empty() && !force {
+                            return status(409, "Conflict", &conflict_message(&conflicts));
+                        }
+                    }
                     merge(&mut object, &patch, !apply);
                     let object = stamp(&mut store, object, live.as_ref());
                     if !dry_run {
+                        if apply {
+                            let owners = store.owners.entry(key.clone()).or_default();
+                            for (path, _) in leaves(&patch) {
+                                owners.insert(path, manager.clone());
+                            }
+                        }
                         store.objects.insert(key, object.clone());
                     }
                     let code = if live.is_none() {

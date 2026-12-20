@@ -25,7 +25,7 @@ capstan <COMMAND> [OPTIONS]
 | [`capstan logs`](/reference/cli/logs/) | Print a pod's (or a workload's pods') last log lines. |
 | [`capstan events`](/reference/cli/events/) | List recent events. |
 | [`capstan diff`](/reference/cli/diff/) | Show what applying a manifest would change (server-side dry run). |
-| [`capstan apply`](/reference/cli/apply/) | Server-side apply a manifest (agents: asks you, with the diff). |
+| [`capstan apply`](/reference/cli/apply/) | Server-side apply a manifest, taking over fields kubectl or Helm own (agents: asks you, with the diff). |
 | [`capstan delete`](/reference/cli/delete/) | Delete an object, or every object a label selector matches. |
 | [`capstan scale`](/reference/cli/scale/) | Set a Deployment's, StatefulSet's or ReplicaSet's replicas. |
 | [`capstan restart`](/reference/cli/restart/) | Rollout restart a Deployment, StatefulSet or DaemonSet. |

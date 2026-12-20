@@ -148,6 +148,32 @@ pub struct ObjectChange {
     /// Diff lines added and removed.
     pub added: usize,
     pub removed: usize,
+    /// Fields this apply takes over from other field managers (the
+    /// server-side apply conflicts it forces; see `resource.apply`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes_over: Vec<Takeover>,
+}
+
+/// Fields of an object another field manager owned, which an apply takes
+/// over (`kubectl apply --server-side --force-conflicts`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Takeover {
+    /// Who owned them: `kubectl-create`, `kubectl-client-side-apply`,
+    /// `helm`, a controller...
+    pub manager: String,
+    /// `.data.feature_x`, `.spec.replicas`.
+    pub fields: Vec<String>,
+}
+
+/// The live version of an object when its apply was previewed: the
+/// precondition of the apply that follows (what is applied is what was
+/// shown).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    /// [`Planned::path`].
+    pub path: String,
+    /// Its resourceVersion; `None`: it didn't exist.
+    pub version: Option<String>,
 }
 
 /// What an apply would do, or did.
@@ -156,6 +182,8 @@ pub struct Preview {
     pub objects: Vec<ObjectChange>,
     /// The unified diff of every object (Secret values masked).
     pub diff: Diff,
+    /// Every object's live version when it was diffed.
+    pub seen: Vec<Seen>,
 }
 
 impl Preview {
@@ -184,8 +212,81 @@ impl Preview {
             };
             parts.push(format!("{word} {shown}"));
         }
-        format!("{}: {}", parts.join("; "), self.diff.summary())
+        let mut summary = format!("{}: {}", parts.join("; "), self.diff.summary());
+        let takeovers: Vec<String> = self
+            .objects
+            .iter()
+            .flat_map(|o| {
+                o.takes_over.iter().map(move |t| {
+                    let fields = if t.fields.len() > 4 {
+                        format!(
+                            "{} and {} more",
+                            t.fields[..4].join(", "),
+                            t.fields.len() - 4
+                        )
+                    } else {
+                        t.fields.join(", ")
+                    };
+                    format!(
+                        "{fields} of {}/{} from {}",
+                        o.kind.to_ascii_lowercase(),
+                        o.name,
+                        t.manager
+                    )
+                })
+            })
+            .collect();
+        if !takeovers.is_empty() {
+            summary.push_str("; takes over ");
+            summary.push_str(&takeovers.join("; "));
+        }
+        summary
     }
+}
+
+impl Preview {
+    /// What the change is, for comparing two previews of one manifest:
+    /// the summary (with the fields taken over) and the diff's changed
+    /// lines (not its context, which other writers may move).
+    pub fn changes(&self) -> String {
+        let mut out = self.summary();
+        for line in self.diff.text.lines() {
+            let changed = (line.starts_with('+') && !line.starts_with("+++"))
+                || (line.starts_with('-') && !line.starts_with("---"));
+            if changed {
+                out.push('\n');
+                out.push_str(line);
+            }
+        }
+        out
+    }
+}
+
+/// The fields a server-side apply conflict names, from the API server's
+/// message (`Apply failed with 1 conflict: conflict with "kubectl-create"
+/// using v1: .data.a`, or per manager `conflicts with "helm" using v1:`
+/// and `- .field` lines). `None`: not an apply conflict.
+pub fn takeovers(message: &str) -> Option<Vec<Takeover>> {
+    let rest = message.strip_prefix("Apply failed with ")?;
+    let (_, rest) = rest.split_once(": ")?;
+    let mut out: Vec<Takeover> = Vec::new();
+    for line in rest.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if let Some(field) = line.strip_prefix("- ") {
+            out.last_mut()?.fields.push(field.trim().to_owned());
+            continue;
+        }
+        let start = line.find("with \"")? + "with \"".len();
+        let end = start + line[start..].find('"')?;
+        let fields = line[end + 1..]
+            .split_once(": ")
+            .map(|(_, f)| vec![f.trim().to_owned()])
+            .unwrap_or_default();
+        out.push(Takeover {
+            manager: line[start..end].to_owned(),
+            fields,
+        });
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// Places a manifest's objects: their kinds (built in, else the cluster's
@@ -240,25 +341,64 @@ fn str_at(v: &Value, pointer: &str) -> Option<String> {
 
 /// Server-side applies `planned` (a dry run unless `commit`), and diffs
 /// each result against the live object.
+///
+/// Fields another field manager owns (`kubectl create`, Helm, a
+/// controller) are taken over, as `kubectl apply --server-side
+/// --force-conflicts` does: an apply that conflicts is sent again with
+/// `force`, and the fields it takes over are listed in the result (and
+/// its summary). Both the dry run and the apply do this, so the preview
+/// shows what the apply will change. With `seen` (the versions of an
+/// approved preview), each object must still be at the version that was
+/// diffed: its resourceVersion is sent as the apply's precondition, so a
+/// change in between is a conflict rather than an apply nobody saw.
 pub async fn apply(
     conn: &Conn,
     planned: &[Planned],
     commit: bool,
-    force: bool,
+    seen: Option<&[Seen]>,
 ) -> Result<Preview, ActionError> {
     let mut params = PatchParams::apply(FIELD_MANAGER);
     if !commit {
         params = params.dry_run();
     }
-    if force {
-        params = params.force();
-    }
+    let forced = params.clone().force();
     let mut preview = Preview::default();
     let mut text = String::new();
     for p in planned {
         let api = conn.api(&p.kind, p.namespace.as_deref());
         let live = api.get_opt(&p.name).await.map_err(kube_error)?;
-        let result = match api.patch(&p.name, &params, &Patch::Apply(&p.object)).await {
+        let version = live
+            .as_ref()
+            .and_then(|l| l.metadata.resource_version.clone());
+        let mut object = p.object.clone();
+        let pin = seen.and_then(|s| s.iter().find(|s| s.path == p.path()));
+        if let Some(pin) = pin {
+            if pin.version != version {
+                return Err(changed(p));
+            }
+            if let (Some(v), Some(meta)) = (
+                &pin.version,
+                object.get_mut("metadata").and_then(Value::as_object_mut),
+            ) {
+                meta.insert("resourceVersion".into(), Value::String(v.clone()));
+            }
+        }
+        let patch = Patch::Apply(&object);
+        let mut takes_over = Vec::new();
+        let result = match api.patch(&p.name, &params, &patch).await {
+            Ok(result) => Ok(result),
+            Err(kube::Error::Api(status)) if status.code == 409 => {
+                match takeovers(&status.message) {
+                    Some(found) => {
+                        takes_over = found;
+                        api.patch(&p.name, &forced, &patch).await
+                    }
+                    None => Err(kube::Error::Api(status)),
+                }
+            }
+            Err(e) => Err(e),
+        };
+        let result = match result {
             Ok(result) => serde_json::to_value(&result).unwrap_or(Value::Null),
             // A dry run can't place an object in a namespace the same
             // manifest creates: show it as written.
@@ -266,6 +406,9 @@ pub async fn apply(
                 if !commit && status.code == 404 && creates_namespace(planned, p) =>
             {
                 p.object.clone()
+            }
+            Err(kube::Error::Api(status)) if pin.is_some() && status.code == 409 => {
+                return Err(changed(p));
             }
             Err(e) => return Err(kube_error(e)),
         };
@@ -278,6 +421,10 @@ pub async fn apply(
         text.push_str(&d.text);
         preview.diff.added += d.added;
         preview.diff.removed += d.removed;
+        preview.seen.push(Seen {
+            path: p.path(),
+            version,
+        });
         preview.objects.push(ObjectChange {
             kind: p.kind.kind().to_owned(),
             name: p.name.clone(),
@@ -289,10 +436,19 @@ pub async fn apply(
             },
             added: d.added,
             removed: d.removed,
+            takes_over,
         });
     }
     preview.diff.text = text;
     Ok(preview)
+}
+
+/// `p` changed (or appeared, or went) since its diff was shown.
+fn changed(p: &Planned) -> ActionError {
+    ActionError::conflict(format!(
+        "{} changed since its diff was shown; dry-run and apply again",
+        p.path()
+    ))
 }
 
 /// Whether `p`'s namespace is one `planned` creates (and doesn't exist
@@ -612,6 +768,37 @@ pub async fn undo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apply_conflicts_name_their_fields() {
+        let one = takeovers(
+            "Apply failed with 1 conflict: conflict with \"kubectl-create\" using v1: .data.feature_x",
+        )
+        .unwrap();
+        assert_eq!(
+            one,
+            vec![Takeover {
+                manager: "kubectl-create".into(),
+                fields: vec![".data.feature_x".into()],
+            }]
+        );
+        let many = takeovers(
+            "Apply failed with 3 conflicts: conflicts with \"helm\" using apps/v1:\n- .spec.replicas\n- .spec.template.spec.containers[name=\"api\"].image\nconflict with \"kube-controller-manager\" with subresource \"scale\" using apps/v1: .spec.replicas",
+        )
+        .unwrap();
+        assert_eq!(many.len(), 2);
+        assert_eq!(many[0].manager, "helm");
+        assert_eq!(
+            many[0].fields,
+            [
+                ".spec.replicas",
+                ".spec.template.spec.containers[name=\"api\"].image"
+            ]
+        );
+        assert_eq!(many[1].manager, "kube-controller-manager");
+        assert_eq!(many[1].fields, [".spec.replicas"]);
+        assert!(takeovers("the object has been modified").is_none());
+    }
 
     #[test]
     fn civil_dates_round_trip() {

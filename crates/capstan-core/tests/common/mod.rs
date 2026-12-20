@@ -38,6 +38,7 @@ pub struct Kube {
     pub kubeconfig: PathBuf,
     pub config: PathBuf,
     pub audit: Arc<Audit>,
+    pub broker: ApprovalBroker,
     pub registry: Arc<Registry>,
 }
 
@@ -72,6 +73,15 @@ impl Kube {
 
     /// With the user's rules `policy` (a `policy.toml`'s text).
     pub fn with_policy(policy: Option<&str>) -> Self {
+        Self::build(policy, ApprovalBroker::no_responder())
+    }
+
+    /// With a broker the test answers ([`Kube::pending`]).
+    pub fn interactive() -> Self {
+        Self::build(None, ApprovalBroker::interactive())
+    }
+
+    fn build(policy: Option<&str>, broker: ApprovalBroker) -> Self {
         let fake = FakeApi::start();
         let dir = tempfile::tempdir().unwrap();
         let kubeconfig = dir.path().join("kubeconfig");
@@ -96,7 +106,7 @@ impl Kube {
             config: ConfigStore::new(Some(config.clone())),
             policy_file,
             audit: Some(Arc::clone(&audit) as Arc<dyn AuditSink>),
-            broker: ApprovalBroker::no_responder(),
+            broker: broker.clone(),
         })
         .unwrap();
         let kube = Self {
@@ -105,6 +115,7 @@ impl Kube {
             kubeconfig,
             config,
             audit,
+            broker,
             registry,
         };
         kube.seed();
@@ -221,6 +232,29 @@ impl Kube {
             Err(e) if e.code == ErrorCode::Denied => "deny".into(),
             Err(e) => format!("fail:{}", e.code),
         }
+    }
+
+    /// The first approval waiting for an answer (waits for one).
+    pub async fn pending(&self) -> windlass_core::action::PendingApproval {
+        loop {
+            if let Some(p) = self.broker.pending().into_iter().next() {
+                return p;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Answers `pending` with "allow once".
+    pub fn allow(&self, pending: &windlass_core::action::PendingApproval) {
+        self.broker
+            .respond(
+                self.registry.events(),
+                &pending.approval_id,
+                windlass_core::action::ApprovalDecision::AllowOnce,
+                None,
+                &user(),
+            )
+            .unwrap();
     }
 
     /// Points `context` at `server` (a repointed kubeconfig entry).

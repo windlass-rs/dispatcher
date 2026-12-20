@@ -197,12 +197,13 @@ impl Action for PodExec {
 pub use capstan_api::{ForwardInput, ForwardOutput};
 
 /// The pod port behind `port` of `picked` (a Service's port, mapped to
-/// its target port), and the port asked for.
+/// its target port), the port asked for, and the URL scheme the ports'
+/// names, appProtocol and numbers suggest ([`forward::scheme`]).
 fn ports(
     picked: &pods::Picked,
     named: &Named,
     port: Option<u16>,
-) -> Result<(u16, u16), ActionError> {
+) -> Result<(u16, u16, Option<&'static str>), ActionError> {
     let declared = |name: Option<&str>| -> Vec<(String, u16)> {
         pods::containers(&picked.pod)
             .iter()
@@ -230,7 +231,13 @@ fn ports(
                 ))
             })?,
         };
-        return Ok((port, port));
+        let names: Vec<String> = declared(None)
+            .into_iter()
+            .filter(|(_, p)| *p == port)
+            .map(|(n, _)| n)
+            .collect();
+        let hints: Vec<&str> = names.iter().map(String::as_str).collect();
+        return Ok((port, port, forward::scheme(&hints, &[port])));
     };
     let service_ports: Vec<&Value> = service
         .pointer("/spec/ports")
@@ -279,7 +286,19 @@ fn ports(
             picked.name()
         ))
     })?;
-    Ok((service_port, pod_port))
+    let mut hints: Vec<String> = ["name", "appProtocol"]
+        .iter()
+        .filter_map(|k| chosen.get(*k).and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    hints.extend(
+        declared(None)
+            .into_iter()
+            .filter(|(_, p)| *p == pod_port)
+            .map(|(n, _)| n),
+    );
+    let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
+    let scheme = forward::scheme(&hints, &[service_port, pod_port]);
+    Ok((service_port, pod_port, scheme))
 }
 
 #[derive(Debug)]
@@ -289,7 +308,8 @@ impl Action for PortForward {
     const ID: &'static str = "port.forward";
     const TITLE: &'static str = "Forward Port";
     const DESCRIPTION: &'static str = "Forwards a local port on 127.0.0.1 to a pod, a Service \
-        (`svc/api`) or a workload, and returns its URL; it keeps running (in the daemon) until \
+        (`svc/api`) or a workload, and returns its address (and `url`: `http://` when the port \
+        looks like HTTP, else `tcp://`); it keeps running (in the daemon) until \
         `port.stop`, its pod goes away, or 30 minutes without a connection. Agents: asks the \
         user (on prod, every time); never in a protected namespace.";
     const SIDE_EFFECT: SideEffect = SideEffect::External;
@@ -313,7 +333,7 @@ impl Action for PortForward {
             let ns = input.on.namespace(&conn).to_owned();
             let named = Named::parse(&input.name)?;
             let picked = pods::pick(&conn, &ns, &named).await?;
-            let (port, pod_port) = ports(&picked, &named, input.port)?;
+            let (port, pod_port, scheme) = ports(&picked, &named, input.port)?;
             let store = cx.service::<crate::ConfigStore>()?;
             let file = store.load().map_err(|e| e.to_string());
             let prod = crate::actions::context_row(&conn.info, &file).prod;
@@ -324,6 +344,7 @@ impl Action for PortForward {
                 port,
                 pod: picked.name(),
                 pod_port,
+                scheme,
                 local_port: input.local_port.unwrap_or(0),
                 prod,
                 started_by: if cx.caller().acts_for_user() {
@@ -341,7 +362,7 @@ impl Action for PortForward {
             let note = format!(
                 "{} forwards to {} port {} (pod {} port {}) until `port.stop` (id {}), the pod \
                  goes away, or {} without a connection.",
-                forward.url,
+                forward.shown(),
                 forward.target,
                 forward.port,
                 forward.pod,
