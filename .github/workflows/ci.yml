@@ -243,7 +243,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/split-by-product' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: scripts/generated-docs.sh --check
 
   check:
@@ -282,7 +282,7 @@ jobs:
         if: env.PACKAGES != ''
         with:
           shared-key: workspace
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/split-by-product' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy $PACKAGES --all-targets --locked -- -D warnings
         if: env.PACKAGES != ''
       - run: cargo test $PACKAGES --locked
@@ -293,8 +293,8 @@ jobs:
       # too: PRs that touch one product then start fully cached.
       - name: Warm the cache for single-product runs
         if: >-
-          env.PACKAGES != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/split-by-product') &&
-          github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true'
+          env.PACKAGES != '' && github.ref == 'refs/heads/main' &&
+          github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         env:
           DISPATCHER_PACKAGES: ${{ needs.changes.outputs.dispatcher-packages }}
           QUARRY_PACKAGES: ${{ needs.changes.outputs.quarry-packages }}
@@ -325,7 +325,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/split-by-product' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: >-
           cargo clippy -p dispatcher-http -p dispatcher-host -p dispatcher-cli
           --features dispatcher-cli/impersonate --all-targets --locked -- -D warnings
@@ -421,7 +421,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/split-by-product' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: >-
           cargo clippy -p quarry-core -p quarry-cli
           --features quarry-core/duckdb,quarry-cli/duckdb --all-targets --locked -- -D warnings
