@@ -38,11 +38,18 @@ use futures::{StreamExt as _, future::Either};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle,
     Focusable, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, size,
+    SharedString, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use windlass_ui::{
+    caption::section_label,
+    chip::{Tone, status_dot},
+    code::{CodeView, Language},
+    settings as settings_frame,
+    theme::{self, TextScale as _},
+};
 
 use self::{
     daemon::{Control, DaemonInfo},
@@ -54,8 +61,8 @@ use crate::{
     api::{Api, BackendMode, Target, decode},
     present,
     ui::{
-        self, ActiveTheme as _, Button, ButtonVariants as _, Checkbox, Disableable as _, Input,
-        InputEvent, InputState, NoticeKind, Root, Select, SelectEvent, SelectState, Sizable as _,
+        self, Button, ButtonVariants as _, Checkbox, Disableable as _, IconName, Input, InputEvent,
+        InputState, NoticeKind, Root, Select, SelectEvent, SelectState, Sizable as _,
     },
 };
 
@@ -1130,258 +1137,253 @@ fn app_config_path() -> Option<PathBuf> {
 }
 
 // ---- Rendering -------------------------------------------------------------
+//
+// The frame, nav, section headers and rows are the Windlass shell's
+// (`windlass_ui::settings`); only what Dispatcher alone shows is drawn here.
 
-/// A label and a value (and optional controls), one line of a group.
-fn row(label: impl Into<SharedString>, value: impl IntoElement, cx: &App) -> gpui::Div {
-    let theme = cx.theme();
+/// A quiet line of text under a section's rows.
+fn note(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .pt(theme::SPACE_8)
+        .text_caption()
+        .text_color(theme::TEXT_3)
+        .child(text.into())
+}
+
+/// A failure line.
+fn error_line(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .pt(theme::SPACE_8)
+        .text_color(theme::DANGER)
+        .child(text.into())
+}
+
+/// A sub-heading inside a section (mono uppercase caption).
+fn subheading(text: &'static str) -> gpui::Div {
+    div()
+        .pt(theme::SPACE_20)
+        .pb(theme::SPACE_6)
+        .child(section_label(text))
+}
+
+/// A dot and a word: running, connected, listening.
+fn lamp(tone: Tone, text: impl Into<SharedString>) -> gpui::Div {
     ui::h_flex()
-        .w_full()
-        .min_h(px(36.))
-        .px_3()
-        .py_1p5()
-        .gap_3()
-        .border_b_1()
-        .border_color(theme.border)
+        .gap(theme::SPACE_6)
+        .min_w_0()
+        .child(status_dot(tone))
         .child(
             div()
-                .w(px(150.))
-                .flex_none()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(label.into()),
+                .min_w_0()
+                .truncate()
+                .text_color(theme::TEXT_2)
+                .child(text.into()),
         )
-        .child(div().flex_1().min_w_0().text_sm().child(value))
 }
 
-/// A bordered box of rows.
-fn group(cx: &App) -> gpui::Div {
-    let theme = cx.theme();
-    ui::v_flex()
+/// A highlighted box above the rows (the daemon is outdated, the file
+/// changed): text, then its one action.
+fn banner(tone: Tone, text: impl Into<SharedString>, action: impl IntoElement) -> AnyElement {
+    let (bg, border, fg) = tone.soft();
+    ui::h_flex()
         .w_full()
+        .mb(theme::SPACE_12)
+        .px(theme::SPACE_12)
+        .py(theme::SPACE_10)
+        .gap(theme::SPACE_12)
+        .rounded(theme::RADIUS)
         .border_1()
-        .border_color(theme.border)
-        .rounded_md()
-        .overflow_hidden()
-        .bg(theme.background)
-}
-
-fn mono(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    div()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_xs()
-        .truncate()
-        .child(text.into())
-}
-
-fn muted(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    div()
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-fn heading(text: &'static str, cx: &App) -> gpui::Div {
-    div()
-        .pt_4()
-        .pb_1()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.to_uppercase())
-}
-
-fn dot(on: bool, cx: &App) -> gpui::Div {
-    let theme = cx.theme();
-    div().size(px(7.)).flex_none().rounded_full().bg(if on {
-        theme.success
-    } else {
-        theme.muted_foreground
-    })
+        .border_color(border)
+        .bg(bg)
+        .child(div().flex_1().text_color(fg).child(text.into()))
+        .child(action)
+        .into_any_element()
 }
 
 /// A status line for a value still loading or unavailable.
-fn load_note<T>(load: &Load<T>, unavailable: &str, cx: &App) -> Option<AnyElement> {
+fn load_note<T>(load: &Load<T>, unavailable: &str) -> Option<AnyElement> {
     match load {
         Load::Ready(_) => None,
-        Load::Loading => Some(muted("Loading…", cx).into_any_element()),
-        Load::Unavailable => Some(muted(unavailable.to_owned(), cx).into_any_element()),
-        Load::Failed(e) => Some(
-            div()
-                .text_sm()
-                .text_color(cx.theme().danger)
-                .child(e.clone())
-                .into_any_element(),
-        ),
+        Load::Loading => Some(note("Loading…").into_any_element()),
+        Load::Unavailable => Some(note(unavailable.to_owned()).into_any_element()),
+        Load::Failed(e) => Some(error_line(e.clone()).into_any_element()),
     }
 }
 
+/// `Some(path)` as a [`PathBuf`] for a path row.
+fn some_path(path: Option<&str>) -> Option<PathBuf> {
+    path.map(PathBuf::from)
+}
+
 impl Settings {
-    fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn description(section: Section) -> &'static str {
+        match section {
+            Section::General => "Version, updates and the files the app keeps.",
+            Section::Daemon => {
+                "One background process serves the app, the CLI and MCP clients, so approvals, \
+                 sends and jobs are shared between them."
+            }
+            Section::Browser => {
+                "The extension lets Dispatcher capture requests, sync cookies and send from inside \
+                 your browser. It talks to the daemon through a small native-messaging host."
+            }
+            Section::Mcp => {
+                "Connect your own coding agent (Claude Code, Codex, Grok Build, Cursor, …) to \
+                 Dispatcher over MCP. It gets the same actions as the app, and its writes wait for \
+                 your approval here."
+            }
+            Section::Approvals => {
+                "Agents and MCP clients are asked before they act, unless a rule allows it. The \
+                 first matching rule decides; a workspace's dispatcher.policy.toml can only make a \
+                 decision stricter."
+            }
+            Section::Advanced => {
+                "Parked features: off by default, because Dispatcher is the API tool your own \
+                 coding agent uses, not another agent."
+            }
+            Section::Agent => {
+                "Optional. Dispatcher doesn't need it; most people connect their own agent instead \
+                 (Use with your agent). It needs a provider key, which is never shown here."
+            }
+        }
+    }
+
+    fn render_nav(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shown = crate::app::agent_shown(cx);
-        let theme = cx.theme();
-        ui::v_flex()
-            .w(px(200.))
-            .flex_none()
-            .h_full()
-            .py_3()
-            .px_2()
-            .gap_0p5()
-            .border_r_1()
-            .border_color(theme.border)
-            .bg(theme.title_bar)
-            .children(
-                Section::ALL
-                    .into_iter()
-                    .filter(|s| *s != Section::Agent || shown)
-                    .map(|section| {
-                        let active = section == self.section;
-                        ui::h_flex()
-                            .id(SharedString::from(format!("nav-{}", section.title())))
-                            .h(px(30.))
-                            .px_2()
-                            .gap_2()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .text_sm()
-                            .when(active, |el| el.bg(theme.secondary))
-                            .when(!active, |el| el.text_color(theme.muted_foreground))
-                            .child(
-                                div()
-                                    .w(px(2.))
-                                    .h(px(14.))
-                                    .rounded_full()
-                                    .when(active, |el| el.bg(windlass_ui::theme::ACCENT)),
-                            )
-                            .child(section.title())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.show(section, window, cx)
-                            }))
-                    }),
-            )
+        Section::ALL
+            .into_iter()
+            .filter(|s| *s != Section::Agent || shown)
+            .map(|section| {
+                let owner = cx.weak_entity();
+                settings_frame::nav_item(
+                    SharedString::from(format!("nav-{}", section.key())),
+                    section.title(),
+                    section == self.section,
+                    move |window, cx| {
+                        owner
+                            .update(cx, |this, cx| this.show(section, window, cx))
+                            .ok();
+                    },
+                )
+                .into_any_element()
+            })
+            .collect()
     }
 
     fn render_general(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let build = dispatcher_protocol::BuildInfo::current_for(&dispatcher_protocol::DISPATCHER);
         let backend = match self.api.mode() {
-            BackendMode::Daemon => "The daemon",
-            BackendMode::Embedded => "An embedded host (in this process)",
+            BackendMode::Daemon => "the daemon",
+            BackendMode::Embedded => "embedded (in this process)",
         };
         let checking = self.update == UpdateState::Checking;
-        let update_line: AnyElement = match &self.update {
-            UpdateState::Idle => muted(
-                "Dispatcher only checks when you click. The check asks api.github.com for the latest release.",
-                cx,
-            )
-            .into_any_element(),
-            UpdateState::Checking => muted("Checking…", cx).into_any_element(),
-            UpdateState::Done(Verdict::UpToDate) => muted(
-                format!("You're up to date ({}).", env!("CARGO_PKG_VERSION")),
-                cx,
-            )
-            .into_any_element(),
-            UpdateState::Done(Verdict::Ahead) => muted(
-                "This build is newer than the latest release.",
-                cx,
-            )
-            .into_any_element(),
-            UpdateState::Done(Verdict::Available(release)) => {
-                let download = release.dmg.clone().unwrap_or_else(|| release.page.clone());
-                ui::v_flex()
-                    .gap_2()
-                    .child(div().text_sm().child(format!(
-                        "Dispatcher {} is available.",
-                        release.version
-                    )))
-                    .child(
-                        ui::h_flex()
-                            .gap_2()
-                            .child(mono(update::BREW_UPGRADE, cx))
-                            .child(
-                                Button::new("copy-brew")
-                                    .xsmall()
-                                    .ghost()
-                                    .label("Copy")
-                                    .on_click(|_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            update::BREW_UPGRADE.to_owned(),
-                                        ));
-                                    }),
-                            )
-                            .child(
-                                Button::new("download-dmg")
-                                    .xsmall()
-                                    .label(if release.dmg.is_some() {
-                                        "Download DMG"
-                                    } else {
-                                        "Release page"
-                                    })
-                                    .on_click(move |_, _, cx| cx.open_url(&download)),
-                            ),
-                    )
-                    .into_any_element()
+        let update_text: SharedString = match &self.update {
+            UpdateState::Idle => {
+                "Dispatcher only checks when you click. The check asks api.github.com for the \
+                 latest release."
+                    .into()
             }
-            UpdateState::Failed(e) => div()
-                .text_sm()
-                .text_color(cx.theme().danger)
-                .child(format!("Cannot check: {e}"))
-                .into_any_element(),
+            UpdateState::Checking => "Checking…".into(),
+            UpdateState::Done(Verdict::UpToDate) => {
+                format!("You're up to date ({}).", env!("CARGO_PKG_VERSION")).into()
+            }
+            UpdateState::Done(Verdict::Ahead) => {
+                "This build is newer than the latest release.".into()
+            }
+            UpdateState::Done(Verdict::Available(release)) => {
+                format!("Dispatcher {} is available.", release.version).into()
+            }
+            UpdateState::Failed(e) => format!("Cannot check: {e}").into(),
         };
-        let config_path = app_config_path()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "unknown".into());
-        let last = self
-            .last_workspace
-            .clone()
-            .unwrap_or_else(|| "none yet".into());
-        vec![
-            group(cx)
-                .child(row(
-                    "Version",
-                    div().child(format!("{} ({})", build.version, build.build_id)),
-                    cx,
-                ))
-                .child(row("Actions run in", div().child(backend), cx))
-                .child(row(
-                    "Updates",
-                    ui::v_flex().gap_2().items_start().child(update_line).child(
-                        Button::new("check-updates")
-                            .small()
-                            .label("Check for updates")
-                            .disabled(checking)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.check_updates(window, cx)),
-                            ),
-                    ),
-                    cx,
-                ))
-                .child(row("Last workspace", mono(last, cx), cx))
-                .child(row("App settings file", mono(config_path, cx), cx))
-                .child(row("Theme", div().child("Dark"), cx))
-                .into_any_element(),
-        ]
-    }
-
-    fn render_daemon(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![
-            muted(
-                "One background process serves the app, the CLI and MCP clients, so approvals, \
-             sends and jobs are shared between them.",
-                cx,
+            settings_frame::row(
+                "Version",
+                None,
+                settings_frame::value_text(format!("{} ({})", build.version, build.build_id)),
+            )
+            .into_any_element(),
+            settings_frame::row("Actions run in", None, settings_frame::value_text(backend))
+                .into_any_element(),
+            settings_frame::row(
+                "Updates",
+                Some(update_text),
+                Button::new("check-updates")
+                    .small()
+                    .outline()
+                    .label("Check for updates")
+                    .disabled(checking)
+                    .on_click(cx.listener(|this, _, window, cx| this.check_updates(window, cx))),
             )
             .into_any_element(),
         ];
-        if self.dispatch.is_none() {
+        if let UpdateState::Done(Verdict::Available(release)) = &self.update {
+            let download = release.dmg.clone().unwrap_or_else(|| release.page.clone());
             out.push(
-                muted(
-                    "No `dispatch` binary was found next to the app or on PATH, so the daemon \
-                     can't be managed from here.",
-                    cx,
+                settings_frame::row(
+                    "Upgrade",
+                    Some(update::BREW_UPGRADE.into()),
+                    ui::h_flex()
+                        .gap(theme::SPACE_6)
+                        .child(
+                            Button::new("copy-brew")
+                                .xsmall()
+                                .ghost()
+                                .label("Copy")
+                                .on_click(|_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        update::BREW_UPGRADE.to_owned(),
+                                    ));
+                                }),
+                        )
+                        .child(
+                            Button::new("download-dmg")
+                                .xsmall()
+                                .primary()
+                                .label(if release.dmg.is_some() {
+                                    "Download DMG"
+                                } else {
+                                    "Release page"
+                                })
+                                .on_click(move |_, _, cx| cx.open_url(&download)),
+                        ),
                 )
                 .into_any_element(),
             );
-            return out;
         }
-        if let Some(note) = load_note(&self.daemon, "", cx) {
-            out.push(note);
+        out.push(
+            settings_frame::path_row(
+                "general-last-workspace",
+                "Last workspace",
+                None,
+                some_path(self.last_workspace.as_deref()),
+            )
+            .into_any_element(),
+        );
+        out.push(
+            settings_frame::path_row(
+                "general-app-config",
+                "App settings file",
+                None,
+                app_config_path(),
+            )
+            .into_any_element(),
+        );
+        out
+    }
+
+    fn render_daemon(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.dispatch.is_none() {
+            return vec![
+                note(
+                    "No `dispatch` binary was found next to the app or on PATH, so the daemon \
+                     can't be managed from here.",
+                )
+                .into_any_element(),
+            ];
+        }
+        let mut out = Vec::new();
+        if let Some(n) = load_note(&self.daemon, "") {
+            out.push(n);
         }
         let busy = self.daemon_busy;
         let info = self.daemon.ready().cloned();
@@ -1390,123 +1392,91 @@ impl Settings {
             && info.running
             && info.outdated()
         {
-            let theme = cx.theme();
-            out.push(
-                ui::h_flex()
-                    .p_3()
-                    .gap_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.warning)
-                    .child(div().flex_1().text_sm().child(
-                        "The daemon runs an older build than this app. Restart it to finish \
-                         updating (running jobs are cancelled).",
-                    ))
-                    .child(
-                        Button::new("restart-update")
-                            .small()
-                            .primary()
-                            .label("Restart to finish updating")
-                            .disabled(busy.is_some())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.control_daemon(Control::Restart, window, cx)
-                            })),
-                    )
-                    .into_any_element(),
-            );
+            out.push(banner(
+                Tone::Accent,
+                "The daemon runs an older build than this app. Restart it to finish updating \
+                 (running jobs are cancelled).",
+                Button::new("restart-update")
+                    .small()
+                    .primary()
+                    .label("Restart to finish updating")
+                    .disabled(busy.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.control_daemon(Control::Restart, window, cx)
+                    })),
+            ));
         }
         let status: AnyElement = match (&info, busy) {
-            (_, Some(what)) => muted(what.progress(), cx).into_any_element(),
-            (Some(info), None) => ui::h_flex()
-                .gap_2()
-                .child(dot(info.running, cx))
-                .child(match &info.server {
-                    Some(server) if info.running => format!("Running (pid {})", server.pid),
-                    _ => "Stopped".to_owned(),
-                })
-                .into_any_element(),
-            (None, None) => muted("…", cx).into_any_element(),
+            (_, Some(what)) => lamp(Tone::Accent, what.progress()).into_any_element(),
+            (Some(info), None) => {
+                let (tone, text) = match &info.server {
+                    Some(server) if info.running => {
+                        (Tone::Success, format!("Running (pid {})", server.pid))
+                    }
+                    _ => (Tone::Neutral, "Stopped".to_owned()),
+                };
+                lamp(tone, text).into_any_element()
+            }
+            (None, None) => settings_frame::value_text("…").into_any_element(),
         };
-        let mut rows = group(cx).child(row("Status", status, cx));
+        out.push(settings_frame::row("Status", None, status).into_any_element());
         if let Some(info) = info.as_ref().filter(|i| i.running) {
-            let exe = info
-                .server
-                .as_ref()
-                .and_then(|s| s.exe.as_ref())
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "unknown".into());
-            rows = rows
-                .child(row(
-                    "Version",
-                    div().child(info.build_label().unwrap_or_default()),
-                    cx,
-                ))
-                .child(row("Executable", mono(exe, cx), cx))
-                .child(row(
-                    "Uptime",
-                    div().child(model::uptime(info.uptime_ms)),
-                    cx,
-                ))
-                .child(row(
-                    "Clients",
-                    div().child(format!("{} connected", info.clients)),
-                    cx,
-                ))
-                .child(row(
-                    "Workspaces",
-                    div().child(
-                        info.open_workspaces
-                            .map_or_else(|| "unknown".to_owned(), |n| format!("{n} open")),
-                    ),
-                    cx,
-                ))
-                .child(row(
-                    "Jobs",
-                    div().child(format!("{} running", info.jobs_running)),
-                    cx,
-                ));
+            let text = |label: &'static str, value: String| {
+                settings_frame::row(label, None, settings_frame::value_text(value))
+                    .into_any_element()
+            };
+            out.push(text("Version", info.build_label().unwrap_or_default()));
+            out.push(
+                settings_frame::path_row(
+                    "daemon-exe",
+                    "Executable",
+                    None,
+                    info.server.as_ref().and_then(|s| s.exe.clone()),
+                )
+                .into_any_element(),
+            );
+            out.push(text("Uptime", model::uptime(info.uptime_ms)));
+            out.push(text("Clients", format!("{} connected", info.clients)));
+            out.push(text(
+                "Workspaces",
+                info.open_workspaces
+                    .map_or_else(|| "unknown".to_owned(), |n| format!("{n} open")),
+            ));
+            out.push(text("Jobs", format!("{} running", info.jobs_running)));
         }
         if let Some(info) = &info {
-            if let Some(socket) = &info.socket {
-                rows = rows.child(row("Socket", mono(socket.display().to_string(), cx), cx));
+            if info.socket.is_some() {
+                out.push(
+                    settings_frame::path_row("daemon-socket", "Socket", None, info.socket.clone())
+                        .into_any_element(),
+                );
             }
-            if let Some(log) = info.log.clone() {
-                let shown = log.display().to_string();
-                rows = rows.child(row(
-                    "Logs",
-                    ui::h_flex()
-                        .gap_2()
-                        .child(div().flex_1().min_w_0().child(mono(shown, cx)))
-                        .child(
-                            Button::new("reveal-log")
-                                .xsmall()
-                                .ghost()
-                                .label("Reveal")
-                                .on_click(move |_, _, cx| reveal(&log, cx)),
-                        ),
-                    cx,
-                ));
+            if info.log.is_some() {
+                out.push(
+                    settings_frame::path_row("daemon-log", "Logs", None, info.log.clone())
+                        .into_any_element(),
+                );
             }
         }
         let mode = match self.api.mode() {
-            BackendMode::Daemon => "This app uses the daemon.".to_owned(),
+            BackendMode::Daemon => "Uses the daemon.".to_owned(),
             BackendMode::Embedded => format!(
-                "This app runs actions in-process ({}).",
+                "Runs actions in-process ({}).",
                 self.api.note().trim_start_matches("embedded: ")
             ),
         };
         let offer_daemon = self.follow_daemon
             && self.api.mode() == BackendMode::Embedded
             && info.as_ref().is_some_and(|i| i.running);
-        rows = rows.child(row(
-            "This app",
-            ui::h_flex()
-                .gap_3()
-                .child(div().flex_1().min_w_0().child(mode))
-                .when(offer_daemon, |el| {
+        out.push(
+            settings_frame::row(
+                "This app",
+                Some(mode.into()),
+                div().when(offer_daemon, |el| {
                     el.child(
                         Button::new("use-daemon")
-                            .xsmall()
+                            .small()
+                            .outline()
                             .label("Use daemon")
                             .tooltip("A daemon is running again; move this app onto it")
                             .on_click(
@@ -1514,16 +1484,19 @@ impl Settings {
                             ),
                     )
                 }),
-            cx,
-        ));
-        out.push(rows.into_any_element());
+            )
+            .into_any_element(),
+        );
         out.push(
             ui::h_flex()
-                .gap_2()
-                .pt_1()
+                .gap(theme::SPACE_8)
+                .pt(theme::SPACE_12)
+                .border_t_1()
+                .border_color(theme::HAIRLINE_SOFT)
                 .child(
                     Button::new("daemon-start")
                         .small()
+                        .outline()
                         .label("Start")
                         .disabled(running || busy.is_some())
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -1533,6 +1506,7 @@ impl Settings {
                 .child(
                     Button::new("daemon-stop")
                         .small()
+                        .outline()
                         .when(self.armed == Some(Control::Stop), |b| b.danger())
                         .label(if self.armed == Some(Control::Stop) {
                             "Stop and cancel jobs"
@@ -1547,6 +1521,7 @@ impl Settings {
                 .child(
                     Button::new("daemon-restart")
                         .small()
+                        .outline()
                         .when(self.armed == Some(Control::Restart), |b| b.danger())
                         .label(if self.armed == Some(Control::Restart) {
                             "Restart and cancel jobs"
@@ -1563,6 +1538,7 @@ impl Settings {
                     Button::new("daemon-refresh")
                         .small()
                         .ghost()
+                        .icon(IconName::RefreshCw)
                         .label("Refresh")
                         .on_click(cx.listener(|this, _, window, cx| this.load_daemon(window, cx))),
                 )
@@ -1572,14 +1548,7 @@ impl Settings {
     }
 
     fn render_browser(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out =
-            vec![muted(
-            "The extension lets Dispatcher capture requests, sync cookies and send from inside \
-             your browser. It talks to the daemon through a small native-messaging host.",
-            cx,
-        )
-        .into_any_element()];
-
+        let mut out = Vec::new();
         // Connection.
         let connection: AnyElement = match &self.browser {
             Load::Ready(status) => {
@@ -1596,68 +1565,69 @@ impl Settings {
                         .as_deref()
                         .map_or_else(|| "Not connected".to_owned(), capitalize)
                 };
-                ui::h_flex()
-                    .gap_2()
-                    .child(dot(status.connected, cx))
-                    .child(div().flex_1().min_w_0().child(text))
-                    .into_any_element()
+                let tone = if status.connected {
+                    Tone::Success
+                } else {
+                    Tone::Neutral
+                };
+                lamp(tone, text).into_any_element()
             }
-            other => load_note(other, "This backend has no browser bridge.", cx)
+            other => load_note(other, "This backend has no browser bridge.")
                 .unwrap_or_else(|| div().into_any_element()),
         };
-        let store = Button::new("web-store")
-            .xsmall()
-            .ghost()
-            .label(if WEB_STORE_URL.is_some() {
-                "Chrome Web Store"
-            } else {
-                "Chrome Web Store (soon)"
-            })
-            .disabled(WEB_STORE_URL.is_none())
-            .on_click(|_, _, cx| {
-                if let Some(url) = WEB_STORE_URL {
-                    cx.open_url(url);
-                }
-            });
+        out.push(settings_frame::row("Extension", None, connection).into_any_element());
         out.push(
-            group(cx)
-                .child(row("Extension", connection, cx))
-                .child(row("Get it", ui::h_flex().child(store), cx))
-                .into_any_element(),
+            settings_frame::row(
+                "Get it",
+                Some("Install the extension from the Chrome Web Store.".into()),
+                Button::new("web-store")
+                    .small()
+                    .outline()
+                    .icon(IconName::ExternalLink)
+                    .label(if WEB_STORE_URL.is_some() {
+                        "Chrome Web Store"
+                    } else {
+                        "Chrome Web Store (soon)"
+                    })
+                    .disabled(WEB_STORE_URL.is_none())
+                    .on_click(|_, _, cx| {
+                        if let Some(url) = WEB_STORE_URL {
+                            cx.open_url(url);
+                        }
+                    }),
+            )
+            .into_any_element(),
         );
 
         // Native host per browser.
-        out.push(heading("Native host", cx).into_any_element());
-        if let Some(note) = load_note(&self.host, "This backend can't manage the native host.", cx)
-        {
-            out.push(note);
+        out.push(subheading("Native host").into_any_element());
+        if let Some(n) = load_note(&self.host, "This backend can't manage the native host.") {
+            out.push(n);
         }
         if let Some(host) = self.host.ready().cloned() {
             let busy = self.host_busy;
             if !host.supported {
                 out.push(
-                    muted(
-                        "This platform isn't supported yet (macOS and Linux are).",
-                        cx,
-                    )
-                    .into_any_element(),
+                    note("This platform isn't supported yet (macOS and Linux are).")
+                        .into_any_element(),
                 );
             } else {
-                let mut rows = group(cx);
                 for b in &host.browsers {
                     let name = b.browser.clone();
-                    let theme = cx.theme();
-                    let state = div()
-                        .text_sm()
-                        .when(b.needs_repair, |el| el.text_color(theme.warning))
-                        .when(!b.installed, |el| el.text_color(theme.muted_foreground))
-                        .child(b.state());
-                    let mut actions = ui::h_flex().gap_1();
+                    let tone = match (b.installed, b.needs_repair) {
+                        (true, true) => Tone::Accent,
+                        (true, false) => Tone::Success,
+                        _ => Tone::Neutral,
+                    };
+                    let mut actions = ui::h_flex()
+                        .gap(theme::SPACE_6)
+                        .child(lamp(tone, b.state()));
                     if host.can_install && (b.detected || b.installed) {
                         let install_name = name.clone();
                         actions = actions.child(
                             Button::new(SharedString::from(format!("install-{name}")))
                                 .xsmall()
+                                .outline()
                                 .label(match (b.installed, b.needs_repair) {
                                     (true, true) => "Repair",
                                     (true, false) => "Reinstall",
@@ -1682,40 +1652,39 @@ impl Settings {
                                 })),
                         );
                     }
-                    let problem = b.problem.clone();
-                    rows = rows.child(row(
-                        b.label.clone(),
-                        ui::h_flex()
-                            .gap_3()
-                            .child(
-                                ui::v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(state)
-                                    .children(problem.map(|p| muted(p, cx).text_xs())),
-                            )
-                            .child(actions),
-                        cx,
-                    ));
+                    out.push(
+                        settings_frame::row(
+                            b.label.clone(),
+                            b.problem.clone().map(SharedString::from),
+                            actions,
+                        )
+                        .into_any_element(),
+                    );
                 }
                 if let Some(exe) = host.wrapper_exe.clone().or(host.dispatch_exe.clone()) {
-                    rows = rows.child(row("Runs", mono(exe, cx), cx));
+                    out.push(
+                        settings_frame::path_row(
+                            "host-runs",
+                            "Runs",
+                            None,
+                            Some(PathBuf::from(exe)),
+                        )
+                        .into_any_element(),
+                    );
                 }
-                out.push(rows.into_any_element());
                 if let Some(problem) = host.install_problem.clone() {
                     out.push(
                         div()
-                            .text_sm()
-                            .text_color(cx.theme().warning)
+                            .pt(theme::SPACE_8)
+                            .text_color(theme::ACCENT)
                             .child(problem)
                             .into_any_element(),
                     );
                 } else if !host.can_install {
                     out.push(
-                        muted(
+                        note(
                             "This backend doesn't know which `dispatch` to install; run \
                              `dispatch browser install` in a terminal.",
-                            cx,
                         )
                         .into_any_element(),
                     );
@@ -1724,9 +1693,9 @@ impl Settings {
         }
 
         // Site access.
-        out.push(heading("Site access", cx).into_any_element());
-        if let Some(note) = load_note(&self.domains, "This backend has no browser bridge.", cx) {
-            out.push(note);
+        out.push(subheading("Site access").into_any_element());
+        if let Some(n) = load_note(&self.domains, "This backend has no browser bridge.") {
+            out.push(n);
         }
         if let Some(domains) = self.domains.ready().cloned() {
             let entries: Vec<_> = domains
@@ -1737,229 +1706,238 @@ impl Settings {
                 .collect();
             if entries.is_empty() {
                 out.push(
-                    muted(
+                    note(
                         "No site has browser access. Allow it per site from the extension's \
                          popup or with `dispatch browser cookies|in-page|agents allow`.",
-                        cx,
                     )
                     .into_any_element(),
                 );
-            } else {
-                let mut rows = group(cx);
-                for entry in entries {
-                    let chips = entry.grants().into_iter().map(|grant| {
-                        let domain = entry.domain.clone();
-                        Button::new(SharedString::from(format!(
-                            "revoke-{}-{}",
-                            entry.domain, grant.revoke
-                        )))
-                        .xsmall()
-                        .ghost()
-                        .label(format!("{}  ✕", grant.label))
-                        .tooltip(format!("Revoke {} for {}", grant.label, entry.domain))
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.revoke_domain(grant.revoke, domain.clone(), window, cx)
-                            },
-                        ))
-                    });
-                    rows = rows.child(row(
+            }
+            for entry in entries {
+                let chips = entry.grants().into_iter().map(|grant| {
+                    let domain = entry.domain.clone();
+                    Button::new(SharedString::from(format!(
+                        "revoke-{}-{}",
+                        entry.domain, grant.revoke
+                    )))
+                    .xsmall()
+                    .outline()
+                    .icon(IconName::Close)
+                    .label(grant.label)
+                    .tooltip(format!("Revoke {} for {}", grant.label, entry.domain))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.revoke_domain(grant.revoke, domain.clone(), window, cx)
+                    }))
+                });
+                out.push(
+                    settings_frame::row(
                         entry.domain.clone(),
-                        ui::h_flex().gap_1().flex_wrap().children(chips),
-                        cx,
-                    ));
-                }
-                out.push(rows.into_any_element());
+                        None,
+                        ui::h_flex().gap(theme::SPACE_4).flex_wrap().children(chips),
+                    )
+                    .into_any_element(),
+                );
             }
         }
         out
     }
 
     fn render_mcp(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let http = self.http;
+        let reveal = self.reveal;
+        let has_token =
+            http && matches!(&self.snippet, Load::Ready((_, t)) if t.contains("Bearer "));
         let mut out = vec![
-            muted(
-                "Connect your own coding agent (Claude Code, Codex, Grok Build, Cursor, …) to \
-             Dispatcher over MCP. It gets the same actions as the app, and its writes wait for \
-             your approval here.",
-                cx,
+            settings_frame::row(
+                "Your agent",
+                Some("The config snippet for the coding agent you use.".into()),
+                div()
+                    .min_w(px(170.))
+                    .child(Select::new(&self.harness).small()),
+            )
+            .into_any_element(),
+            settings_frame::row(
+                "Transport",
+                Some("stdio starts `dispatch mcp`; HTTP uses the daemon's endpoint.".into()),
+                Checkbox::new("mcp-http")
+                    .label("HTTP (daemon endpoint)")
+                    .checked(http)
+                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                        this.http = *checked;
+                        this.load_snippet(window, cx);
+                    })),
             )
             .into_any_element(),
         ];
-        let http = self.http;
-        let reveal = self.reveal;
-        let snippet: AnyElement = match &self.snippet {
+        match &self.snippet {
             Load::Ready((hint, text)) => {
                 let shown = if reveal {
                     text.clone()
                 } else {
                     model::mask_bearer(text)
                 };
-                let theme = cx.theme();
-                ui::v_flex()
-                    .gap_2()
-                    .children(hint.clone().map(|h| muted(h, cx).text_xs()))
-                    .child(
-                        div()
-                            .id("mcp-snippet")
-                            .p_3()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.secondary)
-                            .font_family(theme.mono_font_family.clone())
-                            .text_xs()
-                            .whitespace_normal()
-                            .child(shown),
-                    )
-                    .into_any_element()
-            }
-            other => load_note(
-                other,
-                "No `dispatch` binary found to render the config.",
-                cx,
-            )
-            .unwrap_or_else(|| div().into_any_element()),
-        };
-        let has_token =
-            http && matches!(&self.snippet, Load::Ready((_, t)) if t.contains("Bearer "));
-        out.push(
-            group(cx)
-                .child(row(
-                    "Your agent",
-                    ui::h_flex()
-                        .gap_3()
-                        .child(div().w(px(180.)).child(Select::new(&self.harness).small()))
+                out.push(
+                    ui::v_flex()
+                        .w_full()
+                        .pt(theme::SPACE_12)
+                        .gap(theme::SPACE_8)
+                        .border_t_1()
+                        .border_color(theme::HAIRLINE_SOFT)
+                        .children(
+                            hint.clone()
+                                .map(|h| div().text_caption().text_color(theme::TEXT_3).child(h)),
+                        )
+                        // The copy button below copies the unmasked text.
                         .child(
-                            Checkbox::new("mcp-http")
-                                .label("HTTP (daemon endpoint)")
-                                .checked(http)
-                                .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                                    this.http = *checked;
-                                    this.load_snippet(window, cx);
-                                })),
-                        ),
-                    cx,
-                ))
-                .child(
-                    ui::v_flex().p_3().gap_2().child(snippet).child(
-                        ui::h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new("copy-snippet")
-                                    .small()
-                                    .primary()
-                                    .label(if has_token {
-                                        "Copy (includes token)"
-                                    } else {
-                                        "Copy"
-                                    })
-                                    .disabled(self.snippet.ready().is_none())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.copy_snippet(window, cx)
-                                    })),
-                            )
-                            .when(has_token, |el| {
-                                el.child(
-                                    Button::new("reveal-token")
-                                        .small()
-                                        .ghost()
-                                        .label(if reveal { "Hide token" } else { "Show token" })
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.reveal = !this.reveal;
-                                            cx.notify();
-                                        })),
-                                )
-                            }),
-                    ),
-                )
-                .into_any_element(),
-        );
-        let endpoint = format!("http://{MCP_HTTP_ADDR}/mcp");
-        let listening = match self.endpoint_listening {
-            Some(true) => "listening",
-            Some(false) => "not running; start it with `dispatch daemon run --mcp-http`",
-            None => "checking…",
-        };
-        out.push(heading("HTTP endpoint", cx).into_any_element());
+                            CodeView::new("mcp-snippet", shown)
+                                .language(Language::Json)
+                                .copy_button(false)
+                                .framed()
+                                .max_h(px(220.)),
+                        )
+                        .into_any_element(),
+                );
+            }
+            other => {
+                if let Some(n) =
+                    load_note(other, "No `dispatch` binary found to render the config.")
+                {
+                    out.push(n);
+                }
+            }
+        }
         out.push(
-            group(cx)
-                .child(row(
-                    "Endpoint",
-                    ui::h_flex()
-                        .gap_2()
-                        .child(dot(self.endpoint_listening == Some(true), cx))
-                        .child(mono(endpoint, cx))
-                        .child(muted(listening, cx).text_xs()),
-                    cx,
-                ))
-                .child(row(
-                    "Token",
-                    muted(
-                        "Kept in mcp-token next to the daemon socket. It appears in the HTTP \
-                         snippet, masked until you click Show token.",
-                        cx,
-                    ),
-                    cx,
-                ))
+            ui::h_flex()
+                .gap(theme::SPACE_8)
+                .pt(theme::SPACE_8)
+                .child(
+                    Button::new("copy-snippet")
+                        .small()
+                        .primary()
+                        .icon(IconName::Copy)
+                        .label(if has_token {
+                            "Copy (includes token)"
+                        } else {
+                            "Copy"
+                        })
+                        .disabled(self.snippet.ready().is_none())
+                        .on_click(cx.listener(|this, _, window, cx| this.copy_snippet(window, cx))),
+                )
+                .when(has_token, |el| {
+                    el.child(
+                        Button::new("reveal-token")
+                            .small()
+                            .ghost()
+                            .icon(if reveal {
+                                IconName::EyeOff
+                            } else {
+                                IconName::Eye
+                            })
+                            .label(if reveal { "Hide token" } else { "Show token" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.reveal = !this.reveal;
+                                cx.notify();
+                            })),
+                    )
+                })
                 .into_any_element(),
         );
 
-        out.push(heading("External MCP servers", cx).into_any_element());
+        let endpoint = format!("http://{MCP_HTTP_ADDR}/mcp");
+        let (tone, listening) = match self.endpoint_listening {
+            Some(true) => (Tone::Success, "listening"),
+            Some(false) => (Tone::Neutral, "not running"),
+            None => (Tone::Neutral, "checking…"),
+        };
+        out.push(subheading("HTTP endpoint").into_any_element());
         out.push(
-            muted(
-                "Servers from mcp.toml whose tools Dispatcher imports as mcp.<server>.<tool> actions.",
-                cx,
+            settings_frame::row("Endpoint", Some(endpoint.into()), lamp(tone, listening))
+                .into_any_element(),
+        );
+        if self.endpoint_listening == Some(false) {
+            out.push(note("Start it with `dispatch daemon run --mcp-http`.").into_any_element());
+        }
+        out.push(
+            settings_frame::row(
+                "Token",
+                Some(
+                    "Kept in mcp-token next to the daemon socket. It appears in the HTTP snippet, \
+                     masked until you click Show token."
+                        .into(),
+                ),
+                div(),
             )
             .into_any_element(),
         );
-        if let Some(note) = load_note(
+
+        out.push(subheading("External MCP servers").into_any_element());
+        out.push(
+            note("Servers from mcp.toml whose tools Dispatcher imports as mcp.<server>.<tool> actions.")
+                .pt(px(0.))
+                .pb(theme::SPACE_8)
+                .into_any_element(),
+        );
+        if let Some(n) = load_note(
             &self.servers,
             "External servers run in the daemon; start it to use them.",
-            cx,
         ) {
-            out.push(note);
+            out.push(n);
         }
         if let Some(servers) = self.servers.ready().cloned() {
-            let mut rows = group(cx);
             if servers.servers.is_empty() {
-                rows = rows.child(row(
-                    "Servers",
-                    muted("None configured. Add one with `dispatch mcp add`.", cx),
-                    cx,
-                ));
+                out.push(
+                    settings_frame::row(
+                        "Servers",
+                        Some("Add one with `dispatch mcp add`.".into()),
+                        settings_frame::value_text("none"),
+                    )
+                    .into_any_element(),
+                );
             }
             for server in &servers.servers {
-                let theme = cx.theme();
-                let color = match server.status.as_str() {
-                    "ready" => theme.success,
-                    "failed" => theme.danger,
-                    _ => theme.muted_foreground,
+                let tone = match server.status.as_str() {
+                    "ready" => Tone::Success,
+                    "failed" => Tone::Danger,
+                    _ => Tone::Neutral,
                 };
                 let detail = match (&server.error, server.status.as_str()) {
                     (Some(e), _) => format!("{}: {e}", server.status),
                     (None, "ready") => format!("ready, {} tools", server.tool_count),
                     (None, s) => s.to_owned(),
                 };
-                rows = rows.child(row(
-                    server.name.clone(),
-                    ui::h_flex()
-                        .gap_2()
-                        .child(div().size(px(7.)).flex_none().rounded_full().bg(color))
-                        .child(div().flex_1().min_w_0().truncate().child(detail))
-                        .children(server.kind.clone().map(|k| muted(k, cx).text_xs())),
-                    cx,
-                ));
+                out.push(
+                    settings_frame::row(
+                        server.name.clone(),
+                        server.kind.clone().map(SharedString::from),
+                        lamp(tone, detail),
+                    )
+                    .into_any_element(),
+                );
             }
-            if let Some(path) = servers.config_path.clone() {
-                rows = rows.child(row("Config", mono(path, cx), cx));
+            if servers.config_path.is_some() {
+                out.push(
+                    settings_frame::path_row(
+                        "mcp-config",
+                        "Config",
+                        None,
+                        some_path(servers.config_path.as_deref()),
+                    )
+                    .into_any_element(),
+                );
             }
-            out.push(rows.into_any_element());
             out.push(
                 ui::h_flex()
-                    .pt_1()
-                    .child(Button::new("mcp-reload").small().label("Reload").on_click(
-                        cx.listener(|this, _, window, cx| this.reload_servers(window, cx)),
-                    ))
+                    .pt(theme::SPACE_8)
+                    .child(
+                        Button::new("mcp-reload")
+                            .small()
+                            .outline()
+                            .icon(IconName::RefreshCw)
+                            .label("Reload")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.reload_servers(window, cx)),
+                            ),
+                    )
                     .into_any_element(),
             );
         }
@@ -1967,47 +1945,41 @@ impl Settings {
     }
 
     fn render_approvals(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out = vec![muted(
-            "Agents and MCP clients are asked before they act, unless a rule allows it. The first \
-             matching rule decides; a workspace's dispatcher.policy.toml can only make a \
-             decision stricter. Add rules with `dispatch approvals rules add`, try them with \
-             `dispatch approvals rules test`.",
-            cx,
-        )
-        .into_any_element()];
-        out.push(heading("Rules", cx).into_any_element());
-        if let Some(note) = load_note(&self.rules, "This backend has no approval rules.", cx) {
-            out.push(note);
+        let mut out = vec![
+            note(
+                "Add rules with `dispatch approvals rules add`, try them with `dispatch approvals \
+                 rules test`.",
+            )
+            .pt(px(0.))
+            .pb(theme::SPACE_8)
+            .into_any_element(),
+        ];
+        out.push(subheading("Rules").into_any_element());
+        if let Some(n) = load_note(&self.rules, "This backend has no approval rules.") {
+            out.push(n);
         }
         if let Some(rules) = self.rules.ready().cloned() {
-            if let Some(path) = rules.path.clone() {
-                let file = PathBuf::from(&path);
+            if rules.path.is_some() {
                 out.push(
-                    ui::h_flex()
-                        .gap_3()
-                        .child(div().flex_1().min_w_0().child(mono(path, cx)))
-                        .child(
-                            Button::new("reveal-policy")
-                                .xsmall()
-                                .label("Show file")
-                                .on_click(move |_, _, cx| reveal(&file, cx)),
-                        )
-                        .into_any_element(),
+                    settings_frame::path_row(
+                        "policy-file",
+                        "Policy file",
+                        None,
+                        some_path(rules.path.as_deref()),
+                    )
+                    .into_any_element(),
                 );
             }
             if let Some(e) = rules.error.clone() {
-                out.push(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().danger)
-                        .child(format!(
-                            "policy.toml is invalid, so agents are asked for everything \
-                             until you fix it: {e}"
-                        ))
-                        .into_any_element(),
-                );
+                out.push(banner(
+                    Tone::Danger,
+                    format!(
+                        "policy.toml is invalid, so agents are asked for everything until you \
+                         fix it: {e}"
+                    ),
+                    div(),
+                ));
             }
-            let mut rows = group(cx);
             for rule in rules.rules {
                 let removable = rule.source == RuleSource::User;
                 let id = rule.id.clone();
@@ -2018,64 +1990,67 @@ impl Settings {
                 if !rule.effective {
                     what.push_str("  (no effect: a workspace can't allow)");
                 }
-                let mut value = ui::h_flex()
-                    .gap_3()
-                    .child(div().flex_1().min_w_0().child(mono(what, cx)));
-                if removable {
-                    value = value.child(
-                        Button::new(SharedString::from(format!("remove-rule-{id}")))
-                            .xsmall()
-                            .label("Remove")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.remove_rule(id.clone(), window, cx)
-                            })),
-                    );
-                }
-                rows = rows.child(row(rule.rule, value, cx));
+                out.push(
+                    settings_frame::row(
+                        rule.rule,
+                        Some(what.into()),
+                        div().when(removable, |el| {
+                            el.child(
+                                Button::new(SharedString::from(format!("remove-rule-{id}")))
+                                    .xsmall()
+                                    .outline()
+                                    .label("Remove")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.remove_rule(id.clone(), window, cx)
+                                    })),
+                            )
+                        }),
+                    )
+                    .into_any_element(),
+                );
             }
-            out.push(rows.into_any_element());
         }
-        out.push(heading("Allowed for this session", cx).into_any_element());
+        out.push(subheading("Allowed for this session").into_any_element());
         out.push(
-            muted(
+            note(
                 "\"Allow for session\" lets that agent or MCP client do it again without asking, \
                  until the daemon restarts. For requests it covers one host and environment, and \
                  reads or writes only.",
-                cx,
             )
+            .pt(px(0.))
+            .pb(theme::SPACE_8)
             .into_any_element(),
         );
-        if let Some(note) = load_note(&self.grants, "This backend has no approvals.", cx) {
-            out.push(note);
+        if let Some(n) = load_note(&self.grants, "This backend has no approvals.") {
+            out.push(n);
         }
         if let Some(grants) = self.grants.ready().cloned() {
             if grants.is_empty() {
-                out.push(muted("No standing grants.", cx).into_any_element());
-            } else {
-                let mut rows = group(cx);
-                for grant in grants {
-                    let id = grant.grant_id.clone();
-                    let what = match &grant.scope {
-                        Some(scope) => format!("{}: {scope}", grant.action),
-                        None => format!("{} (any input)", grant.action),
-                    };
-                    rows = rows.child(row(
+                out.push(
+                    settings_frame::row("Grants", None, settings_frame::value_text("none"))
+                        .into_any_element(),
+                );
+            }
+            for grant in grants {
+                let id = grant.grant_id.clone();
+                let what = match &grant.scope {
+                    Some(scope) => format!("{}: {scope}", grant.action),
+                    None => format!("{} (any input)", grant.action),
+                };
+                out.push(
+                    settings_frame::row(
                         model::caller_label(&grant.caller),
-                        ui::h_flex()
-                            .gap_3()
-                            .child(div().flex_1().min_w_0().child(mono(what, cx)))
-                            .child(
-                                Button::new(SharedString::from(format!("revoke-{id}")))
-                                    .xsmall()
-                                    .label("Revoke")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.revoke_grant(id.clone(), window, cx)
-                                    })),
-                            ),
-                        cx,
-                    ));
-                }
-                out.push(rows.into_any_element());
+                        Some(what.into()),
+                        Button::new(SharedString::from(format!("revoke-{id}")))
+                            .xsmall()
+                            .outline()
+                            .label("Revoke")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.revoke_grant(id.clone(), window, cx)
+                            })),
+                    )
+                    .into_any_element(),
+                );
             }
         }
         out
@@ -2084,34 +2059,20 @@ impl Settings {
     fn render_advanced(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let shown = crate::app::agent_shown(cx);
         vec![
-            muted(
-                "Parked features: off by default, because Dispatcher is the API tool your own \
-                 coding agent uses, not another agent.",
-                cx,
+            settings_frame::row(
+                "Show built-in agent",
+                Some(
+                    "The agent panel (⌘I), its top-bar button and its settings. It needs a \
+                     provider API key."
+                        .into(),
+                ),
+                ui::Switch::new("show-agent")
+                    .checked(shown)
+                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                        this.set_show_agent(*checked, window, cx)
+                    })),
             )
             .into_any_element(),
-            group(cx)
-                .child(row(
-                    "Built-in agent",
-                    ui::v_flex()
-                        .gap_1()
-                        .items_start()
-                        .child(
-                            Checkbox::new("show-agent")
-                                .label("Show built-in agent")
-                                .checked(shown)
-                                .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                                    this.set_show_agent(*checked, window, cx)
-                                })),
-                        )
-                        .child(muted(
-                            "The agent panel (⌘I), its toolbar button and its settings. It needs \
-                             a provider API key.",
-                            cx,
-                        )),
-                    cx,
-                ))
-                .into_any_element(),
         ]
     }
 
@@ -2134,19 +2095,11 @@ impl Settings {
     }
 
     fn render_agent(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out =
-            vec![muted(
-            "Optional. Dispatcher doesn't need it; most people connect their own agent instead \
-             (Use with your agent). It needs a provider key, which is never shown here.",
-            cx,
-        )
-        .into_any_element()];
-        if let Some(note) = load_note(&self.credentials, "This backend has no built-in agent.", cx)
-        {
-            out.push(note);
+        let mut out = Vec::new();
+        if let Some(n) = load_note(&self.credentials, "This backend has no built-in agent.") {
+            out.push(n);
         }
         if let Some(creds) = self.credentials.ready().cloned() {
-            let mut rows = group(cx);
             for provider in creds.providers.clone() {
                 let label = provider_label(&provider);
                 let source = source_label(&provider);
@@ -2159,57 +2112,57 @@ impl Settings {
                 } else {
                     label.to_owned()
                 };
-                rows = rows.child(row(
-                    title,
-                    ui::h_flex()
-                        .gap_2()
-                        .child(div().flex_1().min_w_0().child(source))
-                        .child(
-                            Button::new(SharedString::from(format!("set-key-{name}")))
-                                .xsmall()
-                                .label(if keychain {
-                                    "Replace key…"
-                                } else {
-                                    "Set key…"
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.prompt_key(&set_provider, window, cx)
-                                })),
-                        )
-                        .when(keychain, |el| {
-                            el.child(
-                                Button::new(SharedString::from(format!("remove-key-{name}")))
+                out.push(
+                    settings_frame::row(
+                        title,
+                        Some(source.into()),
+                        ui::h_flex()
+                            .gap(theme::SPACE_6)
+                            .child(
+                                Button::new(SharedString::from(format!("set-key-{name}")))
                                     .xsmall()
-                                    .ghost()
-                                    .label("Remove")
+                                    .outline()
+                                    .label(if keychain {
+                                        "Replace key…"
+                                    } else {
+                                        "Set key…"
+                                    })
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.remove_key(location.clone(), window, cx)
+                                        this.prompt_key(&set_provider, window, cx)
                                     })),
                             )
-                        }),
-                    cx,
-                ));
+                            .when(keychain, |el| {
+                                el.child(
+                                    Button::new(SharedString::from(format!("remove-key-{name}")))
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Remove")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.remove_key(location.clone(), window, cx)
+                                        })),
+                                )
+                            }),
+                    )
+                    .into_any_element(),
+                );
             }
-            rows = rows.child(row(
-                "Model",
-                ui::h_flex()
-                    .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.model).small()))
-                    .child(div().w(px(110.)).child(Select::new(&self.effort).small())),
-                cx,
-            ));
-            out.push(rows.into_any_element());
+            out.push(
+                settings_frame::row(
+                    "Model",
+                    Some("Saved on Enter or when the field loses focus.".into()),
+                    ui::h_flex()
+                        .gap(theme::SPACE_6)
+                        .child(div().w(px(170.)).child(Input::new(&self.model).small()))
+                        .child(
+                            div()
+                                .min_w(px(96.))
+                                .child(Select::new(&self.effort).small()),
+                        ),
+                )
+                .into_any_element(),
+            );
         }
         out
-    }
-}
-
-/// Shows `path` in the file manager.
-fn reveal(path: &Path, cx: &mut App) {
-    if path.exists() {
-        cx.reveal_path(path);
-    } else if let Some(dir) = path.parent() {
-        cx.open_with_system(dir);
     }
 }
 
@@ -2222,7 +2175,7 @@ impl Focusable for Settings {
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let section = self.section;
-        let body = match section {
+        let rows = match section {
             Section::General => self.render_general(cx),
             Section::Daemon => self.render_daemon(cx),
             Section::Browser => self.render_browser(cx),
@@ -2231,33 +2184,27 @@ impl Render for Settings {
             Section::Advanced => self.render_advanced(cx),
             Section::Agent => self.render_agent(cx),
         };
-        let nav = self.render_nav(cx).into_any_element();
-        let theme = cx.theme();
-        ui::h_flex()
+        let nav = self.render_nav(cx);
+        let body = ui::v_flex()
+            .w_full()
+            .max_w(px(720.))
+            .child(settings_frame::section_header(
+                section.title(),
+                Some(Self::description(section).into()),
+            ))
+            .children(rows);
+        div()
             .id("settings")
             .key_context(SETTINGS_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_family(theme.font_family.clone())
-            .child(nav)
-            .child(
-                div()
-                    .id("settings-content")
-                    .flex_1()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(
-                        ui::v_flex()
-                            .max_w(px(680.))
-                            .px_8()
-                            .py_6()
-                            .gap_3()
-                            .child(div().text_xl().pb_1().child(section.title()))
-                            .children(body),
-                    ),
-            )
+            .font_family(theme::FONT_FAMILY)
+            .child(settings_frame::frame(
+                "Settings",
+                div().children(nav),
+                body,
+                |window, _| window.remove_window(),
+            ))
     }
 }
 
