@@ -31,6 +31,13 @@ use gpui::{
 };
 use indexmap::IndexMap;
 use serde_json::{Value, json};
+use windlass_ui::{
+    caption::section_label,
+    chip::{Tone, kbd_on_accent, state_chip, tag},
+    empty::{EmptyState, ErrorState, LoadingState},
+    settings as settings_frame,
+    theme::{self, TextScale as _},
+};
 
 use self::model::{RowError, SourceBadge, SourceTone};
 use crate::{
@@ -39,9 +46,8 @@ use crate::{
     present,
     settings::Load,
     ui::{
-        self, ActiveTheme as _, Button, ButtonVariants as _, Disableable as _, IconName, Input,
-        InputEvent, InputState, NoticeKind, Root, Select, SelectState, Selectable as _,
-        Sizable as _,
+        self, Button, ButtonVariants as _, Disableable as _, IconName, Input, InputEvent,
+        InputState, NoticeKind, Root, Select, SelectState, Selectable as _, Sizable as _,
     },
 };
 
@@ -1273,164 +1279,108 @@ fn secret_error(e: &ActionError) -> String {
 }
 
 // ---- Rendering ---------------------------------------------------------------
+//
+// The frame, section header and rows are the Windlass shell's
+// (`windlass_ui::settings`); the environments are the frame's nav.
 
-fn group(cx: &App) -> gpui::Div {
-    let theme = cx.theme();
-    ui::v_flex()
-        .w_full()
-        .border_1()
-        .border_color(theme.border)
-        .rounded_md()
-        .overflow_hidden()
-        .bg(theme.background)
+/// A quiet line of text.
+fn note(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .text_caption()
+        .text_color(theme::TEXT_3)
+        .child(text.into())
 }
 
-fn line(cx: &App) -> gpui::Div {
+/// A failure line.
+fn danger(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .text_caption()
+        .text_color(theme::DANGER)
+        .child(text.into())
+}
+
+/// A sub-heading inside the page (mono uppercase caption).
+fn subheading(text: &'static str) -> gpui::Div {
+    div()
+        .pt(theme::SPACE_20)
+        .pb(theme::SPACE_6)
+        .child(section_label(text))
+}
+
+/// A row of inputs between soft hairlines.
+fn input_row() -> gpui::Div {
     ui::h_flex()
         .w_full()
-        .min_h(px(36.))
-        .px_3()
-        .py_1p5()
-        .gap_2()
-        .border_b_1()
-        .border_color(cx.theme().border)
+        .min_h(px(44.))
+        .py(theme::SPACE_6)
+        .gap(theme::SPACE_8)
+        .border_t_1()
+        .border_color(theme::HAIRLINE_SOFT)
 }
 
-fn heading(text: &'static str, cx: &App) -> gpui::Div {
-    div()
-        .pt_4()
-        .pb_1()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.to_uppercase())
-}
-
-fn muted(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    div()
-        .text_sm()
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
-}
-
-fn mono(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    div()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_xs()
-        .truncate()
-        .child(text.into())
-}
-
-fn danger(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    div()
-        .text_xs()
-        .text_color(cx.theme().danger)
-        .child(text.into())
-}
-
-fn tag(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    let theme = cx.theme();
-    div()
-        .px_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(theme.border)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .child(text.into())
-}
-
-fn source_badge(id: String, badge: &SourceBadge, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let color = match badge.tone {
-        SourceTone::Stored => theme.success,
-        SourceTone::Environment => theme.info,
-        SourceTone::Unset => theme.warning,
+/// Where a secret's value comes from, as a state chip with the source's
+/// explanation as tooltip.
+fn source_badge(id: String, badge: &SourceBadge) -> AnyElement {
+    let tone = match badge.tone {
+        SourceTone::Stored => Tone::Success,
+        SourceTone::Environment => Tone::Neutral,
+        SourceTone::Unset => Tone::Accent,
     };
     let tooltip = SharedString::from(badge.tooltip.clone());
-    ui::h_flex()
+    state_chip(tone, badge.label.clone())
         .id(SharedString::from(id))
-        .gap_1()
-        .px_1p5()
-        .rounded_sm()
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .text_xs()
-        .text_color(color)
-        .child(div().size(px(6.)).rounded_full().bg(color))
-        .child(badge.label.clone())
         .tooltip(move |window, cx| ui::text_tooltip(tooltip.clone(), window, cx))
         .into_any_element()
 }
 
 impl EnvEditor {
     fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let summary = self.workspace.ready();
         let default = summary.and_then(|w| w.default_environment.clone());
         let envs = summary.map(|w| w.environments.clone()).unwrap_or_default();
         let new_active = self.mode == Mode::New;
         ui::v_flex()
-            .w(px(220.))
-            .flex_none()
-            .h_full()
-            .py_3()
-            .px_2()
-            .gap_0p5()
-            .border_r_1()
-            .border_color(theme.border)
-            .bg(theme.title_bar)
+            .gap(px(1.))
             .child(
                 div()
-                    .px_2()
-                    .pb_1()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(
+                    .px(theme::SPACE_8)
+                    .pb(theme::SPACE_6)
+                    .child(section_label(
                         summary
-                            .map(|w| w.name.to_uppercase())
-                            .unwrap_or_else(|| "ENVIRONMENTS".into()),
-                    ),
+                            .map(|w| w.name.clone())
+                            .unwrap_or_else(|| "Environments".into()),
+                    )),
             )
             .children(envs.into_iter().map(|env| {
                 let active = !new_active && self.selected.as_deref() == Some(env.key.as_str());
                 let is_default = default.as_deref() == Some(env.key.as_str());
                 let key = env.key.clone();
-                ui::h_flex()
+                // The display name, then the key the CLI takes (`--env`).
+                ui::v_flex()
                     .id(SharedString::from(format!("env-{}", env.key)))
-                    .py_1()
-                    .px_2()
-                    .gap_2()
-                    .rounded_md()
+                    .py(theme::SPACE_6)
+                    .px(theme::SPACE_8)
+                    .rounded(theme::RADIUS_SM)
                     .cursor_pointer()
-                    .text_sm()
-                    .when(active, |el| el.bg(theme.secondary))
-                    .when(!active, |el| el.text_color(theme.muted_foreground))
+                    .map(|el| {
+                        if active {
+                            el.bg(theme::RAISED).text_color(theme::TEXT)
+                        } else {
+                            el.text_color(theme::TEXT_2)
+                                .hover(|s| s.bg(theme::HOVER).text_color(theme::TEXT))
+                        }
+                    })
+                    .child(div().truncate().child(env.name.clone()))
                     .child(
-                        div()
-                            .w(px(2.))
-                            .h(px(14.))
-                            .flex_none()
-                            .rounded_full()
-                            .when(active, |el| el.bg(windlass_ui::theme::ACCENT)),
-                    )
-                    // The display name, then the key the CLI takes (`--env`).
-                    .child(
-                        ui::v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().child(env.name.clone()))
+                        ui::h_flex()
+                            .gap(theme::SPACE_6)
                             .child(
-                                ui::h_flex()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .font_family(theme.mono_font_family.clone())
-                                            .text_xs()
-                                            .text_color(theme.muted_foreground)
-                                            .child(env.key.clone()),
-                                    )
-                                    .when(is_default, |el| el.child(tag("default", cx))),
-                            ),
+                                div()
+                                    .text_mono()
+                                    .text_color(theme::TEXT_3)
+                                    .child(env.key.clone()),
+                            )
+                            .when(is_default, |el| el.child(tag("default"))),
                     )
                     .on_click(
                         cx.listener(move |this, _, window, cx| {
@@ -1438,7 +1388,7 @@ impl EnvEditor {
                         }),
                     )
             }))
-            .child(div().h(px(8.)))
+            .child(div().h(theme::SPACE_8))
             .child(
                 Button::new("new-environment")
                     .ghost()
@@ -1454,13 +1404,29 @@ impl EnvEditor {
         let mut out = Vec::new();
         let env = match &self.env {
             Load::Ready(env) => env.clone(),
-            Load::Loading => return vec![muted("Loading…", cx).into_any_element()],
+            Load::Loading => return vec![LoadingState::new().into_any_element()],
             Load::Unavailable => {
                 return vec![
-                    muted("This workspace has no environments yet.", cx).into_any_element(),
+                    EmptyState::new("This workspace has no environments yet")
+                        .detail("Create one to keep variables and secrets per target.")
+                        .action(
+                            "New environment",
+                            self.listener_fn(|this, window, cx| this.show_new(window, cx), cx),
+                        )
+                        .primary()
+                        .into_any_element(),
                 ];
             }
-            Load::Failed(e) => return vec![danger(e.clone(), cx).text_sm().into_any_element()],
+            Load::Failed(e) => {
+                return vec![
+                    ErrorState::new(e.clone())
+                        .title("Couldn't read the environment")
+                        .on_retry(
+                            self.listener_fn(|this, window, cx| this.load_env(window, cx), cx),
+                        )
+                        .into_any_element(),
+                ];
+            }
         };
         let is_default = self
             .workspace
@@ -1475,13 +1441,13 @@ impl EnvEditor {
         out.push(
             ui::h_flex()
                 .w_full()
-                .gap_2()
-                .child(div().text_xl().child(title))
-                .when(is_default, |el| el.child(tag("default", cx)))
+                .gap(theme::SPACE_8)
+                .child(div().text_title().child(title))
+                .when(is_default, |el| el.child(tag("default")))
                 .child(div().flex_1())
                 .child(
                     Button::new("edit-in-file")
-                        .ghost()
+                        .outline()
                         .small()
                         .icon(IconName::ExternalLink)
                         .label("Edit in file")
@@ -1491,30 +1457,35 @@ impl EnvEditor {
                 .into_any_element(),
         );
         out.push(
-            mono(self.file_label(), cx)
-                .text_color(cx.theme().muted_foreground)
+            div()
+                .pt(theme::SPACE_4)
+                .pb(theme::SPACE_12)
+                .text_mono()
+                .text_color(theme::TEXT_3)
+                .child(self.file_label())
                 .into_any_element(),
         );
         if self.stale {
-            let theme = cx.theme();
+            let (bg, border, fg) = Tone::Accent.soft();
             out.push(
                 ui::h_flex()
                     .w_full()
-                    .mt_2()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .rounded_md()
+                    .mb(theme::SPACE_8)
+                    .px(theme::SPACE_12)
+                    .py(theme::SPACE_10)
+                    .gap(theme::SPACE_12)
+                    .rounded(theme::RADIUS)
                     .border_1()
-                    .border_color(theme.warning.opacity(0.5))
-                    .text_sm()
-                    .child(div().flex_1().child(
+                    .border_color(border)
+                    .bg(bg)
+                    .child(div().flex_1().text_color(fg).child(
                         "The file changed on disk. Saving changes only the variables you edited; \
                          Revert shows the file as it is.",
                     ))
                     .child(
                         Button::new("revert")
                             .small()
+                            .outline()
                             .label("Revert")
                             .on_click(cx.listener(|this, _, window, cx| this.revert(window, cx))),
                     )
@@ -1523,18 +1494,16 @@ impl EnvEditor {
         }
 
         // Variables.
-        out.push(heading("Variables", cx).into_any_element());
-        let mut vars = group(cx).child(
-            line(cx)
-                .child(
-                    div()
-                        .w(px(180.))
-                        .flex_none()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Display name"),
-                )
-                .child(div().flex_1().child(Input::new(&self.display_name).small())),
+        out.push(subheading("Variables").into_any_element());
+        out.push(
+            settings_frame::row(
+                "Display name",
+                Some("Shown in the top bar; the key stays the file name.".into()),
+                div()
+                    .w(px(260.))
+                    .child(Input::new(&self.display_name).small()),
+            )
+            .into_any_element(),
         );
         for (ix, row) in self.rows.iter().enumerate() {
             let id = row.id;
@@ -1543,21 +1512,14 @@ impl EnvEditor {
                 .iter()
                 .find(|e| e.row == ix)
                 .map(|e| e.message.clone());
-            vars = vars.child(
+            out.push(
                 ui::v_flex()
                     .w_full()
-                    .px_3()
-                    .py_1p5()
-                    .gap_1()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
                     .child(
-                        ui::h_flex()
-                            .w_full()
-                            .gap_2()
+                        input_row()
                             .child(
                                 div()
-                                    .w(px(180.))
+                                    .w(px(200.))
                                     .flex_none()
                                     .child(Input::new(&row.name).small()),
                             )
@@ -1578,11 +1540,12 @@ impl EnvEditor {
                                     ),
                             ),
                     )
-                    .when_some(error, |el, e| el.child(danger(e, cx))),
+                    .when_some(error, |el, e| el.child(danger(e).pb(theme::SPACE_6)))
+                    .into_any_element(),
             );
         }
         if self.rows.is_empty() {
-            vars = vars.child(line(cx).child(muted("No variables.", cx)));
+            out.push(input_row().child(note("No variables.")).into_any_element());
         }
         let status = if self.saving {
             "Saving…"
@@ -1593,12 +1556,8 @@ impl EnvEditor {
         } else {
             ""
         };
-        vars = vars.child(
-            ui::h_flex()
-                .w_full()
-                .px_3()
-                .py_1p5()
-                .gap_2()
+        out.push(
+            input_row()
                 .child(
                     Button::new("add-var")
                         .ghost()
@@ -1608,32 +1567,29 @@ impl EnvEditor {
                         .on_click(cx.listener(|this, _, window, cx| this.add_var(window, cx))),
                 )
                 .child(div().flex_1())
-                .child(muted(status, cx).text_xs())
+                .child(note(status))
                 .child(
                     Button::new("save-vars")
                         .primary()
                         .small()
-                        .label("Save  ⌘S")
+                        .label("Save")
+                        .child(kbd_on_accent("⌘S"))
                         .disabled(!self.dirty || self.saving || !self.row_errors.is_empty())
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                ),
+                )
+                .into_any_element(),
         );
-        out.push(vars.into_any_element());
         if let Some(e) = &self.save_error {
-            out.push(danger(e.clone(), cx).text_sm().into_any_element());
+            out.push(danger(e.clone()).into_any_element());
         }
 
         // Secrets.
-        out.push(heading("Secrets", cx).into_any_element());
+        out.push(subheading("Secrets").into_any_element());
         out.push(
-            muted(
-                "Only names live in the file. Values are stored in the OS keychain and never shown.",
-                cx,
-            )
-            .text_xs()
-            .into_any_element(),
+            note("Only names live in the file. Values are stored in the OS keychain and never shown.")
+                .pb(theme::SPACE_8)
+                .into_any_element(),
         );
-        let mut secrets = group(cx);
         let listed = self.secrets.ready();
         for (name, spec) in env.environment.secrets.iter() {
             let entry = listed.and_then(|l| l.iter().find(|e| &e.name == name));
@@ -1641,23 +1597,22 @@ impl EnvEditor {
             let stored = badge.removable();
             let (set_name, remove_name, undeclare_name) =
                 (name.clone(), name.clone(), name.clone());
-            secrets = secrets.child(
-                line(cx)
+            out.push(
+                input_row()
                     .child(
                         ui::v_flex()
-                            .w(px(180.))
-                            .flex_none()
+                            .flex_1()
                             .min_w_0()
-                            .child(mono(name.clone(), cx).text_sm())
+                            .child(div().text_mono().truncate().child(name.clone()))
                             .when_some(spec.description.clone(), |el, d| {
-                                el.child(muted(d, cx).text_xs().truncate())
+                                el.child(note(d).truncate())
                             }),
                     )
-                    .child(source_badge(format!("source-{name}"), &badge, cx))
-                    .child(div().flex_1())
+                    .child(source_badge(format!("source-{name}"), &badge))
                     .child(
                         Button::new(SharedString::from(format!("set-secret-{name}")))
                             .xsmall()
+                            .outline()
                             .label(if stored { "Replace…" } else { "Set…" })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.prompt_secret(set_name.clone(), window, cx)
@@ -1683,21 +1638,22 @@ impl EnvEditor {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.undeclare_secret(undeclare_name.clone(), window, cx)
                             })),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
         if env.environment.secrets.is_empty() {
-            secrets = secrets.child(line(cx).child(muted("No secrets declared.", cx)));
+            out.push(
+                input_row()
+                    .child(note("No secrets declared."))
+                    .into_any_element(),
+            );
         }
-        secrets = secrets.child(
-            ui::h_flex()
-                .w_full()
-                .px_3()
-                .py_1p5()
-                .gap_2()
+        out.push(
+            input_row()
                 .child(
                     div()
-                        .w(px(180.))
+                        .w(px(200.))
                         .flex_none()
                         .child(Input::new(&self.new_secret).small()),
                 )
@@ -1710,56 +1666,50 @@ impl EnvEditor {
                 .child(
                     Button::new("declare-secret")
                         .small()
+                        .outline()
                         .icon(IconName::Plus)
                         .label("Add secret")
                         .on_click(
                             cx.listener(|this, _, window, cx| this.declare_secret(window, cx)),
                         ),
-                ),
+                )
+                .into_any_element(),
         );
-        out.push(secrets.into_any_element());
         if let Some(e) = &self.secret_error {
-            out.push(danger(e.clone(), cx).text_sm().into_any_element());
+            out.push(danger(e.clone()).into_any_element());
         }
         if let Load::Failed(e) = &self.secrets {
-            out.push(danger(format!("Secret sources: {e}"), cx).into_any_element());
+            out.push(danger(format!("Secret sources: {e}")).into_any_element());
         }
 
         // Network, read-only.
-        out.push(heading("Network", cx).into_any_element());
+        out.push(subheading("Network").into_any_element());
         let rows = model::network_rows(&env.environment.network);
-        let mut network = group(cx);
         if rows.is_empty() {
-            network = network.child(line(cx).child(muted(
-                "Not set: the system proxy settings and trust store are used.",
-                cx,
-            )));
-        }
-        for (label, value) in rows {
-            network = network.child(
-                line(cx)
-                    .child(
-                        div()
-                            .w(px(180.))
-                            .flex_none()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(label),
-                    )
-                    .child(div().flex_1().min_w_0().child(mono(value, cx))),
+            out.push(
+                settings_frame::row(
+                    "Proxy and certificates",
+                    Some("Not set: the system proxy settings and trust store are used.".into()),
+                    settings_frame::value_text("system"),
+                )
+                .into_any_element(),
             );
         }
-        out.push(network.into_any_element());
+        for (label, value) in rows {
+            out.push(
+                settings_frame::row(label, None, settings_frame::value_text(value))
+                    .into_any_element(),
+            );
+        }
         out.push(
             ui::h_flex()
-                .gap_2()
-                .child(
-                    muted(
-                        "Proxy, CA and client certificate settings are edited by hand in the [network] table.",
-                        cx,
-                    )
-                    .text_xs(),
-                )
+                .pt(theme::SPACE_8)
+                .gap(theme::SPACE_8)
+                .border_t_1()
+                .border_color(theme::HAIRLINE_SOFT)
+                .child(note(
+                    "Proxy, CA and client certificate settings are edited by hand in the [network] table.",
+                ))
                 .child(
                     Button::new("network-edit-in-file")
                         .ghost()
@@ -1774,67 +1724,65 @@ impl EnvEditor {
     }
 
     fn render_new(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let label = |text: &'static str, cx: &App| {
-            div()
-                .w(px(140.))
-                .flex_none()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(text)
-        };
         let has_envs = !self.env_keys().is_empty();
-        let mut out = vec![
-            div().text_xl().child("New environment").into_any_element(),
-            muted(
-                "Creates environments/<key>.toml. Copying takes the variables and the secret names; \
-                 secret values are not copied.",
-                cx,
+        let mut out =
+            vec![
+            settings_frame::section_header(
+                "New environment",
+                Some(
+                    "Creates environments/<key>.toml. Copying takes the variables and the secret \
+                     names; secret values are not copied."
+                        .into(),
+                ),
+            )
+            .into_any_element(),
+            settings_frame::row(
+                "Key",
+                Some("The file name and what `--env` takes.".into()),
+                div().w(px(260.)).child(Input::new(&self.new_key).small()),
+            )
+            .into_any_element(),
+            settings_frame::row(
+                "Display name",
+                None,
+                div().w(px(260.)).child(Input::new(&self.new_name).small()),
+            )
+            .into_any_element(),
+            settings_frame::row(
+                "Copy from",
+                None,
+                div().w(px(260.)).child(Select::new(&self.copy_from).small()),
             )
             .into_any_element(),
         ];
-        out.push(
-            group(cx)
-                .mt_2()
-                .child(
-                    line(cx)
-                        .child(label("Key", cx))
-                        .child(div().flex_1().child(Input::new(&self.new_key).small())),
-                )
-                .child(
-                    line(cx)
-                        .child(label("Display name", cx))
-                        .child(div().flex_1().child(Input::new(&self.new_name).small())),
-                )
-                .child(
-                    line(cx).child(label("Copy from", cx)).child(
-                        div()
-                            .w(px(220.))
-                            .child(Select::new(&self.copy_from).small()),
-                    ),
-                )
-                .into_any_element(),
-        );
         if let Some(e) = &self.new_error {
-            out.push(danger(e.clone(), cx).text_sm().into_any_element());
+            out.push(danger(e.clone()).into_any_element());
         }
         out.push(
             ui::h_flex()
                 .w_full()
-                .pt_2()
-                .gap_2()
+                .pt(theme::SPACE_12)
+                .gap(theme::SPACE_8)
                 .justify_end()
+                .border_t_1()
+                .border_color(theme::HAIRLINE_SOFT)
                 .when(has_envs, |el| {
                     el.child(
-                        Button::new("cancel-new").small().label("Cancel").on_click(
-                            cx.listener(|this, _, window, cx| this.cancel_new(window, cx)),
-                        ),
+                        Button::new("cancel-new")
+                            .small()
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.cancel_new(window, cx)),
+                            ),
                     )
                 })
                 .child(
                     Button::new("create-environment")
                         .primary()
                         .small()
-                        .label("Create  ⌘S")
+                        .label("Create")
+                        .child(kbd_on_accent("⌘S"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.create_environment(window, cx)),
                         ),
@@ -1842,6 +1790,19 @@ impl EnvEditor {
                 .into_any_element(),
         );
         out
+    }
+
+    /// `f` on this editor, as a plain `Fn(&mut Window, &mut App)` (empty
+    /// and error states take one).
+    fn listener_fn(
+        &self,
+        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        let owner = cx.weak_entity();
+        move |window, cx| {
+            owner.update(cx, |this, cx| f(this, window, cx)).ok();
+        }
     }
 }
 
@@ -1854,42 +1815,34 @@ impl Focusable for EnvEditor {
 impl Render for EnvEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match (&self.workspace, self.mode) {
-            (Load::Failed(e), _) => vec![danger(e.clone(), cx).text_sm().into_any_element()],
-            (Load::Loading, _) => vec![muted("Loading…", cx).into_any_element()],
+            (Load::Failed(e), _) => vec![
+                ErrorState::new(e.clone())
+                    .title("Couldn't open the workspace")
+                    .into_any_element(),
+            ],
+            (Load::Loading, _) => vec![LoadingState::new().into_any_element()],
             (_, Mode::New) => self.render_new(cx),
             (_, Mode::Edit) => self.render_env(cx),
         };
         let nav = self.render_nav(cx).into_any_element();
-        let theme = cx.theme();
-        ui::h_flex()
+        let close = self.listener_fn(
+            |this, window, cx| this.on_close(&CloseEnvironments, window, cx),
+            cx,
+        );
+        div()
             .id("environments")
             .key_context(ENVIRONMENTS_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_close))
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_family(theme.font_family.clone())
-            .child(nav)
-            .child(
-                div()
-                    .id("environments-content")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(
-                        ui::v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .max_w(px(760.))
-                            .px_8()
-                            .py_6()
-                            .gap_2()
-                            .children(body),
-                    ),
-            )
+            .font_family(theme::FONT_FAMILY)
+            .child(settings_frame::frame(
+                "Environments",
+                nav,
+                ui::v_flex().w_full().max_w(px(760.)).children(body),
+                close,
+            ))
     }
 }
 
