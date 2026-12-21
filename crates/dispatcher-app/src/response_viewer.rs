@@ -1,20 +1,31 @@
-//! The response viewer: status line, then Pretty / Raw / Headers / Checks
-//! tabs, and a search bar over the body (⌘F).
+//! The response viewer: status line (state chip, time, size, phases), then
+//! Pretty / Raw / Headers / Checks tabs, and a search bar over the body
+//! (⌘F). The body stays in a read-only editor (its search engine drives
+//! ⌘F and it copes with bodies far past a code view's line limit); the
+//! headers are a table.
 
 use dispatcher_core::actions::ResponseView;
 use dispatcher_core::expect::ExpectReport;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px, relative,
+};
+use windlass_ui::{
+    chip::{Tone, state_chip, status_dot},
+    empty::{EmptyState, ErrorState, LoadingState},
+    inspector::Tabs,
+    table::{Column, Row, TableEvent, TableState},
+    theme::{self, TextScale as _},
 };
 
 use crate::{
-    actions::{FindInResponse, RESPONSE_CONTEXT},
+    actions::{FindInResponse, Invoke, RESPONSE_CONTEXT},
     present::{self, ErrorView, StatusClass},
     ui::{
-        self, ActiveTheme as _, Button, ButtonVariants as _, Editor, EditorState, Escape, IconName,
-        Input, InputEvent, InputState, Search, Sizable as _, StyledExt as _, Tab, TabBar,
+        self, Button, ButtonVariants as _, Editor, EditorState, Escape, IconName, Input,
+        InputEvent, InputState, Search, Sizable as _,
     },
 };
 
@@ -83,8 +94,13 @@ pub struct ResponseViewer {
     /// The search bar is showing.
     search_open: bool,
     search: Entity<InputState>,
+    /// The Headers tab.
+    headers: Entity<TableState>,
+    /// The header a click last copied, named in the tab's toolbar.
+    copied: Option<SharedString>,
     _format_task: Option<Task<()>>,
     _search_events: Subscription,
+    _header_events: Subscription,
 }
 
 impl ResponseViewer {
@@ -102,6 +118,33 @@ impl ResponseViewer {
                 _ => {}
             },
         );
+        let headers = cx.new(|_| {
+            TableState::new(
+                "response-headers",
+                vec![
+                    Column::new("Name").mono().max_width(px(280.)),
+                    Column::new("Value").flex().min_width(px(160.)),
+                ],
+            )
+            .empty_state(EmptyState::new("The response has no headers"))
+        });
+        // A click copies `Name: value`.
+        let header_events = cx.subscribe(&headers, |this, table, event: &TableEvent, cx| {
+            let TableEvent::Select { index, .. } = event;
+            let line = table.read(cx).rows().get(*index).map(|row| {
+                let cell = |ix| {
+                    row.cell(ix)
+                        .map(|c| c.text().to_string())
+                        .unwrap_or_default()
+                };
+                (cell(0), format!("{}: {}", cell(0), cell(1)))
+            });
+            if let Some((name, line)) = line {
+                cx.write_to_clipboard(ClipboardItem::new_string(line));
+                this.copied = Some(name.into());
+                cx.notify();
+            }
+        });
         Self {
             state: ResponseState::Empty,
             revealed: false,
@@ -111,8 +154,11 @@ impl ResponseViewer {
             checks: None,
             search_open: false,
             search,
+            headers,
+            copied: None,
             _format_task: None,
             _search_events: search_events,
+            _header_events: header_events,
         }
     }
 
@@ -252,6 +298,7 @@ impl ResponseViewer {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.state = ResponseState::Empty;
+        self.copied = None;
         self.checks = None;
         self.revealed = false;
         self.search_open = false;
@@ -301,6 +348,17 @@ impl ResponseViewer {
         self.revealed = revealed;
         let body = response.body.clone().unwrap_or_default();
         let json = present::is_json_content_type(&response.headers);
+        let rows = response
+            .headers
+            .iter()
+            .enumerate()
+            .map(|(ix, h)| Row::new(ix.to_string(), [h.name.clone(), h.value.clone()]))
+            .collect();
+        self.copied = None;
+        self.headers.update(cx, |t, cx| {
+            t.select(None, cx);
+            t.set_rows(rows, cx);
+        });
         self.raw
             .update(cx, |s, cx| s.set_value(body.clone(), window, cx));
         self.pretty.update(cx, |s, cx| s.set_value("", window, cx));
@@ -327,68 +385,67 @@ impl ResponseViewer {
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
         let row = ui::h_flex()
-            .h(px(36.))
-            .px_3()
-            .gap_3()
             .flex_none()
+            .h(px(44.))
+            .px(theme::SPACE_16)
+            .gap(theme::SPACE_12)
+            .border_t_1()
             .border_b_1()
-            .border_color(theme.border)
-            .text_sm()
-            .child(div().font_semibold().child("Response"));
+            .border_color(theme::HAIRLINE)
+            .child(windlass_ui::caption::section_label("Response"));
+        let mono = |text: String| div().text_mono().text_color(theme::TEXT_2).child(text);
         match &self.state {
-            ResponseState::Empty => row.child(div().text_color(muted).child("Not sent yet")),
-            ResponseState::Loading => row.child(div().text_color(muted).child("Sending…")),
-            ResponseState::Failed(error) => row.child(
-                div()
-                    .font_semibold()
-                    .text_color(theme.danger)
-                    .child(error.title.clone()),
-            ),
+            ResponseState::Empty => row,
+            ResponseState::Loading => row.child(state_chip(Tone::Accent, "Sending")),
+            ResponseState::Failed(error) => {
+                row.child(state_chip(Tone::Danger, error.title.clone()))
+            }
             ResponseState::Ready { response: r, .. } => row
-                .child(
-                    div()
-                        .font_semibold()
-                        .text_color(ui::status_color(StatusClass::of(r.status), cx))
-                        .child(r.status.to_string()),
-                )
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child(present::format_duration(r.timing.total_ms)),
-                )
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child(present::format_size(r.body_size)),
-                )
-                .child(div().text_color(muted).child(r.http_version.clone()))
+                .child(state_chip(
+                    ui::status_tone(StatusClass::of(r.status)),
+                    r.status.to_string(),
+                ))
+                .child(mono(present::format_duration(r.timing.total_ms)))
+                .child(mono(present::format_size(r.body_size)))
+                .child(mono(r.http_version.clone()).text_color(theme::TEXT_3))
                 .when_some(present::format_phases(&r.timing), |row, phases| {
-                    row.child(div().text_color(muted).child(phases))
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_mono()
+                            .text_color(theme::TEXT_3)
+                            .child(phases),
+                    )
                 })
                 .when_some(self.checks.as_ref(), |row, checks| {
                     let total = checks.passed + checks.failed;
-                    let (color, text) = if checks.ok() {
-                        (theme.success, format!("✓ {total} checks"))
+                    let chip = if checks.ok() {
+                        state_chip(Tone::Success, format!("{total} checks passed"))
                     } else {
-                        (
-                            theme.danger,
-                            format!("✗ {} of {total} checks failed", checks.failed),
+                        state_chip(
+                            Tone::Danger,
+                            format!("{} of {total} checks failed", checks.failed),
                         )
                     };
-                    row.child(div().text_color(color).child(text))
+                    row.child(chip)
                 })
+                .child(div().flex_1())
                 // The server echoed a secret back: it is shown as ••••
                 // until the user (never an agent) reveals it.
                 .when(r.secrets_masked || self.revealed, |row| {
                     let revealed = self.revealed;
                     let response_id = r.id.to_string();
-                    row.child(div().flex_1()).child(
+                    row.child(
                         Button::new("reveal-secrets")
                             .ghost()
                             .xsmall()
+                            .icon(if revealed {
+                                IconName::EyeOff
+                            } else {
+                                IconName::Eye
+                            })
                             .label(if revealed {
                                 "Hide secrets"
                             } else {
@@ -402,48 +459,46 @@ impl ResponseViewer {
                                 });
                             })),
                     )
+                })
+                .child({
+                    let body = r.body.clone().unwrap_or_default();
+                    Button::new("copy-body")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Copy)
+                        .label("Copy body")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(body.clone()));
+                        })
                 }),
         }
     }
 
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let centered = |text: String| {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(muted)
-                .child(text)
-                .into_any_element()
-        };
         let (response, json) = match &self.state {
             ResponseState::Ready { response, json } => (response, *json),
-            ResponseState::Loading => return centered("Waiting for the response…".into()),
-            ResponseState::Empty => return centered(send_hint().into()),
+            ResponseState::Loading => {
+                return LoadingState::new()
+                    .caption("Waiting for the response")
+                    .into_any_element();
+            }
+            ResponseState::Empty => {
+                return EmptyState::new(send_hint())
+                    .icon(IconName::Play)
+                    .detail("The response shows here: body, headers and checks.")
+                    .into_any_element();
+            }
             ResponseState::Failed(error) => {
-                return ui::v_flex()
-                    .size_full()
-                    .p_4()
-                    .gap_1()
-                    .text_sm()
-                    .child(
-                        div()
-                            .font_semibold()
-                            .text_color(theme.danger)
-                            .child(error.title.clone()),
-                    )
-                    .children(error.lines.iter().map(|line| div().child(line.clone())))
+                return ErrorState::new(error.lines.join("\n"))
+                    .title(error.title.clone())
+                    .on_retry(|window, cx| window.dispatch_action(Box::new(Invoke::send()), cx))
                     .into_any_element();
             }
         };
         let editor = |state: &Entity<EditorState>| {
             div()
                 .size_full()
-                .p_2()
+                .px(theme::SPACE_8)
                 .child(Editor::new(state).readonly(true).h(relative(1.)))
                 .into_any_element()
         };
@@ -451,40 +506,24 @@ impl ResponseViewer {
             ResponseTab::Pretty if json => editor(&self.pretty),
             ResponseTab::Pretty | ResponseTab::Raw => editor(&self.raw),
             ResponseTab::Checks => self.render_checks(cx),
-            ResponseTab::Headers => ui::v_flex()
-                .size_full()
-                .p_3()
-                .gap_1()
-                .text_sm()
-                .children(response.headers.iter().map(|h| {
-                    ui::h_flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .w(px(220.))
-                                .flex_none()
-                                .text_color(muted)
-                                .child(h.name.clone()),
-                        )
-                        .child(div().flex_1().truncate().child(h.value.clone()))
-                }))
-                .into_any_element(),
+            ResponseTab::Headers => self.render_headers(response, cx),
         };
         let body_tab = !matches!(self.active_tab, ResponseTab::Headers | ResponseTab::Checks);
         let truncated = response.body_truncated && body_tab;
         let searching = self.search_open && body_tab;
         let search_bar = searching.then(|| self.render_search(cx).into_any_element());
-        let theme = cx.theme();
         ui::v_flex()
             .size_full()
             .children(search_bar)
             .when(truncated, |d| {
                 d.child(
                     div()
-                        .px_3()
-                        .py_1()
-                        .text_xs()
-                        .bg(theme.warning.opacity(0.15))
+                        .flex_none()
+                        .px(theme::SPACE_16)
+                        .py(theme::SPACE_6)
+                        .text_caption()
+                        .bg(theme::ACCENT_SOFT_BG)
+                        .text_color(theme::ACCENT)
                         .child(format!(
                             "Body truncated: showing the first {} of {}.",
                             present::format_size(MAX_BODY_BYTES),
@@ -495,53 +534,114 @@ impl ResponseViewer {
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
     }
+
+    /// The headers table under a toolbar: the count, what a click copied,
+    /// and Copy all.
+    fn render_headers(&self, response: &ResponseView, _: &mut Context<Self>) -> AnyElement {
+        let all: String = response
+            .headers
+            .iter()
+            .map(|h| format!("{}: {}\n", h.name, h.value))
+            .collect();
+        let note = match &self.copied {
+            Some(name) => format!("Copied {name}"),
+            None => "Click a header to copy it".to_owned(),
+        };
+        ui::v_flex()
+            .size_full()
+            .child(
+                ui::h_flex()
+                    .flex_none()
+                    .h(px(36.))
+                    .px(theme::SPACE_16)
+                    .gap(theme::SPACE_10)
+                    .text_caption()
+                    .text_color(theme::TEXT_3)
+                    .child(format!("{} headers", response.headers.len()))
+                    .child(div().flex_1().child(note))
+                    .child(
+                        Button::new("copy-headers")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Copy)
+                            .label("Copy all")
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(all.clone()));
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px(theme::SPACE_8)
+                    .child(self.headers.clone()),
+            )
+            .into_any_element()
+    }
 }
 
 impl ResponseViewer {
     /// One line per check: ✓/✗, what it looked at, what was expected and,
     /// for failures, what came back (masked by `request.send`).
-    fn render_checks(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+    fn render_checks(&self, _: &mut Context<Self>) -> AnyElement {
         let Some(checks) = &self.checks else {
-            return div()
-                .size_full()
-                .p_4()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(
-                    "No checks for this response. Add rows in the request's Expect tab \
-                     (status, header.<Name>, $.json.path, capture.<name>) and send it.",
+            return EmptyState::new("No checks for this response")
+                .icon(IconName::CircleCheck)
+                .detail(
+                    "Add rows in the request's Expect tab (status, header.<Name>, \
+                     $.json.path, capture.<name>) and send it.",
                 )
                 .into_any_element();
         };
-        ui::v_flex()
+        div()
+            .id("response-checks")
             .size_full()
-            .p_3()
-            .gap_1()
-            .text_sm()
-            .children(checks.results.iter().map(|r| {
-                let (mark, color) = if r.ok {
-                    ("✓", theme.success)
-                } else {
-                    ("✗", theme.danger)
-                };
-                ui::h_flex()
-                    .gap_2()
-                    .child(div().w(px(16.)).flex_none().text_color(color).child(mark))
-                    .child(div().flex_1().truncate().child(r.describe()))
-            }))
+            .overflow_y_scroll()
+            .child(
+                ui::v_flex()
+                    .w_full()
+                    .px(theme::SPACE_16)
+                    .py(theme::SPACE_8)
+                    .children(checks.results.iter().map(|r| {
+                        let (icon, tone) = if r.ok {
+                            (IconName::Check, Tone::Success)
+                        } else {
+                            (IconName::Close, Tone::Danger)
+                        };
+                        ui::h_flex()
+                            .min_h(px(36.))
+                            .gap(theme::SPACE_10)
+                            .border_b_1()
+                            .border_color(theme::HAIRLINE_SOFT)
+                            .child(status_dot(tone))
+                            .child(
+                                ui::Icon::new(icon)
+                                    .size(px(14.))
+                                    .text_color(tone.solid().hsla()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_mono()
+                                    .text_color(if r.ok { theme::TEXT_2 } else { theme::TEXT })
+                                    .child(r.describe()),
+                            )
+                    })),
+            )
             .into_any_element()
     }
 
     fn render_search(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         ui::h_flex()
-            .px_2()
-            .py_1()
-            .gap_1()
+            .px(theme::SPACE_16)
+            .py(theme::SPACE_6)
+            .gap(theme::SPACE_4)
             .flex_none()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme::HAIRLINE)
             // Esc in the field (it propagates when there's nothing to undo).
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.close_search(window, cx);
@@ -550,8 +650,8 @@ impl ResponseViewer {
             .child(
                 div()
                     .min_w(px(72.))
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_caption()
+                    .text_color(theme::TEXT_3)
                     .child(self.search_label(cx)),
             )
             .child(
@@ -589,9 +689,9 @@ impl ResponseViewer {
 
 fn send_hint() -> &'static str {
     if cfg!(target_os = "macos") {
-        "Press ⌘↵ to send the request"
+        "Send the request with ⌘↵"
     } else {
-        "Press Ctrl+Enter to send the request"
+        "Send the request with Ctrl+Enter"
     }
 }
 
@@ -601,6 +701,7 @@ impl Render for ResponseViewer {
             .iter()
             .position(|t| *t == self.active_tab)
             .unwrap_or(0);
+        let owner = cx.weak_entity();
         ui::v_flex()
             .key_context(RESPONSE_CONTEXT)
             .on_action(cx.listener(|this, _: &FindInResponse, window, cx| {
@@ -611,22 +712,25 @@ impl Render for ResponseViewer {
                 this.open_search(window, cx);
             }))
             .size_full()
-            .bg(cx.theme().background)
+            .bg(theme::BG)
+            .text_body()
             .child(self.render_status(cx))
-            .child(
-                TabBar::new("response-tabs")
-                    .underline()
-                    .small()
-                    .px_2()
-                    .selected_index(selected)
-                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        if let Some(tab) = ResponseTab::ALL.get(*ix) {
-                            this.active_tab = *tab;
-                            cx.notify();
-                        }
-                    }))
-                    .children(ResponseTab::ALL.map(|t| Tab::new().label(t.label()))),
-            )
+            .when(matches!(self.state, ResponseState::Ready { .. }), |col| {
+                col.child(
+                    Tabs::new("response-tabs", ResponseTab::ALL.map(ResponseTab::label))
+                        .selected(selected)
+                        .on_select(move |ix, _, cx| {
+                            owner
+                                .update(cx, |this, cx| {
+                                    if let Some(tab) = ResponseTab::ALL.get(*ix) {
+                                        this.active_tab = *tab;
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                        }),
+                )
+            })
             .child(div().flex_1().min_h_0().child(self.render_body(cx)))
     }
 }

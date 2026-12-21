@@ -25,11 +25,19 @@ use gpui::{
     App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, QuitMode, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TaskExt as _,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px,
-    size,
+    Window, WindowBounds, WindowOptions, div, px, size,
 };
 use serde_json::{Value, json};
-use windlass_ui::{palette::PaletteChosen, status};
+use windlass_ui::{
+    approvals::DockCorner,
+    button::{primary_button, secondary_button},
+    chip::kbd,
+    palette::PaletteChosen,
+    settings::short_path,
+    status,
+    theme::{self, TextScale as _},
+    top_bar::{ContextPill, TopBar},
+};
 
 use crate::{
     actions::{
@@ -48,10 +56,16 @@ use crate::{
     response_viewer::{MAX_BODY_BYTES, ResponseViewer, ResponseViewerEvent},
     sidebar::{Sidebar, SidebarEvent},
     ui::{
-        self, ActiveTheme as _, Button, ButtonVariants as _, IconName, NoticeKind, Select,
-        SelectEvent, SelectState, Selectable as _, Sizable as _,
+        self, Button, ButtonVariants as _, IconName, NoticeKind, SelectEvent, SelectState,
+        Selectable as _, Sizable as _,
     },
 };
+
+/// `path` as the app shows it in messages and the status bar: under the
+/// home directory, `~/…`, a long path shortened around a `…`.
+pub(crate) fn shown_path(path: &std::path::Path) -> String {
+    short_path(path, dirs::home_dir().as_deref())
+}
 
 /// Starts the app and opens the main window. Returns when the app quits.
 pub fn run() {
@@ -211,11 +225,7 @@ fn open_main_window(api: Api, preloaded: Option<Preloaded>, agent: AgentPreload,
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(480.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Dispatcher".into()),
-            ..Default::default()
-        }),
-        ..Default::default()
+        ..ui::integrated_window_options("Dispatcher")
     };
     cx.open_window(options, |window, cx| {
         let app = cx.new(|cx| {
@@ -290,7 +300,7 @@ pub struct DispatcherApp {
 
 impl DispatcherApp {
     pub fn new(api: Api, remember: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let sidebar = cx.new(Sidebar::new);
+        let sidebar = cx.new(|cx| Sidebar::new(window, cx));
         let request_editor = cx.new(|cx| RequestEditor::new(api.clone(), window, cx));
         let response_viewer = cx.new(|cx| ResponseViewer::new(window, cx));
         let env = ui::string_select(Vec::new(), None, window, cx);
@@ -299,9 +309,11 @@ impl DispatcherApp {
         cx.subscribe_in(
             &request_editor,
             window,
-            |this, _, event: &EditorEvent, window, cx| {
-                let EditorEvent::Notify(message) = event;
-                this.notify(NoticeKind::Warning, message.clone(), window, cx);
+            |this, _, event: &EditorEvent, window, cx| match event {
+                EditorEvent::Notify(message) => {
+                    this.notify(NoticeKind::Warning, message.clone(), window, cx);
+                }
+                EditorEvent::NewRequest => this.new_request(window, cx),
             },
         )
         .detach();
@@ -679,7 +691,7 @@ impl DispatcherApp {
                 Err(e) => {
                     let message = format!(
                         "Cannot open {}: {}",
-                        path.display(),
+                        shown_path(&path),
                         present::error_summary(&e)
                     );
                     this.notify(NoticeKind::Error, message, window, cx);
@@ -709,7 +721,7 @@ impl DispatcherApp {
                 Err(e) => {
                     let message = format!(
                         "Cannot create the sample workspace in {}: {}",
-                        dir.display(),
+                        shown_path(&dir),
                         present::error_summary(&e)
                     );
                     this.notify(NoticeKind::Error, message, window, cx);
@@ -773,9 +785,7 @@ impl DispatcherApp {
                     this.edit_environments(&EditEnvironments, window, cx);
                     return;
                 }
-                this.env_picked = value.clone();
-                this.push_variables(cx);
-                this.clear_captures(cx);
+                this.env_chosen(value.clone(), cx);
             },
         ));
         self.sidebar.update(cx, |s, cx| {
@@ -805,6 +815,23 @@ impl DispatcherApp {
             }
         }
         cx.notify();
+    }
+
+    /// The environment `value` was picked (in the select or the top bar's
+    /// picker): flag the URL's variables for it and forget captures.
+    fn env_chosen(&mut self, value: Option<SharedString>, cx: &mut Context<Self>) {
+        self.env_picked = value;
+        self.push_variables(cx);
+        self.clear_captures(cx);
+        cx.notify();
+    }
+
+    /// The top bar's environment picker chose `key`.
+    fn pick_environment(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        let value = SharedString::from(key);
+        self.env
+            .update(cx, |s, cx| s.set_selected_value(&value, window, cx));
+        self.env_chosen(Some(value), cx);
     }
 
     /// Forgets the values this window's sends captured (another environment
@@ -888,6 +915,7 @@ impl DispatcherApp {
         match event {
             SidebarEvent::RequestSelected(id) => self.open_request(id, window, cx),
             SidebarEvent::NewRequest => self.new_request(window, cx),
+            SidebarEvent::ImportCurl => self.import_curl_from_clipboard(window, cx),
         }
     }
 
@@ -1231,6 +1259,11 @@ impl DispatcherApp {
         cx: &mut Context<Self>,
     ) {
         let call = self.api.invoke(&id, input);
+        let title = self
+            .specs
+            .as_ref()
+            .and_then(|specs| specs.iter().find(|s| s.id.as_str() == id))
+            .map_or_else(|| id.clone(), |s| s.title.clone());
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = call.await;
             this.update_in(cx, |this, window, cx| match result {
@@ -1243,12 +1276,12 @@ impl DispatcherApp {
                     let message = if id == "browser.capture.import" {
                         present::capture_import_summary(&output)
                     } else {
-                        format!("{id}: {}", summarize(&output))
+                        present::action_result_summary(&title, &output)
                     };
                     this.notify(NoticeKind::Success, message, window, cx);
                 }
                 Err(e) => {
-                    let message = format!("{id}: {}", present::error_summary(&e));
+                    let message = format!("{title}: {}", present::error_summary(&e));
                     this.notify(NoticeKind::Error, message, window, cx);
                 }
             })
@@ -1266,49 +1299,139 @@ impl DispatcherApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = palette::entries(self.specs.as_deref().unwrap_or_default(), agent_shown(cx));
+        let entries = palette::entries(self.specs.as_deref().unwrap_or_default(), agent_shown(cx))
+            .into_iter()
+            .map(|entry| match palette::shortcut_action(&entry.command) {
+                Some((action, context)) => {
+                    match ui::binding_label(action.as_ref(), Some(context), window) {
+                        Some(keys) => entry.shortcut(keys),
+                        None => entry,
+                    }
+                }
+                None => entry,
+            })
+            .collect();
+        self.open_picker(entries, window, cx);
+    }
+
+    /// The top bar's workspace pill: open a folder, the sample, or the
+    /// last workspace.
+    fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let group = palette::WORKSPACE_GROUP;
+        let mut entries = vec![
+            palette::PaletteEntry::ui(
+                "Open Workspace…",
+                PaletteCommand::Ui(UiCommand::OpenWorkspace),
+            )
+            .group(group)
+            .bound_to(&OpenWorkspace, window),
+            palette::PaletteEntry::ui(
+                "Open Sample Workspace",
+                PaletteCommand::Ui(UiCommand::OpenSampleWorkspace),
+            )
+            .group(group),
+        ];
+        let open = self.workspace.as_ref().map(|w| PathBuf::from(&w.root));
+        if let Some(last) = config::last_workspace().filter(|l| Some(l) != open.as_ref()) {
+            entries.push(
+                palette::PaletteEntry::ui(
+                    format!("Reopen {}", shown_path(&last)),
+                    PaletteCommand::OpenWorkspaceAt(last.display().to_string()),
+                )
+                .group("Recent"),
+            );
+        }
+        self.open_picker(entries, window, cx);
+    }
+
+    /// The top bar's environment pill: the environments, then the editor.
+    fn open_environment_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(summary) = self.workspace.as_ref() else {
+            return;
+        };
+        let current = self.selected_env(cx);
+        let mut entries: Vec<palette::PaletteEntry> = summary
+            .environments
+            .iter()
+            .map(|e| {
+                let mut entry = palette::PaletteEntry::ui(
+                    e.name.clone(),
+                    PaletteCommand::Environment(e.key.clone()),
+                )
+                .group(palette::ENVIRONMENT_GROUP);
+                entry.detail = e.key.clone();
+                if current.as_deref() == Some(e.key.as_str()) {
+                    entry = entry.shortcut("current");
+                }
+                entry
+            })
+            .collect();
+        entries.push(
+            palette::PaletteEntry::ui(
+                "Edit Environments…",
+                PaletteCommand::Ui(UiCommand::EditEnvironments),
+            )
+            .group(windlass_ui::palette::COMMANDS_GROUP),
+        );
+        self.open_picker(entries, window, cx);
+    }
+
+    /// Opens the palette over `entries` and runs the one chosen.
+    fn open_picker(
+        &mut self,
+        entries: Vec<palette::PaletteEntry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let palette = cx.new(|cx| Palette::new(entries, window, cx));
         cx.subscribe_in(
             &palette,
             window,
             |this, _, PaletteChosen(entry), window, cx| {
                 ui::close_dialog(window, cx);
-                match &entry.command {
-                    PaletteCommand::Registry(id) if id == "request.send" => this.send(window, cx),
-                    PaletteCommand::Registry(id) if id == "request.to_curl" => {
-                        this.copy_as_curl(window, cx)
-                    }
-                    PaletteCommand::Registry(id) => this.invoke_from_context(id, window, cx),
-                    PaletteCommand::Ui(UiCommand::ToggleSidebar) => {
-                        this.toggle_sidebar(&ToggleSidebar, window, cx)
-                    }
-                    PaletteCommand::Ui(UiCommand::FocusUrl) => {
-                        this.focus_url(&FocusUrl, window, cx)
-                    }
-                    PaletteCommand::Ui(UiCommand::OpenWorkspace) => {
-                        this.prompt_workspace(&OpenWorkspace, window, cx)
-                    }
-                    PaletteCommand::Ui(UiCommand::ToggleAgentPanel) => {
-                        this.toggle_agent_panel(&ToggleAgentPanel, window, cx)
-                    }
-                    PaletteCommand::Ui(UiCommand::SetApiKey) => {
-                        this.set_api_key(&SetApiKey, window, cx)
-                    }
-                    PaletteCommand::Ui(UiCommand::ImportCurlFromClipboard) => {
-                        this.import_curl_from_clipboard(window, cx)
-                    }
-                    PaletteCommand::Ui(UiCommand::OpenSettings) => {
-                        crate::settings::open(this.api.clone(), cx)
-                    }
-                    PaletteCommand::Ui(UiCommand::EditEnvironments) => {
-                        this.edit_environments(&EditEnvironments, window, cx)
-                    }
-                }
+                this.run_command(entry.command.clone(), window, cx);
             },
         )
         .detach();
         let focus = palette.read(cx).state().read(cx).focus_handle(cx);
         ui::open_view_dialog(palette.into(), focus, window, cx);
+    }
+
+    fn run_command(
+        &mut self,
+        command: PaletteCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            PaletteCommand::Registry(id) if id == "request.send" => self.send(window, cx),
+            PaletteCommand::Registry(id) if id == "request.to_curl" => {
+                self.copy_as_curl(window, cx)
+            }
+            PaletteCommand::Registry(id) => self.invoke_from_context(&id, window, cx),
+            PaletteCommand::Environment(key) => self.pick_environment(key, window, cx),
+            PaletteCommand::OpenWorkspaceAt(path) => {
+                self.open_workspace(PathBuf::from(path), window, cx)
+            }
+            PaletteCommand::Ui(command) => match command {
+                UiCommand::ToggleSidebar => self.toggle_sidebar(&ToggleSidebar, window, cx),
+                UiCommand::FocusUrl => self.focus_url(&FocusUrl, window, cx),
+                UiCommand::OpenWorkspace => self.prompt_workspace(&OpenWorkspace, window, cx),
+                UiCommand::OpenSampleWorkspace => self.open_demo_workspace(window, cx),
+                UiCommand::ToggleAgentPanel => {
+                    self.toggle_agent_panel(&ToggleAgentPanel, window, cx)
+                }
+                UiCommand::SetApiKey => self.set_api_key(&SetApiKey, window, cx),
+                UiCommand::ImportCurlFromClipboard => self.import_curl_from_clipboard(window, cx),
+                UiCommand::OpenSettings => crate::settings::open(self.api.clone(), cx),
+                UiCommand::EditEnvironments => {
+                    self.edit_environments(&EditEnvironments, window, cx)
+                }
+                UiCommand::FindInResponse => self
+                    .response_viewer
+                    .update(cx, |v, cx| v.open_search(window, cx)),
+            },
+        }
     }
 
     fn prompt_workspace(&mut self, _: &OpenWorkspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -1402,144 +1525,193 @@ impl DispatcherApp {
 
     // ---- Rendering -------------------------------------------------------
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let has_envs = self
-            .workspace
-            .as_ref()
-            .is_some_and(|w| !w.environments.is_empty());
-        ui::h_flex()
-            .h(px(40.))
-            .px_2()
-            .gap_2()
-            .flex_none()
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.title_bar)
-            .child(
-                Button::new("open-workspace")
+    /// The environment the top bar shows: its display name and whether
+    /// the workspace has any.
+    fn env_label(&self, cx: &App) -> Option<String> {
+        let summary = self.workspace.as_ref()?;
+        if summary.environments.is_empty() {
+            return Some("No environment".to_owned());
+        }
+        let key = self.selected_env(cx)?;
+        Some(
+            summary
+                .environments
+                .iter()
+                .find(|e| e.key == key)
+                .map_or(key, |e| e.name.clone()),
+        )
+    }
+
+    fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
+        let pending = self.approvals.read(cx).count();
+        let mut bar = TopBar::new("dispatcher").integrated(true);
+        let (name, tooltip) = match &self.workspace {
+            Some(w) => (w.name.clone(), shown_path(std::path::Path::new(&w.root))),
+            None => (
+                "No workspace".to_owned(),
+                "Open a workspace (⌘O)".to_owned(),
+            ),
+        };
+        bar = bar.pill(
+            ContextPill::new("workspace-pill", name)
+                .tooltip(tooltip)
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.open_workspace_picker(window, cx)),
+                ),
+        );
+        if let Some(env) = self.env_label(cx) {
+            let has_envs = self
+                .workspace
+                .as_ref()
+                .is_some_and(|w| !w.environments.is_empty());
+            bar = bar.separator().pill(
+                ContextPill::new("environment-pill", env)
+                    .tooltip("Environment: variables and secrets for sends")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if has_envs {
+                            this.open_environment_picker(window, cx);
+                        } else {
+                            this.edit_environments(&EditEnvironments, window, cx);
+                        }
+                    })),
+            );
+        }
+        if agent_shown(cx) {
+            bar = bar.end_child(
+                Button::new("agent-toggle")
                     .ghost()
                     .small()
-                    .icon(IconName::FolderOpen)
-                    .label("Open Workspace…")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenWorkspace), cx)),
-            )
-            .child(div().flex_1())
-            .when(has_envs, |row| {
-                row.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child("Environment"),
-                )
-                .child(div().w(px(140.)).child(Select::new(&self.env).small()))
-            })
-            .when(!has_envs && self.workspace.is_some(), |row| {
-                row.child(
-                    Button::new("edit-environments")
-                        .ghost()
-                        .small()
-                        .label("Environments…")
-                        .tooltip("Create and edit environments")
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(EditEnvironments), cx)
-                        }),
-                )
-            })
-            .child(
-                Button::new("palette")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Search)
-                    .tooltip("Command palette (⌘K)")
+                    .icon(IconName::Bot)
+                    .selected(self.agent_visible)
+                    .tooltip("Agent (⌘I)")
                     .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(OpenCommandPalette), cx)
+                        window.dispatch_action(Box::new(ToggleAgentPanel), cx)
                     }),
-            )
-            .when(agent_shown(cx), |row| {
-                row.child(
-                    Button::new("agent-toggle")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Bot)
-                        .selected(self.agent_visible)
-                        .tooltip("Agent (⌘I)")
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(ToggleAgentPanel), cx)
-                        }),
-                )
-            })
-            .child(
-                Button::new("settings")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Settings)
-                    .tooltip("Settings (⌘,)")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
-            )
+            );
+        }
+        bar.on_search(cx.listener(|this, _, window, cx| {
+            this.open_command_palette(&OpenCommandPalette, window, cx)
+        }))
+        .approvals(pending, |_, window, cx| {
+            window.dispatch_action(Box::new(FocusApprovals), cx)
+        })
+        .on_settings(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
     }
 
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pending = self.approvals.read(cx).count();
-        let theme = cx.theme();
         let note = SharedString::from(self.api.note());
-        let root = self
-            .workspace
-            .as_ref()
-            .map(|w| w.root.clone())
-            .unwrap_or_else(|| "No workspace".into());
+        let pending = self.approvals.read(cx).count();
         let badge = status::approvals_badge(
             pending,
             |_, window, cx| window.dispatch_action(Box::new(FocusApprovals), cx),
             cx,
         );
+        let place = self.workspace.as_ref().map(|w| {
+            let full = SharedString::from(w.root.clone());
+            let mut text = shown_path(std::path::Path::new(&w.root));
+            if let Some(env) = self.selected_env(cx) {
+                text.push_str(&format!(" · {env}"));
+            }
+            div()
+                .id("status-workspace")
+                .min_w_0()
+                .truncate()
+                .text_color(theme::TEXT_3)
+                .child(text)
+                .tooltip(move |window, cx| ui::text_tooltip(full.clone(), window, cx))
+        });
         status::bar(cx)
             .child(status::backend_indicator(self.api.mode(), note, cx))
             .children(self.browser.map(|browser| {
                 let tooltip = SharedString::from(browser.tooltip());
                 let dot = if browser.capturing {
-                    theme.danger
+                    theme::DANGER
                 } else if browser.active() {
-                    theme.success
+                    theme::SUCCESS
                 } else {
-                    theme.muted_foreground
+                    theme::TEXT_3
                 };
                 ui::h_flex()
                     .id("browser-status")
-                    .gap_1()
-                    .child(status::lamp(dot))
+                    .gap(theme::SPACE_6)
+                    .child(status::lamp(dot.hsla()))
                     .child(browser.label())
                     .tooltip(move |window, cx| ui::text_tooltip(tooltip.clone(), window, cx))
             }))
-            .child(div().flex_1().truncate().child(root))
+            .children(place)
+            .child(div().flex_1())
             .children(badge)
     }
 
     fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         ui::v_flex()
-            .flex_1()
+            .size_full()
             .items_center()
             .justify_center()
-            .gap_3()
-            .child(div().text_lg().child("No workspace open"))
+            .gap(theme::SPACE_16)
+            .p(theme::SPACE_24)
             .child(
                 div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("Open a directory containing a dispatcher.toml, or try the sample workspace for the public demo API."),
+                    .size(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::RADIUS)
+                    .border_1()
+                    .border_color(theme::HAIRLINE)
+                    .bg(theme::SURFACE)
+                    .child(
+                        ui::Icon::new(IconName::FolderOpen)
+                            .size(px(18.))
+                            .text_color(theme::TEXT_3),
+                    ),
             )
             .child(
-                Button::new("empty-open")
-                    .primary()
-                    .label("Open Workspace…")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenWorkspace), cx)),
+                ui::v_flex()
+                    .items_center()
+                    .gap(theme::SPACE_6)
+                    .max_w(px(420.))
+                    .child(div().text_title().child("No workspace open"))
+                    .child(
+                        div()
+                            .text_center()
+                            .text_color(theme::TEXT_2)
+                            .child("Open a folder with a dispatcher.toml, or try the sample workspace for the public demo API."),
+                    ),
             )
             .child(
-                Button::new("empty-demo")
-                    .label("Open Sample Workspace")
-                    .tooltip("Creates ~/dispatcher-demo (dispatch init --example) and opens it")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_demo_workspace(window, cx))),
+                ui::h_flex()
+                    .gap(theme::SPACE_8)
+                    .child(
+                        primary_button("empty-open", "Open workspace…")
+                            .child(windlass_ui::chip::kbd_on_accent("⌘O"))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(OpenWorkspace), cx)
+                            }),
+                    )
+                    .child(
+                        secondary_button("empty-demo", "Open sample workspace")
+                            .h(px(30.))
+                            .tooltip(|window, cx| {
+                                ui::text_tooltip(
+                                    "Creates ~/dispatcher-demo (dispatch init --example) and opens it"
+                                        .into(),
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_demo_workspace(window, cx)
+                            })),
+                    ),
+            )
+            .child(
+                ui::h_flex()
+                    .gap(theme::SPACE_6)
+                    .text_caption()
+                    .text_color(theme::TEXT_3)
+                    .child(kbd("⌘K"))
+                    .child("search every action"),
             )
     }
 }
@@ -1550,18 +1722,6 @@ fn first_request(nodes: &[TreeNode]) -> Option<&RequestId> {
         TreeNode::Request { id, .. } => Some(id),
         TreeNode::Folder { children, .. } => first_request(children),
     })
-}
-
-/// A short, single-line rendering of an action output for a notification.
-fn summarize(output: &Value) -> String {
-    const MAX: usize = 160;
-    let text = output.to_string();
-    if text.chars().count() > MAX {
-        let cut: String = text.chars().take(MAX).collect();
-        format!("{cut}…")
-    } else {
-        text
-    }
 }
 
 impl Focusable for DispatcherApp {
@@ -1608,9 +1768,8 @@ impl Render for DispatcherApp {
                         .child(self.agent_panel.clone()),
                 ),
         );
-        let toolbar = self.render_toolbar(cx).into_any_element();
+        let top_bar = self.render_top_bar(cx).into_any_element();
         let status_bar = self.render_status_bar(cx).into_any_element();
-        let theme = cx.theme();
         ui::v_flex()
             .id("dispatcher-app")
             .key_context(APP_CONTEXT)
@@ -1627,20 +1786,18 @@ impl Render for DispatcherApp {
             .on_action(cx.listener(Self::edit_environments))
             .relative()
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_family(theme.font_family.clone())
-            .child(toolbar)
+            .bg(theme::BG)
+            .text_color(theme::TEXT)
+            .font_family(theme::FONT_FAMILY)
+            .text_body()
+            .child(top_bar)
             .child(body)
             .child(status_bar)
             // Non-modal: the rest of the window stays usable.
-            .child(
-                div()
-                    .absolute()
-                    .right(px(16.))
-                    .bottom(px(36.))
-                    .child(self.approvals.clone()),
-            )
+            .child(windlass_ui::approvals::dock(
+                self.approvals.clone(),
+                DockCorner::BottomLeft,
+            ))
     }
 }
 
