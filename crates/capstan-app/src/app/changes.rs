@@ -437,13 +437,15 @@ impl CapstanApp {
     }
 
     /// `{context, namespace, manifest}`; objects without a namespace go
-    /// to the one shown (or `default`, every namespace being shown).
-    fn apply_input(&self, manifest: &str) -> Option<Value> {
-        let mut input = json!({ "context": self.context.clone()?, "manifest": manifest });
-        if let Some(ns) = &self.namespace {
-            input["namespace"] = json!(ns);
-        }
-        Some(input)
+    /// to the one the page names ([`Self::apply_namespace`]: the one shown,
+    /// else the context's, else `default`).
+    pub(crate) fn apply_input(&self, manifest: &str) -> Option<Value> {
+        let (namespace, _) = self.apply_namespace();
+        Some(json!({
+            "context": self.context.clone()?,
+            "namespace": namespace,
+            "manifest": manifest,
+        }))
     }
 
     /// The server-side dry run of the pasted manifest (`resource.apply`

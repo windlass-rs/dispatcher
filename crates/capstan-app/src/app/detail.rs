@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use capstan_core::{
-    actions::{GetOutput, LogOutput, RevealOutput},
+    actions::{GetOutput, LogOutput, RevealOutput, TableOutput},
     pod_actions::ExecOutput,
 };
 use gpui::{Context, Window};
@@ -84,11 +84,45 @@ impl CapstanApp {
                         this.detail.container = None;
                     }
                     this.detail.object = out.object;
+                    this.load_pods(cx);
                 }
                 if this.tab == Tab::Logs {
                     this.load_logs(cx);
                 }
                 cx.notify();
+            })
+            .ok();
+        });
+        self.push(task);
+    }
+
+    /// The pods a picked workload or Service runs on, by its selector.
+    fn load_pods(&mut self, cx: &mut Context<Self>) {
+        let Some((mut input, picked)) = self.on_picked() else {
+            return;
+        };
+        let Some(selector) = self
+            .detail
+            .object
+            .as_ref()
+            .and_then(|o| model::pod_selector(picked.kind.kind, o))
+        else {
+            return;
+        };
+        input["kind"] = json!("pods");
+        input["selector"] = json!(selector);
+        input["limit"] = json!(50);
+        let seq = self.detail.seq;
+        let call = self.api.call::<TableOutput>("resource.list", input);
+        let task = cx.spawn(async move |this, cx| {
+            let Ok(pods) = call.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if this.detail.seq == seq {
+                    this.detail.pods = Some(pods);
+                    cx.notify();
+                }
             })
             .ok();
         });

@@ -3,11 +3,18 @@
 //! action starts with, inferred from what the window shows (the context,
 //! the namespace, the selected object).
 
+use gpui::Window;
 use serde_json::{Map, Value, json};
 use windlass_core::action::ActionSpec;
 use windlass_ui::palette::{Inferred, PaletteEntry};
 
-use crate::model::{self, Picked};
+use crate::{
+    actions::{
+        APP_CONTEXT, OpenSettings, PickContext, PickNamespace, Refresh, ShowApply, ShowForwards,
+        ShowResources,
+    },
+    model::{self, Picked},
+};
 
 /// What a palette row does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,9 +27,9 @@ pub enum Command {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiCommand {
     PickContext,
+    PickNamespace,
     Refresh,
     ToggleAutoRefresh,
-    Resources,
     Apply,
     Forwards,
     /// Shows a kind in the browser (an index into [`model::KINDS`]).
@@ -31,34 +38,62 @@ pub enum UiCommand {
     Settings,
 }
 
-const UI: &[(&str, UiCommand)] = &[
-    ("Switch Context…", UiCommand::PickContext),
-    ("Refresh", UiCommand::Refresh),
-    ("Toggle Auto-Refresh", UiCommand::ToggleAutoRefresh),
-    ("Show Resources", UiCommand::Resources),
-    ("Apply a Manifest…", UiCommand::Apply),
-    ("Show Port Forwards", UiCommand::Forwards),
-    ("Focus Approvals", UiCommand::FocusApprovals),
-    ("Settings…", UiCommand::Settings),
-];
+/// Shows the keys bound to `action` in the main window's key context.
+trait Keys: Sized {
+    fn keys(self, action: &dyn gpui::Action, window: &Window) -> Self;
+}
 
-/// The UI commands first (with one "Show <kind>" per kind), then every
-/// action.
-pub fn entries(specs: &[ActionSpec]) -> Vec<PaletteEntry<Command>> {
-    UI.iter()
-        .map(|(title, command)| PaletteEntry::ui(*title, Command::Ui(*command)))
-        .chain(model::KINDS.iter().enumerate().map(|(ix, kind)| {
-            PaletteEntry::ui(
-                format!("Show {}", kind.label),
-                Command::Ui(UiCommand::Kind(ix)),
-            )
-        }))
-        .chain(
-            specs
-                .iter()
-                .map(|spec| PaletteEntry::action(spec, Command::Action(spec.id.to_string()))),
-        )
-        .collect()
+impl Keys for PaletteEntry<Command> {
+    fn keys(self, action: &dyn gpui::Action, window: &Window) -> Self {
+        match windlass_ui::ui::binding_label(action, Some(APP_CONTEXT), window) {
+            Some(keys) => self.shortcut(keys),
+            None => self,
+        }
+    }
+}
+
+/// The palette's headings.
+pub const NAVIGATION: &str = "Navigation";
+pub const CONTEXT: &str = "Context";
+
+/// Navigation (every kind, the apply page, the forwards), the context and
+/// namespace pickers, the window's commands, then every action; each with
+/// its key binding in `window`, when it has one.
+pub fn entries(specs: &[ActionSpec], window: &Window) -> Vec<PaletteEntry<Command>> {
+    let ui = |title: &str, command: UiCommand| PaletteEntry::ui(title, Command::Ui(command));
+    let nav = |title: String, command: UiCommand| ui(&title, command).group(NAVIGATION);
+    let mut out: Vec<PaletteEntry<Command>> = model::KINDS
+        .iter()
+        .enumerate()
+        .map(|(ix, kind)| {
+            let entry = nav(format!("Show {}", kind.label), UiCommand::Kind(ix));
+            if ix == 0 {
+                entry.keys(&ShowResources, window)
+            } else {
+                entry
+            }
+        })
+        .collect();
+    out.extend([
+        nav("Apply a manifest…".into(), UiCommand::Apply).keys(&ShowApply, window),
+        nav("Show port forwards".into(), UiCommand::Forwards).keys(&ShowForwards, window),
+        ui("Switch context…", UiCommand::PickContext)
+            .group(CONTEXT)
+            .keys(&PickContext, window),
+        ui("Switch namespace…", UiCommand::PickNamespace)
+            .group(CONTEXT)
+            .keys(&PickNamespace, window),
+        ui("Refresh", UiCommand::Refresh).keys(&Refresh, window),
+        ui("Turn auto-refresh on or off", UiCommand::ToggleAutoRefresh),
+        ui("Focus approvals", UiCommand::FocusApprovals),
+        ui("Settings…", UiCommand::Settings).keys(&OpenSettings, window),
+    ]);
+    out.extend(
+        specs
+            .iter()
+            .map(|spec| PaletteEntry::action(spec, Command::Action(spec.id.to_string()))),
+    );
+    out
 }
 
 /// What the window knows that an action's input may take.
