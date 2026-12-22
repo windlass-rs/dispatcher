@@ -1,10 +1,11 @@
 //! The data grid widget: gpui-component's virtualized `DataTable` over a
 //! [`GridData`]. Cells are selectable (a click selects a cell, the row
 //! header a row); [`selection`] reads what is selected for a copy.
+//! Numbers are right-aligned, nulls dim and italic.
 
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::table::{Column, DataTable, TableDelegate, TableSelection, TableState};
 use serde_json::Value;
@@ -12,7 +13,7 @@ use serde_json::Value;
 use crate::{
     grid::{GridData, GridSelection, cell_text},
     theme,
-    ui::{ActiveTheme as _, v_flex},
+    ui::v_flex,
 };
 
 /// Longest text a cell draws; the copy has it whole.
@@ -114,6 +115,20 @@ fn column_width(data: &GridData, col: usize) -> f32 {
     width
 }
 
+/// Whether column `col` holds numbers (the sampled non-null cells are all
+/// numbers): its header lines up with its right-aligned cells.
+fn numeric_column(data: &GridData, col: usize) -> bool {
+    let mut any = false;
+    for row in data.rows.iter().take(50) {
+        match row.get(col) {
+            Some(Value::Number(_)) => any = true,
+            Some(Value::Null) | None => {}
+            Some(_) => return false,
+        }
+    }
+    any
+}
+
 impl TableDelegate for GridDelegate {
     fn columns_count(&self, _: &App) -> usize {
         self.data.columns.len()
@@ -139,12 +154,14 @@ impl TableDelegate for GridDelegate {
         &mut self,
         col_ix: usize,
         _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
+        _cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let column = self.data.columns.get(col_ix).cloned().unwrap_or_default();
+        let numeric = numeric_column(&self.data, col_ix);
         // Column names keep their case (they are the data's own).
         v_flex()
             .w_full()
+            .when(numeric, |el| el.items_end())
             .font_family(theme::MONO_FONT_FAMILY)
             .text_size(theme::TEXT_CAPTION)
             .child(
@@ -153,12 +170,11 @@ impl TableDelegate for GridDelegate {
                     .text_color(theme::TEXT_2)
                     .child(column.name),
             )
-            .children(column.detail.map(|detail| {
-                div()
-                    .truncate()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(detail)
-            }))
+            .children(
+                column
+                    .detail
+                    .map(|detail| div().truncate().text_color(theme::TEXT_3).child(detail)),
+            )
     }
 
     fn render_td(
@@ -166,10 +182,12 @@ impl TableDelegate for GridDelegate {
         row_ix: usize,
         col_ix: usize,
         _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
+        _cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let value = self.data.value(row_ix, col_ix);
         let null = value.is_null();
+        // A NULL in a column of numbers lines up with them too.
+        let number = value.is_number() || (null && numeric_column(&self.data, col_ix));
         let mut text = cell_text(value);
         if text.chars().count() > CELL_CHARS {
             text = text.chars().take(CELL_CHARS).collect::<String>() + "…";
@@ -182,8 +200,11 @@ impl TableDelegate for GridDelegate {
             .font_family(theme::MONO_FONT_FAMILY)
             .text_size(theme::TEXT_MONO)
             .child(text);
+        // Numbers line up on their last digit; NULL reads as absent, not
+        // as a value.
+        let cell = if number { cell.text_right() } else { cell };
         if null {
-            cell.text_color(cx.theme().muted_foreground)
+            cell.italic().text_color(theme::TEXT_3)
         } else {
             cell
         }
