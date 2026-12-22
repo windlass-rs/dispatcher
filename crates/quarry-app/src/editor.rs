@@ -120,11 +120,9 @@ impl Render for SqlEditor {
                 .gap(theme::SPACE_8)
                 .min_w_0()
                 .child(
-                    div()
+                    ui::truncated("connection-name", c.name.clone())
                         .text_emphasis()
-                        .text_color(theme::TEXT)
-                        .truncate()
-                        .child(c.name.clone()),
+                        .text_color(theme::TEXT),
                 )
                 .child(caption(c.engine.as_str()))
                 .when(c.prod, |el| el.child(prod_chip())),
