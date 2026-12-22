@@ -2394,7 +2394,8 @@ unchanged; anything else is an environment's `[network]` table, and
       Geist). `ui::truncated` is a one-line label cut with an ellipsis
       that shows the whole text in a tooltip while it is cut (measured at
       layout, so a label that fits has none): table cells, nav items and
-      the settings nav use it, and so do apps' tree rows.
+      the settings nav use it; apps use it for their own list and tree
+      labels.
     - `examples/gallery.rs` (`cargo run -p windlass-ui --example gallery`)
       shows them all in an app-shaped window with fake data.
   - Stayed in the app: requests, responses, environments, the sidebar, the
