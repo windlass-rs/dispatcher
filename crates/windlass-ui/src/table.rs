@@ -467,6 +467,23 @@ impl TableState {
         cx.notify();
     }
 
+    /// Replaces the columns (a list whose columns change with what it
+    /// shows) and the rows with them. The sort is kept while its column
+    /// still has the same title, else dropped; the filter and the selection
+    /// are kept as [`set_rows`](Self::set_rows) keeps them.
+    pub fn set_columns(&mut self, columns: Vec<Column>, rows: Vec<Row>, cx: &mut Context<Self>) {
+        let same = |col: usize| {
+            self.columns.get(col).map(Column::title) == columns.get(col).map(Column::title)
+        };
+        if let Some((col, _)) = self.sort
+            && !same(col)
+        {
+            self.sort = None;
+        }
+        self.columns = columns;
+        self.set_rows(rows, cx);
+    }
+
     /// Shows the loading state in place of the rows.
     pub fn set_loading(&mut self, loading: LoadingState, cx: &mut Context<Self>) {
         self.status = Status::Loading(loading);
@@ -610,6 +627,9 @@ impl TableState {
             .flex_none()
             .w_full()
             .h(theme::HEADER_ROW_H)
+            // A table wider than its pane: the header is cut where the
+            // rows are, not drawn over what's beside it.
+            .overflow_hidden()
             .px(theme::SPACE_4)
             .border_t_1()
             .border_b_1()

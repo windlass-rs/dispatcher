@@ -12,6 +12,8 @@ actions!(
     [
         /// Opens the context picker.
         PickContext,
+        /// Opens the namespace picker.
+        PickNamespace,
         /// Re-reads the table (and the object shown).
         Refresh,
         /// Turns the table's auto-refresh on or off.
@@ -23,6 +25,8 @@ actions!(
         /// Shows the port forwards.
         ShowForwards,
         OpenCommandPalette,
+        /// Closes the inspector (the picked object or forward).
+        CloseInspector,
         /// Focuses the oldest approval card.
         FocusApprovals,
         OpenSettings,
@@ -52,7 +56,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(primary!("enter"), AllowOnce, card),
         KeyBinding::new(primary!("backspace"), DenyApproval, card),
         KeyBinding::new(primary!("shift-k"), PickContext, ctx),
+        KeyBinding::new(primary!("shift-n"), PickNamespace, ctx),
         KeyBinding::new(primary!("r"), Refresh, ctx),
+        KeyBinding::new("escape", CloseInspector, ctx),
         KeyBinding::new(primary!("1"), ShowResources, ctx),
         KeyBinding::new(primary!("2"), ShowApply, ctx),
         KeyBinding::new(primary!("3"), ShowForwards, ctx),
