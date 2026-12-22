@@ -183,16 +183,15 @@ impl Harness<'_> {
         self.wait(|app| app.table.as_ref().is_some_and(|t| t.kind == kind) && !app.table_loading);
     }
 
-    /// Selects the row named `name` in the grid (as a click does) and waits
-    /// for the object's detail.
+    /// Picks the row named `name` (as a click on it does) and waits for
+    /// the object's detail.
     fn pick(&mut self, name: &str) {
         let row = self.read(|app, _| {
             let table = app.table.as_ref().unwrap();
             let col = table.columns.iter().position(|c| c == "NAME").unwrap();
             table.rows.iter().position(|r| r[col] == name).unwrap()
         });
-        let grid = self.read(|app, _| app.grid.clone());
-        self.cx.update(|_, cx| ui::grid::select_row(&grid, row, cx));
+        self.app.update(self.cx, |app, cx| app.pick_row(row, cx));
         self.wait(|app| {
             app.picked.as_ref().is_some_and(|p| p.name == name)
                 && !app.detail.loading
@@ -200,16 +199,32 @@ impl Harness<'_> {
         });
     }
 
-    fn grid_names(&mut self) -> Vec<String> {
-        self.read(|app, cx| {
-            let data = ui::grid::data(&app.grid, cx);
-            let col = data.columns.iter().position(|c| c.name == "NAME").unwrap();
-            data.rows
-                .iter()
-                .map(|r| r[col].as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
+    /// The list's `title` column, as drawn (in the rows' order).
+    fn column(&mut self, title: &str) -> Vec<String> {
+        let title = title.to_owned();
+        self.read(move |app, cx| list_column(app, cx, &title))
     }
+
+    fn grid_names(&mut self) -> Vec<String> {
+        self.column("Name")
+    }
+}
+
+fn list_column(app: &CapstanApp, cx: &App, title: &str) -> Vec<String> {
+    let list = app.objects.read(cx);
+    let col = list
+        .columns()
+        .iter()
+        .position(|c| c.title() == title)
+        .unwrap();
+    list.rows()
+        .iter()
+        .map(|r| {
+            r.cell(col)
+                .map(|c| c.text().to_string())
+                .unwrap_or_default()
+        })
+        .collect()
 }
 
 #[gpui::test]
@@ -262,16 +277,19 @@ fn listing_pods_renders_rows(cx: &mut TestAppContext) {
     assert_eq!(h.read(|app, _| app.kind().kind), "Pod");
     assert_eq!(h.grid_names(), ["api-2-a", "web-1"]);
     let columns = h.read(|app, cx| {
-        ui::grid::data(&app.grid, cx)
-            .columns
-            .into_iter()
-            .map(|c| c.name)
+        app.objects
+            .read(cx)
+            .columns()
+            .iter()
+            .map(|c| c.title().to_string())
             .collect::<Vec<_>>()
     });
     assert_eq!(
         columns,
-        ["NAME", "READY", "STATUS", "RESTARTS", "AGE", "NODE"]
+        ["Name", "Ready", "Status", "Restarts", "Age", "Node"]
     );
+    // The nav counts the other kinds.
+    h.wait(|app| app.counts.get("Deployment") == Some(&1) && app.counts.get("Secret") == Some(&1));
     // Every namespace adds the NAMESPACE column.
     h.cx.update(|window, cx| {
         h.app
@@ -326,13 +344,7 @@ fn scale_by_the_user_runs_and_the_table_updates(cx: &mut TestAppContext) {
     let mut h = open(cx);
     h.show_kind("Deployment");
     assert_eq!(h.grid_names(), ["api"]);
-    let ready = |h: &mut Harness<'_>| {
-        h.read(|app, cx| {
-            let data = ui::grid::data(&app.grid, cx);
-            data.text(0, 1)
-        })
-    };
-    assert_eq!(ready(&mut h), "3/3");
+    assert_eq!(h.column("Ready"), ["3/3"]);
     h.pick("api");
     assert_eq!(
         h.read(|app, _| app.detail.object.as_ref().map(model::replicas)),
@@ -352,9 +364,7 @@ fn scale_by_the_user_runs_and_the_table_updates(cx: &mut TestAppContext) {
     assert_eq!(live["spec"]["replicas"], json!(5));
     let app = h.app.clone();
     wait_until(h.cx, |cx| {
-        app.read_with(cx, |app, cx| {
-            ui::grid::data(&app.grid, cx).text(0, 1) == "3/5"
-        })
+        app.read_with(cx, |app, cx| list_column(app, cx, "Ready") == ["3/5"])
     });
     // The user's own change asked nothing, and the row stays selected.
     assert_eq!(h.read(|app, cx| app.approvals.read(cx).count()), 0);
@@ -507,4 +517,35 @@ fn a_forward_appears_in_the_list_and_stops(cx: &mut TestAppContext) {
         notices.contains(&format!("Stopped {}", forward.url)),
         "{notices:?}"
     );
+}
+
+#[gpui::test]
+fn escape_closes_the_palette(cx: &mut TestAppContext) {
+    use crate::ui::WindowExt as _;
+
+    let h = open(cx);
+    h.cx.update(|window, cx| {
+        h.app.update(cx, |app, cx| {
+            app.open_command_palette(&OpenCommandPalette, window, cx);
+        });
+    });
+    h.cx.run_until_parked();
+    assert!(h.cx.update(|window, cx| window.has_active_dialog(cx)));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(
+        !h.cx.update(|window, cx| window.has_active_dialog(cx)),
+        "Escape left the palette open"
+    );
+}
+
+#[gpui::test]
+fn the_palette_groups_entries_and_shows_their_keys(cx: &mut TestAppContext) {
+    let h = open(cx);
+    let entries = h.cx.update(|window, _| commands::entries(&[], window));
+    let find = |title: &str| entries.iter().find(|e| e.title == title).unwrap();
+    assert_eq!(find("Show Deployments").group, commands::NAVIGATION);
+    assert_eq!(find("Switch namespace…").group, commands::CONTEXT);
+    assert!(find("Refresh").shortcut.is_some());
+    assert!(find("Switch context…").shortcut.is_some());
 }

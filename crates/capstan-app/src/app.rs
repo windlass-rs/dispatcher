@@ -1,7 +1,10 @@
-//! The main window: the header (the context, always shown, and the
-//! namespace), the kinds on the left, the resource table over the selected
-//! object's detail (YAML, events, logs, exec), the apply panel, the port
-//! forwards, the status bar and the approval cards. `CapstanApp` holds the
+//! The main window, laid out as every Windlass app: the top bar (the
+//! context pill, always shown, red on prod; the namespace pill; the search
+//! field that opens the palette; the approvals pill), the kinds on the
+//! left with their counts, a page (a resource list, the apply page, the
+//! port forwards) with the selected object's inspector on the right
+//! (overview, YAML, events, logs, exec), the status bar and the approval
+//! cards docked bottom left. `CapstanApp` holds the
 //! backend handle ([`Api`]) and listens to its events, so an approval an
 //! agent raises in the daemon shows up here at once.
 //!
@@ -11,14 +14,20 @@
 //! palette. The window never talks to a cluster itself.
 //!
 //! The rest of the window's behavior is in `app/`: the object's detail
-//! (`detail.rs`), the changes it makes (`changes.rs`) and the drawing
-//! (`render.rs`).
+//! (`detail.rs`), the changes it makes (`changes.rs`) and the drawing: the
+//! shell and pickers (`render.rs`), the inspector (`inspector.rs`), the
+//! apply and forwards pages (`pages.rs`).
 
 mod changes;
 mod detail;
+mod inspector;
+mod pages;
 mod render;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use capstan_core::{
     Event,
@@ -29,34 +38,35 @@ use capstan_core::{
 use futures::StreamExt as _;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, QuitMode, SharedString,
-    Task, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowOptions, px, size,
+    Task, TaskExt as _, Window, WindowBounds, WindowOptions, px, size,
 };
 use serde_json::{Value, json};
 use windlass_core::action::{ActionError, ActionSpec, SideEffect};
 use windlass_ui::{
     approvals::{ApprovalEvent, ApprovalStack},
-    grid::{GridData, GridSelection},
-    palette::{Palette, PaletteChosen, skeleton},
+    empty::{EmptyState, ErrorState, LoadingState},
+    palette::{Palette, PaletteChosen, PaletteEntry, skeleton},
+    table::{Column, Row, SortDir, TableEvent, TableState},
 };
 
 use crate::{
     actions::{
-        self, FocusApprovals, OpenCommandPalette, OpenSettings, PickContext, Quit, Refresh,
-        ShowApply, ShowForwards, ShowResources, ToggleAutoRefresh,
+        self, FocusApprovals, OpenCommandPalette, OpenSettings, PickContext, PickNamespace, Quit,
+        Refresh, ShowApply, ShowForwards, ShowResources, ToggleAutoRefresh,
     },
     api::{Api, Target},
     config::{self, AppConfig},
     model::{self, KINDS, Picked},
     palette::{self as commands, Command, InputContext, UiCommand},
-    settings::{CapstanSettings, CapstanSettingsEvent, SettingsEvent},
-    ui::{
-        self, EditorState, InputEvent, InputState, NoticeKind, SelectEvent, SelectState,
-        grid::GridState,
-    },
+    settings::{self as capstan_settings, SettingsEvent},
+    ui::{self, EditorState, IconName, InputEvent, InputState, NoticeKind},
 };
 
-/// The namespace select's first item.
+/// The namespace picker's first entry.
 const ALL_NAMESPACES: &str = "All namespaces";
+
+/// The most objects a list (and a count) reads.
+const LIST_LIMIT: u32 = 2000;
 
 /// How often a followed log is re-read.
 const FOLLOW_EVERY: Duration = Duration::from_secs(2);
@@ -101,15 +111,11 @@ fn set_menus(cx: &mut App) {
 }
 
 fn open_main_window(api: Api, saved: AppConfig, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(1320.), px(840.)), cx);
+    let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(760.), px(480.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Capstan".into()),
-            ..Default::default()
-        }),
-        ..Default::default()
+        window_min_size: Some(size(px(960.), px(560.))),
+        ..ui::integrated_window_options("Capstan")
     };
     cx.open_window(options, |window, cx| {
         let app = cx.new(|cx| CapstanApp::new(api, Some(saved), window, cx));
@@ -128,9 +134,10 @@ pub enum View {
     Forwards,
 }
 
-/// The detail's tabs.
+/// The inspector's tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
+    Overview,
     Yaml,
     Events,
     Logs,
@@ -140,6 +147,7 @@ pub enum Tab {
 impl Tab {
     pub fn label(self) -> &'static str {
         match self {
+            Tab::Overview => "Overview",
             Tab::Yaml => "YAML",
             Tab::Events => "Events",
             Tab::Logs => "Logs",
@@ -150,7 +158,7 @@ impl Tab {
     /// The tabs an object of `kind` has.
     pub fn of(kind: &str) -> Vec<Tab> {
         let verbs = model::verbs(kind);
-        let mut tabs = vec![Tab::Yaml, Tab::Events];
+        let mut tabs = vec![Tab::Overview, Tab::Yaml, Tab::Events];
         if verbs.logs {
             tabs.push(Tab::Logs);
         }
@@ -184,6 +192,9 @@ pub struct Detail {
     pub exec: Option<ExecOutput>,
     pub exec_error: Option<String>,
     pub exec_running: bool,
+    /// The pods a workload or Service runs on (`resource.list` with its
+    /// selector).
+    pub pods: Option<TableOutput>,
 }
 
 pub struct CapstanApp {
@@ -198,17 +209,28 @@ pub struct CapstanApp {
     pub(crate) namespaces: Vec<String>,
     /// None: every namespace.
     pub(crate) namespace: Option<String>,
-    ns_select: Entity<SelectState<Vec<SharedString>>>,
-    /// The select's items, as last set.
-    ns_items: Vec<SharedString>,
     /// An index into [`KINDS`].
     pub(crate) kind: usize,
     pub(crate) table: Option<TableOutput>,
     pub(crate) table_error: Option<String>,
     pub(crate) table_loading: bool,
-    pub(crate) grid: Entity<GridState>,
+    /// The list drawn (the table's rows as the table view's).
+    pub(crate) objects: Entity<TableState>,
+    /// The headers the list's columns were made from.
+    list_headers: Vec<String>,
+    /// The list's filter field.
+    pub(crate) filter: Entity<InputState>,
     /// Bumped on every table load: answers for an older one are dropped.
     table_seq: u64,
+    /// When the list was last read.
+    pub(crate) refreshed: Option<Instant>,
+    /// Objects per kind in the context and namespace shown, as last read.
+    pub(crate) counts: HashMap<&'static str, usize>,
+    /// Warnings among the events, as last read.
+    pub(crate) event_warnings: Option<usize>,
+    /// Bumped when the context or namespace changes: older counts are
+    /// dropped.
+    counts_seq: u64,
     pub(crate) picked: Option<Picked>,
     pub(crate) detail: Detail,
     pub(crate) tab: Tab,
@@ -224,6 +246,10 @@ pub struct CapstanApp {
     pub(crate) dry_run_error: Option<String>,
     pub(crate) applying: bool,
     pub(crate) forwards: Vec<ForwardInfo>,
+    /// The forwards page's list.
+    pub(crate) forwards_list: Entity<TableState>,
+    /// The forward shown in the inspector (its id).
+    pub(crate) forward_picked: Option<String>,
     pub(crate) approvals: Entity<ApprovalStack>,
     specs: Option<Vec<ActionSpec>>,
     /// Seconds between table refreshes; None: off.
@@ -249,23 +275,39 @@ impl CapstanApp {
     ) -> Self {
         let remember = saved.is_some();
         let saved = saved.unwrap_or_default();
-        let grid = ui::grid::grid_state(GridData::default(), window, cx);
-        cx.observe(&grid, |this, _, cx| this.on_grid_changed(cx))
-            .detach();
-        let ns_select = ui::string_select(vec![ALL_NAMESPACES.into()], None, window, cx);
-        cx.subscribe_in(
-            &ns_select,
-            window,
-            |this, _, event: &SelectEvent<Vec<SharedString>>, window, cx| {
-                let SelectEvent::Confirm(Some(value)) = event else {
-                    return;
-                };
-                let namespace = (value.as_ref() != ALL_NAMESPACES).then(|| value.to_string());
-                if namespace != this.namespace {
-                    this.set_namespace(namespace, window, cx);
-                }
-            },
-        )
+        let objects = cx.new(|_| TableState::new("resource-list", Vec::new()));
+        cx.subscribe(&objects, |this, _, event: &TableEvent, cx| {
+            let TableEvent::Select { index, .. } = event;
+            this.pick_row(*index, cx);
+        })
+        .detach();
+        let filter = ui::text_input("Filter by name, status, image…", "", window, cx);
+        cx.subscribe(&filter, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let query = input.read(cx).value().to_string();
+                this.objects.update(cx, |t, cx| t.set_filter(query, cx));
+            }
+        })
+        .detach();
+        let forwards_list = cx.new(|_| {
+            TableState::new("forward-list", forward_columns()).empty_state(
+                EmptyState::new("No port forwards running.")
+                    .icon(IconName::ExternalLink)
+                    .detail(
+                        "Start one from a pod, a Service or a workload (Port forward…): it runs \
+                         in the daemon until stopped, its pod goes away, or 30 minutes without \
+                         a connection.",
+                    )
+                    .action("Show pods", |window, cx| {
+                        window.dispatch_action(Box::new(ShowResources), cx);
+                    }),
+            )
+        });
+        cx.subscribe(&forwards_list, |this, _, event: &TableEvent, cx| {
+            let TableEvent::Select { id, .. } = event;
+            this.forward_picked = Some(id.to_string());
+            cx.notify();
+        })
         .detach();
         let approvals = cx.new(|_| crate::approvals::stack(api.clone()));
         cx.subscribe_in(
@@ -312,20 +354,24 @@ impl CapstanApp {
             context: saved.context.clone(),
             namespaces: Vec::new(),
             namespace: saved.namespace.clone(),
-            ns_select,
-            ns_items: vec![ALL_NAMESPACES.into()],
             kind,
             table: None,
             table_error: None,
             table_loading: false,
-            grid,
+            objects,
+            list_headers: Vec::new(),
+            filter,
             table_seq: 0,
+            refreshed: None,
+            counts: HashMap::new(),
+            event_warnings: None,
+            counts_seq: 0,
             picked: None,
             detail: Detail::default(),
-            tab: Tab::Yaml,
+            tab: Tab::Overview,
             view: View::Resources,
             tail: ui::text_input("200", "200", window, cx),
-            since: ui::text_input("since: 10m, 1h", "", window, cx),
+            since: ui::text_input("10m, 1h", "", window, cx),
             previous: false,
             follow: false,
             command,
@@ -334,6 +380,8 @@ impl CapstanApp {
             dry_run_error: None,
             applying: false,
             forwards: Vec::new(),
+            forwards_list,
+            forward_picked: None,
             approvals,
             specs: None,
             auto_refresh: (remember && saved.auto_refresh != Some(false)).then_some(refresh_secs),
@@ -349,10 +397,15 @@ impl CapstanApp {
         this.load_specs(cx);
         this.load_contexts(cx);
         this.load_forwards(cx);
-        if this.auto_refresh.is_some() {
+        // The ticker also keeps "refreshed 3s ago" current (not in tests).
+        if remember {
             this.ensure_ticker(window, cx);
         }
         this
+    }
+
+    pub(crate) fn refresh_secs(&self) -> u64 {
+        self.refresh_secs
     }
 
     fn load_specs(&mut self, cx: &mut Context<Self>) {
@@ -481,6 +534,7 @@ impl CapstanApp {
                         if first_time || changed {
                             this.load_namespaces(cx);
                             this.load_table(cx);
+                            this.load_counts(cx);
                         }
                     }
                     Err(e) => this.list_error = Some(error_text(&e)),
@@ -518,6 +572,7 @@ impl CapstanApp {
         self.remember();
         self.load_namespaces(cx);
         self.load_table(cx);
+        self.load_counts(cx);
         let prod = self.context_row().is_some_and(|c| c.prod);
         self.notify(
             if prod {
@@ -541,7 +596,7 @@ impl CapstanApp {
         };
         let call = self.api.call::<TableOutput>(
             "resource.list",
-            json!({ "context": context, "kind": "namespaces", "limit": 2000 }),
+            json!({ "context": context, "kind": "namespaces", "limit": LIST_LIMIT }),
         );
         let task = cx.spawn(async move |this, cx| {
             let Ok(table) = call.await else {
@@ -564,37 +619,58 @@ impl CapstanApp {
         self.push(task);
     }
 
-    /// The namespace select's items and selection, from `namespaces` and
-    /// `namespace` (on render: setting them needs the window).
-    fn sync_namespace_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut items: Vec<SharedString> = vec![ALL_NAMESPACES.into()];
-        items.extend(
-            self.namespaces
-                .iter()
-                .map(|n| SharedString::from(n.clone())),
-        );
+    /// Opens the namespace picker: every namespace and "All namespaces",
+    /// filtered as typed.
+    pub(crate) fn pick_namespace(
+        &mut self,
+        _: &PickNamespace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_namespaces(cx);
+        let shown = |ns: Option<&str>| {
+            if ns == self.namespace.as_deref() {
+                "shown".to_owned()
+            } else {
+                String::new()
+            }
+        };
+        let mut entries = vec![PaletteEntry {
+            title: ALL_NAMESPACES.to_owned(),
+            detail: shown(None),
+            effect: "ui",
+            group: "Namespaces".to_owned(),
+            shortcut: None,
+            command: None::<String>,
+        }];
+        let mut names = self.namespaces.clone();
         if let Some(ns) = &self.namespace
-            && !self.namespaces.contains(ns)
+            && !names.contains(ns)
         {
-            items.push(ns.clone().into());
+            names.push(ns.clone());
         }
-        let selected: SharedString = self
-            .namespace
-            .clone()
-            .unwrap_or_else(|| ALL_NAMESPACES.to_owned())
-            .into();
-        let new_items = items != self.ns_items;
-        if new_items {
-            self.ns_items = items.clone();
-        }
-        self.ns_select.update(cx, |s, cx| {
-            if new_items {
-                s.set_items(items, window, cx);
-            }
-            if s.selected_value() != Some(&selected) {
-                s.set_selected_value(&selected, window, cx);
-            }
-        });
+        entries.extend(names.into_iter().map(|ns| PaletteEntry {
+            title: ns.clone(),
+            detail: shown(Some(&ns)),
+            effect: "ui",
+            group: "Namespaces".to_owned(),
+            shortcut: None,
+            command: Some(ns),
+        }));
+        let palette = cx.new(|cx| Palette::new(entries, window, cx));
+        cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, PaletteChosen(entry), window, cx| {
+                ui::close_dialog(window, cx);
+                if entry.command != this.namespace {
+                    this.set_namespace(entry.command.clone(), window, cx);
+                }
+            },
+        )
+        .detach();
+        let focus = palette.read(cx).state().read(cx).focus_handle(cx);
+        ui::open_view_dialog(palette.into(), focus, window, cx);
     }
 
     pub(crate) fn set_namespace(
@@ -607,6 +683,7 @@ impl CapstanApp {
         self.clear_selection(cx);
         self.remember();
         self.load_table(cx);
+        self.load_counts(cx);
         cx.notify();
     }
 
@@ -631,21 +708,37 @@ impl CapstanApp {
         cx.notify();
     }
 
-    /// Re-reads the table (`resource.list`).
-    pub(crate) fn load_table(&mut self, cx: &mut Context<Self>) {
-        let Some(context) = self.context.clone() else {
-            return;
-        };
-        let kind = self.kind();
-        let mut input = json!({ "context": context, "kind": kind.arg, "limit": 2000 });
+    /// `resource.list`'s input for `kind` in the context and namespace
+    /// shown.
+    fn list_input(&self, kind: &model::Kind) -> Option<Value> {
+        let context = self.context.clone()?;
+        let mut input = json!({ "context": context, "kind": kind.arg, "limit": LIST_LIMIT });
         match &self.namespace {
-            Some(ns) => input["namespace"] = json!(ns),
+            Some(ns) if kind.namespaced => input["namespace"] = json!(ns),
+            Some(_) => {}
             None => input["all_namespaces"] = json!(true),
         }
+        Some(input)
+    }
+
+    /// Re-reads the table (`resource.list`).
+    pub(crate) fn load_table(&mut self, cx: &mut Context<Self>) {
+        let kind = self.kind();
+        let Some(input) = self.list_input(kind) else {
+            return;
+        };
         self.table_seq += 1;
         let seq = self.table_seq;
         self.table_loading = true;
         self.last_refresh = Instant::now();
+        if self.table.as_ref().is_none_or(|t| t.kind != kind.kind) {
+            self.objects.update(cx, |t, cx| {
+                t.set_loading(
+                    LoadingState::new().caption(format!("Listing {}", kind.label)),
+                    cx,
+                );
+            });
+        }
         let call = self.api.call::<TableOutput>("resource.list", input);
         let task = cx.spawn(async move |this, cx| {
             let result = call.await;
@@ -656,12 +749,31 @@ impl CapstanApp {
                 this.table_loading = false;
                 match result {
                     Ok(table) => {
-                        ui::grid::set_data(&this.grid, model::grid_of(&table), cx);
+                        this.show_table(&table, cx);
+                        this.counts.insert(kind.kind, table.rows.len());
+                        if kind.kind == "Event" {
+                            this.event_warnings = Some(model::warnings(&table));
+                        }
+                        this.refreshed = Some(Instant::now());
                         this.table = Some(table);
                         this.table_error = None;
                         this.reselect(cx);
                     }
-                    Err(e) => this.table_error = Some(error_text(&e)),
+                    Err(e) => {
+                        let message = error_text(&e);
+                        let owner = cx.weak_entity();
+                        this.objects.update(cx, |t, cx| {
+                            t.set_error(
+                                ErrorState::new(message.clone())
+                                    .title(format!("Couldn't list {}", kind.label.to_lowercase()))
+                                    .on_retry(move |_, cx| {
+                                        owner.update(cx, |this, cx| this.load_table(cx)).ok();
+                                    }),
+                                cx,
+                            );
+                        });
+                        this.table_error = Some(message);
+                    }
                 }
                 cx.notify();
             })
@@ -670,29 +782,95 @@ impl CapstanApp {
         self.push(task);
     }
 
-    /// After a reload, selects the picked object's row again (it may have
-    /// moved), or drops the selection if it is gone.
+    /// Puts `table` in the list: new columns when its headers changed
+    /// (another kind, or every namespace), events newest first.
+    fn show_table(&mut self, table: &TableOutput, cx: &mut Context<Self>) {
+        let kind = self.kind();
+        let rows = model::rows_of(table, kind);
+        let empty = self.empty_state(kind);
+        if table.columns == self.list_headers {
+            self.objects.update(cx, |t, cx| {
+                t.set_empty_state(empty, cx);
+                t.set_rows(rows, cx);
+            });
+            return;
+        }
+        self.list_headers = table.columns.clone();
+        let columns = model::columns_of(table);
+        let age = columns.iter().position(|c| c.title() == "Age");
+        let events = table.kind == "Event";
+        self.objects.update(cx, |t, cx| {
+            t.set_empty_state(empty, cx);
+            t.set_columns(columns, rows, cx);
+            if events && let Some(age) = age {
+                t.set_sort(Some((age, SortDir::Asc)), cx);
+            }
+        });
+    }
+
+    /// What an empty list of `kind` says, and the one action that fills it.
+    fn empty_state(&self, kind: &model::Kind) -> EmptyState {
+        let place = match (&self.namespace, kind.namespaced) {
+            (Some(ns), true) => format!(" in {ns}"),
+            _ => String::new(),
+        };
+        let empty = EmptyState::new(format!("No {}{place}.", kind.label.to_lowercase()))
+            .icon(render::kind_icon(kind.kind));
+        match kind.kind {
+            "Event" => empty.detail("Events expire after an hour."),
+            "Node" => empty,
+            _ => empty.action("Apply a manifest", |window, cx| {
+                window.dispatch_action(Box::new(ShowApply), cx);
+            }),
+        }
+    }
+
+    /// Counts every other kind in the context and namespace shown (one
+    /// `resource.list` each), for the nav.
+    pub(crate) fn load_counts(&mut self, cx: &mut Context<Self>) {
+        self.counts_seq += 1;
+        self.counts.clear();
+        self.event_warnings = None;
+        let seq = self.counts_seq;
+        let current = self.kind().kind;
+        for kind in KINDS.iter().filter(|k| k.kind != current) {
+            let Some(input) = self.list_input(kind) else {
+                return;
+            };
+            let call = self.api.call::<TableOutput>("resource.list", input);
+            let task = cx.spawn(async move |this, cx| {
+                let Ok(table) = call.await else {
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    if seq != this.counts_seq {
+                        return;
+                    }
+                    this.counts.insert(kind.kind, table.rows.len());
+                    if kind.kind == "Event" {
+                        this.event_warnings = Some(model::warnings(&table));
+                    }
+                    cx.notify();
+                })
+                .ok();
+            });
+            self.push(task);
+        }
+    }
+
+    /// After a reload, selects the picked object's row again, or drops the
+    /// selection if it is gone.
     fn reselect(&mut self, cx: &mut Context<Self>) {
         let Some(picked) = self.picked.clone() else {
             return;
         };
-        let row = self.table.as_ref().and_then(|table| {
-            (0..table.rows.len())
-                .find(|row| model::picked(table, picked.kind, *row) == Some(picked.clone()))
-        });
-        match row {
-            Some(row) => ui::grid::select_row(&self.grid, row, cx),
-            None => self.clear_selection(cx),
+        let id = model::row_id(&picked);
+        let there = self.objects.read(cx).rows().iter().any(|r| r.id == id);
+        if there {
+            self.objects.update(cx, |t, cx| t.select(Some(id), cx));
+        } else {
+            self.clear_selection(cx);
         }
-    }
-
-    /// The grid's selection moved: show the object on its row.
-    fn on_grid_changed(&mut self, cx: &mut Context<Self>) {
-        let row = match ui::grid::selection(&self.grid, cx) {
-            GridSelection::Row(row) | GridSelection::Cell(row, _) => row,
-            GridSelection::None => return,
-        };
-        self.pick_row(row, cx);
     }
 
     /// Shows the object on `row` of the table.
@@ -701,24 +879,41 @@ impl CapstanApp {
             return;
         };
         let picked = model::picked(table, self.kind(), row);
-        if picked.is_none() || picked == self.picked {
+        let Some(picked) = picked.filter(|p| Some(p) != self.picked.as_ref()) else {
             return;
-        }
-        self.picked = picked;
+        };
+        let id = model::row_id(&picked);
+        self.objects.update(cx, |t, cx| t.select(Some(id), cx));
+        self.picked = Some(picked);
         if !Tab::of(self.kind().kind).contains(&self.tab) {
-            self.tab = Tab::Yaml;
+            self.tab = Tab::Overview;
         }
         self.load_detail(true, cx);
         cx.notify();
     }
 
-    fn clear_selection(&mut self, cx: &mut Context<Self>) {
+    /// Escape: closes the inspector shown (the picked object or forward).
+    pub(crate) fn close_inspector(&mut self, cx: &mut Context<Self>) {
+        match self.view {
+            View::Resources if self.picked.is_some() => self.clear_selection(cx),
+            View::Forwards if self.forward_picked.is_some() => {
+                self.forward_picked = None;
+                self.forwards_list.update(cx, |t, cx| t.select(None, cx));
+                cx.notify();
+            }
+            _ => cx.propagate(),
+        }
+    }
+
+    /// Closes the inspector.
+    pub(crate) fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.picked = None;
         self.detail = Detail {
             seq: self.detail.seq + 1,
             ..Detail::default()
         };
         self.follow = false;
+        self.objects.update(cx, |t, cx| t.select(None, cx));
         cx.notify();
     }
 
@@ -730,6 +925,7 @@ impl CapstanApp {
         match self.view {
             View::Resources => {
                 self.load_table(cx);
+                self.load_counts(cx);
                 if self.picked.is_some() {
                     self.load_detail(false, cx);
                 }
@@ -738,7 +934,7 @@ impl CapstanApp {
         }
     }
 
-    fn toggle_auto_refresh(
+    pub(crate) fn toggle_auto_refresh(
         &mut self,
         _: &ToggleAutoRefresh,
         window: &mut Window,
@@ -787,6 +983,8 @@ impl CapstanApp {
         if !window.is_visible() || self.view != View::Resources {
             return;
         }
+        // "refreshed Ns ago".
+        cx.notify();
         if let Some(secs) = self.auto_refresh
             && !self.table_loading
             && self.last_refresh.elapsed() >= Duration::from_secs(secs)
@@ -810,6 +1008,13 @@ impl CapstanApp {
             if let Ok(out) = call.await {
                 this.update(cx, |this, cx| {
                     this.forwards = out.forwards;
+                    let rows = this.forwards.iter().map(forward_row).collect();
+                    this.forwards_list.update(cx, |t, cx| t.set_rows(rows, cx));
+                    if let Some(id) = &this.forward_picked
+                        && !this.forwards.iter().any(|f| &f.id == id)
+                    {
+                        this.forward_picked = None;
+                    }
                     cx.notify();
                 })
                 .ok();
@@ -826,7 +1031,7 @@ impl CapstanApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = commands::entries(self.specs.as_deref().unwrap_or_default());
+        let entries = commands::entries(self.specs.as_deref().unwrap_or_default(), window);
         let palette = cx.new(|cx| Palette::new(entries, window, cx));
         cx.subscribe_in(
             &palette,
@@ -847,11 +1052,11 @@ impl CapstanApp {
     fn ui_command(&mut self, command: UiCommand, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             UiCommand::PickContext => self.pick_context(&PickContext, window, cx),
+            UiCommand::PickNamespace => self.pick_namespace(&PickNamespace, window, cx),
             UiCommand::Refresh => self.refresh(&Refresh, window, cx),
             UiCommand::ToggleAutoRefresh => {
                 self.toggle_auto_refresh(&ToggleAutoRefresh, window, cx);
             }
-            UiCommand::Resources => self.show(View::Resources, cx),
             UiCommand::Apply => self.show(View::Apply, cx),
             UiCommand::Forwards => self.show(View::Forwards, cx),
             UiCommand::Kind(ix) => self.set_kind(ix, cx),
@@ -945,11 +1150,7 @@ impl CapstanApp {
     }
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
-        let api = self.api.clone();
-        let list = self.list.as_ref();
-        let context = self.context.clone();
-        let settings = cx.new(|cx| CapstanSettings::new(api, list, context.as_deref(), cx));
-        let frame = settings.read(cx).frame.clone();
+        let frame = capstan_settings::frame(self, cx);
         cx.subscribe_in(
             &frame,
             window,
@@ -959,17 +1160,7 @@ impl CapstanApp {
             },
         )
         .detach();
-        cx.subscribe_in(
-            &settings,
-            window,
-            |this, _, event: &CapstanSettingsEvent, _, cx| {
-                let CapstanSettingsEvent::Retagged(_) = event;
-                this.load_contexts(cx);
-            },
-        )
-        .detach();
-        let focus = settings.read(cx).focus_handle(cx);
-        ui::open_view_dialog(settings.into(), focus, window, cx);
+        windlass_ui::settings::open_dialog(frame, window, cx);
     }
 
     /// Moves every call to `target`, then re-reads what the new backend
@@ -1018,6 +1209,45 @@ impl CapstanApp {
 
     fn show_forwards(&mut self, _: &ShowForwards, _: &mut Window, cx: &mut Context<Self>) {
         self.show(View::Forwards, cx);
+    }
+}
+
+/// The forwards list's columns.
+fn forward_columns() -> Vec<Column> {
+    vec![
+        Column::new("Address").mono().min_width(px(200.)),
+        Column::new("Target").mono(),
+        Column::new("Context").mono().flex().min_width(px(200.)),
+        Column::new("Opened by"),
+        Column::new("Connections").numeric(),
+    ]
+}
+
+/// A forward as a row of the forwards list: its address (the URL for
+/// HTTP), what it reaches, where (PROD marked), who opened it, its
+/// connections.
+fn forward_row(f: &ForwardInfo) -> Row {
+    use windlass_ui::{chip::Tone, table::Cell};
+    let place = format!("{} / {}", f.context, f.namespace);
+    let tone = match (&f.last_error, f.active) {
+        (Some(_), _) => Tone::Danger,
+        (None, 0) => Tone::Neutral,
+        (None, _) => Tone::Success,
+    };
+    Row {
+        id: f.id.clone().into(),
+        cells: vec![
+            Cell::new(f.shown().to_owned()).dot(tone).strong(),
+            Cell::new(format!("{} :{}", f.target, f.port)),
+            if f.prod {
+                Cell::new(format!("{place} · PROD")).dot(Tone::Danger)
+            } else {
+                Cell::new(place)
+            },
+            Cell::new(f.started_by.clone()),
+            Cell::new(format!("{} · {} open", f.connections, f.active))
+                .sort_key(f.connections as f64),
+        ],
     }
 }
 

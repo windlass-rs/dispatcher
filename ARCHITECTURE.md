@@ -69,7 +69,7 @@ crates/
   capstan-core/         Capstan (docs/plans/capstan.md), a Kubernetes console agents can't hurt prod with: kubeconfig contexts and a kube-rs client per context, capstan.toml (prod tags bound to a context's fingerprint, protected namespaces), Secret masking (objects, and a command's output), the `context.*`/`resource.*`/`log.read`/`event.list`/`workload.*`/`rollout.undo`/`pod.exec`/`port.*` actions, the running port forwards (`forward::Forwards`, the daemon's `BackgroundWork`), its policy as rule data, and a fake Kubernetes API for tests (feature `fake-api`, with kube's exec and port-forward WebSocket protocols). Depends on windlass-core and windlass-protocol. Not released.
   capstan-api/          Capstan's contract for other apps (§2b, "Typed calls without the callee's code"): the types of `context.list`, `port.list` and `port.forward` (capstan-core's own, re-exported there), `ServiceRef` and its `capstan://` identity; feature `client`: the `RemoteAction` markers and `forward`/`context` over a `mesh::Link`. Depends on windlass-core and windlass-protocol (with `client`) only. Dispatcher (core: types; host: `client`) and Quarry (`client`) depend on it. Not released.
   capstan-cli/          the `capstan` binary: its domain commands (`contexts`, `get`, `logs`, `apply`, `exec`, `forward`, ...) plus windlass-cli's standard ones (daemon, approvals, mcp, setup, ...), `help agents`, and its MCP preset (7 core tools, MCP HTTP on 7380). No daemon crate: the daemon is the kernel's. Not released.
-  capstan-app/          Capstan's desktop app (`capstan-app`, GPUI on windlass-ui): context picker (prod badges), resource browser and detail (masked YAML, events, logs, exec), scale/restart/undo/delete, apply with a dry-run diff, port forwards, approvals with the diff. Daemon first, embedded fallback; every read and change is a Capstan action. Not released.
+  capstan-app/          Capstan's desktop app (`capstan-app`, GPUI on windlass-ui, the Windlass layout): top bar (context pill, red on prod; namespace pill; search; approvals), the kinds in a nav with counts, resource lists with an inspector (overview, masked YAML, events, logs, exec), scale/restart/undo/delete, apply with a dry-run diff, port forwards, approvals with the diff. Daemon first, embedded fallback; every read and change is a Capstan action. Not released.
   quarry-app/           Quarry's desktop app (`quarry-app`, GPUI on windlass-ui): connection tree, SQL editor, results grid, saved queries, approvals. Daemon first, embedded fallback; every change is a Quarry action. Not released.
   # later
   dispatcher-plugin-api M5: WIT + wasmtime host
@@ -2357,7 +2357,9 @@ unchanged; anything else is an environment's `[network]` table, and
       `RAISED`, numeric columns right-aligned, header-click sorting (natural
       order, or a cell's `sort_key`), a filter, a virtualized body that
       fills its parent, and an `EmptyState`/`LoadingState`/`ErrorState` in
-      place of rows. The ordering and sizing are pure (`sort_order`,
+      place of rows. `set_columns` swaps the columns of a list whose
+      columns follow what it shows (Capstan's kinds); the header is clipped
+      to the pane like the rows. The ordering and sizing are pure (`sort_order`,
       `natural_cmp`, `column_widths`). `grid` stays the query-result grid
       (cell selection, TSV/JSON copies); it lost its stripes and wears the
       mono captions.
