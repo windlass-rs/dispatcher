@@ -121,7 +121,7 @@ impl Render for ContextPicker {
                                     .children(tags),
                             )
                             .child(div().text_caption().truncate().child(details.join(" · ")))
-                            .children(reason.map(|r| div().text_caption().truncate().child(r))),
+                            .children(reason.map(|r| div().text_note().truncate().child(r))),
                     )
                     .child(
                         ghost_button(SharedString::from(format!("tag-{}", row.name)), "Tag…")
@@ -162,7 +162,7 @@ impl Render for ContextPicker {
                     .pb(theme::SPACE_12)
                     .gap(theme::SPACE_4)
                     .child(div().text_title().child("Contexts"))
-                    .child(div().text_caption().child(format!(
+                    .child(div().text_note().child(format!(
                         "From {from}. Every call names its context; agents get no default."
                     ))),
             )

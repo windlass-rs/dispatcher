@@ -47,8 +47,7 @@ use windlass_ui::{
     caption::section_label,
     chip::{Tone, status_dot},
     code::{CodeView, Language},
-    settings as settings_frame,
-    theme::{self, TextScale as _},
+    settings as settings_frame, theme,
 };
 
 use self::{
@@ -1143,7 +1142,7 @@ fn app_config_path() -> Option<PathBuf> {
 
 /// A quiet line of text under a section's rows.
 fn note(text: impl Into<SharedString>) -> gpui::Div {
-    ui::hint(text).pt(theme::SPACE_8)
+    windlass_ui::caption::note(text).pt(theme::SPACE_8)
 }
 
 /// A failure line.
@@ -1779,10 +1778,7 @@ impl Settings {
                         .gap(theme::SPACE_8)
                         .border_t_1()
                         .border_color(theme::HAIRLINE_SOFT)
-                        .children(
-                            hint.clone()
-                                .map(|h| div().text_caption().text_color(theme::TEXT_3).child(h)),
-                        )
+                        .children(hint.clone().map(windlass_ui::caption::note))
                         // The copy button below copies the unmasked text.
                         .child(
                             CodeView::new("mcp-snippet", shown)
