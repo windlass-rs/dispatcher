@@ -9,6 +9,22 @@ pull requests (Conventional Commits); see `docs/releasing.md`.
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/windlass-rs/dispatcher/compare/v0.1.3...v0.1.4) - 2026-12-22
+
+### Added
+
+- **ui:** Shared tables, inspector, code view and nav for every app ([#139](https://github.com/windlass-rs/dispatcher/pull/139))
+- **ui:** A shared top bar, settings, palette and approval cards ([#140](https://github.com/windlass-rs/dispatcher/pull/140))
+- **ui:** The Windlass theme, Geist and a size scale for every app ([#137](https://github.com/windlass-rs/dispatcher/pull/137))
+- **app:** The Windlass look across the Dispatcher app ([#141](https://github.com/windlass-rs/dispatcher/pull/141))
+- Dispatcher and Quarry reach cluster services through Capstan ([#133](https://github.com/windlass-rs/dispatcher/pull/133))
+
+### Fixed
+
+- **ui:** Consistent text sizes and sans prose across the apps ([#144](https://github.com/windlass-rs/dispatcher/pull/144))
+- **policy:** Ask before an agent sends a secret to a host it wasn't used with ([#130](https://github.com/windlass-rs/dispatcher/pull/130))
+- **policy:** Ask for everything when the user's policy file is invalid ([#134](https://github.com/windlass-rs/dispatcher/pull/134))
+
 ## [0.1.3](https://github.com/windlass-rs/dispatcher/compare/v0.1.2...v0.1.3) - 2026-12-20
 
 ### Added
