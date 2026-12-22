@@ -684,13 +684,14 @@ impl Sidebar {
             .my(theme::SPACE_4)
             .p(theme::SPACE_10)
             .gap(theme::SPACE_8)
-            .items_start()
             .rounded(theme::RADIUS)
             .border_1()
             .border_color(theme::DANGER_SOFT_BORDER)
             .bg(theme::DANGER_SOFT_BG)
             .child(
                 ui::h_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap(theme::SPACE_6)
                     .items_start()
                     .child(
@@ -708,8 +709,10 @@ impl Sidebar {
                     ),
             )
             .child(
-                secondary_button(("tree-retry", ix), "Retry")
-                    .on_click(cx.listener(move |this, _, _, cx| this.click(&id, cx))),
+                ui::h_flex().child(
+                    secondary_button(("tree-retry", ix), "Retry")
+                        .on_click(cx.listener(move |this, _, _, cx| this.click(&id, cx))),
+                ),
             )
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.set_hovered(&hover_id, *hovered, cx)
