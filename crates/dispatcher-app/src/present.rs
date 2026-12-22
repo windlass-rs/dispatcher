@@ -427,6 +427,53 @@ pub fn capture_import_summary(output: &Value) -> String {
     message
 }
 
+/// The checks chip after a send where every check passed: `1 check
+/// passed`, `3 checks passed`.
+pub fn checks_passed(total: usize) -> String {
+    match total {
+        1 => "1 check passed".to_owned(),
+        n => format!("{n} checks passed"),
+    }
+}
+
+/// The checks chip after a send with failures: `Check failed` (the only
+/// one), `2 checks failed` (all), `1 of 3 checks failed`.
+pub fn checks_failed(failed: usize, total: usize) -> String {
+    let noun = if total == 1 { "check" } else { "checks" };
+    match (failed, total) {
+        (1, 1) => "Check failed".to_owned(),
+        (f, t) if f == t => format!("{f} {noun} failed"),
+        (f, t) => format!("{f} of {t} {noun} failed"),
+    }
+}
+
+/// The notification after a palette action ran: its title and what came
+/// back in words, never the raw JSON. A list output is counted (`List
+/// requests: 12 requests`), a `message` is shown, anything else is `done`.
+pub fn action_result_summary(title: &str, output: &Value) -> String {
+    let Some(object) = output.as_object() else {
+        return format!("{title}: done");
+    };
+    if let Some(message) = object.get("message").and_then(Value::as_str) {
+        return format!("{title}: {message}");
+    }
+    let lists: Vec<(&String, usize)> = object
+        .iter()
+        .filter_map(|(key, value)| value.as_array().map(|items| (key, items.len())))
+        .collect();
+    match lists.as_slice() {
+        [(key, n)] => {
+            let noun = key.replace('_', " ");
+            let noun = match *n {
+                1 => noun.strip_suffix('s').unwrap_or(&noun).to_owned(),
+                _ => noun,
+            };
+            format!("{title}: {n} {noun}")
+        }
+        _ => format!("{title}: done"),
+    }
+}
+
 /// Whether the response's `Content-Type` says JSON (`application/json`,
 /// `application/problem+json`, ...).
 pub fn is_json_content_type(headers: &[Header]) -> bool {
@@ -748,5 +795,42 @@ mod template_tests {
             defined_names(&workspace, Some("gone")),
             names(&["user_agent"])
         );
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn action_results_are_words_not_json() {
+        assert_eq!(
+            action_result_summary("List requests", &json!({ "requests": [1, 2, 3] })),
+            "List requests: 3 requests"
+        );
+        assert_eq!(
+            action_result_summary("List grants", &json!({ "grants": [1] })),
+            "List grants: 1 grant"
+        );
+        assert_eq!(
+            action_result_summary("Reload", &json!({ "message": "reloaded 2 servers" })),
+            "Reload: reloaded 2 servers"
+        );
+        assert_eq!(
+            action_result_summary("Create", &json!({ "id": "x", "revision": 3 })),
+            "Create: done"
+        );
+        assert_eq!(action_result_summary("Ping", &json!(null)), "Ping: done");
+    }
+
+    #[test]
+    fn check_counts_read_as_words() {
+        assert_eq!(checks_passed(1), "1 check passed");
+        assert_eq!(checks_passed(3), "3 checks passed");
+        assert_eq!(checks_failed(1, 1), "Check failed");
+        assert_eq!(checks_failed(2, 2), "2 checks failed");
+        assert_eq!(checks_failed(1, 3), "1 of 3 checks failed");
     }
 }

@@ -1,5 +1,6 @@
-//! The workspace tree: folders and requests with method badges, from the
-//! `tree` that `workspace.open` returns.
+//! The workspace tree: folders and requests with method chips, from the
+//! `tree` that `workspace.open` returns, a filter over it, and an empty
+//! state for a workspace without requests.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -8,16 +9,20 @@ use std::{
 
 use dispatcher_core::TreeNode;
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, px,
+    App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
+};
+use windlass_ui::{
+    button::{primary_button, secondary_button},
+    caption::section_label,
+    chip::count,
+    theme::{self, TextScale as _},
 };
 
-use crate::{
-    present,
-    ui::{
-        self, ActiveTheme as _, Button, ButtonVariants as _, IconName, ListItem, Sizable as _,
-        StyledExt as _, TreeEvent, TreeItem, TreeState,
-    },
+use crate::ui::{
+    self, Button, ButtonVariants as _, IconName, Input, InputEvent, InputState, ListItem,
+    Sizable as _, TreeEvent, TreeItem, TreeState,
 };
 
 /// What the sidebar asks of the app.
@@ -27,10 +32,11 @@ pub enum SidebarEvent {
     RequestSelected(SharedString),
     /// The user pressed "New request".
     NewRequest,
+    /// The empty state's "Import cURL from clipboard".
+    ImportCurl,
 }
 
 pub struct Sidebar {
-    workspace_name: SharedString,
     /// The workspace the tree shows, keying `collapsed`.
     workspace_id: Option<String>,
     /// The folders (`dir:<path>` ids) the user collapsed, per workspace, for
@@ -39,14 +45,28 @@ pub struct Sidebar {
     tree: Entity<TreeState>,
     /// The method of each request row, by tree item id. Folders are absent.
     methods: Rc<HashMap<SharedString, String>>,
+    /// The number of requests under each folder, by tree item id.
+    counts: Rc<HashMap<SharedString, usize>>,
     selected: Option<SharedString>,
+    /// The tree as last set, rebuilt when the filter changes.
+    nodes: Vec<TreeNode>,
+    /// Requests in the workspace (unfiltered).
+    total: usize,
+    filter: Entity<InputState>,
+    _filter_changed: Subscription,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
 
 impl Sidebar {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let tree = cx.new(|cx| TreeState::new(cx));
+        let filter = ui::text_input("Filter requests", "", window, cx);
+        let filter_changed = cx.subscribe(&filter, |this: &mut Self, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                this.rebuild(cx);
+            }
+        });
         // TreeState has no selection event; it notifies on every change, so
         // compare against the last selection we reported.
         cx.observe(&tree, |this: &mut Self, tree, cx| {
@@ -59,7 +79,12 @@ impl Sidebar {
             }
         })
         .detach();
-        cx.subscribe(&tree, |this: &mut Self, _, event: &TreeEvent, _| {
+        cx.subscribe(&tree, |this: &mut Self, _, event: &TreeEvent, cx| {
+            // A filtered tree is expanded to show its matches: not the
+            // user's layout.
+            if !this.query(cx).is_empty() {
+                return;
+            }
             let Some(collapsed) = this.collapsed_mut() else {
                 return;
             };
@@ -74,13 +99,21 @@ impl Sidebar {
         })
         .detach();
         Self {
-            workspace_name: "No workspace".into(),
             workspace_id: None,
             collapsed: HashMap::new(),
             tree,
             methods: Rc::new(HashMap::new()),
+            counts: Rc::new(HashMap::new()),
             selected: None,
+            nodes: Vec::new(),
+            total: 0,
+            filter,
+            _filter_changed: filter_changed,
         }
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.filter.read(cx).value().trim().to_lowercase()
     }
 
     fn collapsed_mut(&mut self) -> Option<&mut HashSet<SharedString>> {
@@ -94,18 +127,35 @@ impl Sidebar {
     pub fn set_tree(
         &mut self,
         workspace_id: &str,
-        workspace_name: &str,
+        _workspace_name: &str,
         nodes: &[TreeNode],
         cx: &mut Context<Self>,
     ) {
         self.workspace_id = Some(workspace_id.to_owned());
         let collapsed = self.collapsed.entry(workspace_id.to_owned()).or_default();
         retain_present(collapsed, &folder_ids(nodes));
+        self.nodes = nodes.to_vec();
+        self.total = count_requests(nodes);
+        self.rebuild(cx);
+    }
+
+    /// Rebuilds the tree's rows from the last nodes and the filter.
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let query = self.query(cx);
+        let filtered;
+        let (nodes, collapsed) = if query.is_empty() {
+            let collapsed = self.collapsed_mut().map(|c| c.clone()).unwrap_or_default();
+            (self.nodes.as_slice(), collapsed)
+        } else {
+            filtered = filter_nodes(&self.nodes, &query);
+            (filtered.as_slice(), HashSet::new())
+        };
         let mut methods = HashMap::new();
-        let items = tree_items(nodes, collapsed, &mut methods);
+        let mut counts = HashMap::new();
+        let items = tree_items(nodes, &collapsed, &mut methods, &mut counts);
         let keep = self.selected.clone().filter(|id| methods.contains_key(id));
-        self.workspace_name = workspace_name.to_owned().into();
         self.methods = Rc::new(methods);
+        self.counts = Rc::new(counts);
         // Set before the tree notifies, so re-selecting the same row is not
         // reported as a new selection.
         self.selected.clone_from(&keep);
@@ -210,10 +260,56 @@ fn retain_present(collapsed: &mut HashSet<SharedString>, present: &HashSet<Share
     collapsed.retain(|id| present.contains(id));
 }
 
+/// The number of requests in `nodes`, at any depth.
+fn count_requests(nodes: &[TreeNode]) -> usize {
+    nodes
+        .iter()
+        .map(|node| match node {
+            TreeNode::Request { .. } => 1,
+            TreeNode::Folder { children, .. } => count_requests(children),
+        })
+        .sum()
+}
+
+/// The requests whose name, id or method contains `query` (lowercase),
+/// with the folders leading to them; a folder whose name matches keeps
+/// everything in it.
+fn filter_nodes(nodes: &[TreeNode], query: &str) -> Vec<TreeNode> {
+    nodes
+        .iter()
+        .filter_map(|node| match node {
+            TreeNode::Request { id, name, method } => {
+                let hit = name.to_lowercase().contains(query)
+                    || id.to_string().to_lowercase().contains(query)
+                    || method.as_str().to_lowercase() == query;
+                hit.then(|| node.clone())
+            }
+            TreeNode::Folder {
+                name,
+                path,
+                order,
+                children,
+            } => {
+                if name.to_lowercase().contains(query) {
+                    return Some(node.clone());
+                }
+                let children = filter_nodes(children, query);
+                (!children.is_empty()).then(|| TreeNode::Folder {
+                    name: name.clone(),
+                    path: path.clone(),
+                    order: order.clone(),
+                    children,
+                })
+            }
+        })
+        .collect()
+}
+
 fn tree_items(
     nodes: &[TreeNode],
     collapsed: &HashSet<SharedString>,
     methods: &mut HashMap<SharedString, String>,
+    counts: &mut HashMap<SharedString, usize>,
 ) -> Vec<TreeItem> {
     nodes
         .iter()
@@ -226,9 +322,10 @@ fn tree_items(
             } => {
                 let id = folder_id(path);
                 let expanded = !collapsed.contains(&id);
+                counts.insert(id.clone(), count_requests(children));
                 TreeItem::new(id, name.clone())
                     .expanded(expanded)
-                    .children(tree_items(children, collapsed, methods))
+                    .children(tree_items(children, collapsed, methods, counts))
             }
             TreeNode::Request { id, name, method } => {
                 let id: SharedString = id.to_string().into();
@@ -239,43 +336,125 @@ fn tree_items(
         .collect()
 }
 
-fn method_badge(method: &str, cx: &App) -> impl IntoElement {
-    div()
-        .w(px(40.))
-        .flex_none()
-        .whitespace_nowrap()
-        .text_xs()
-        .font_semibold()
-        .text_color(ui::badge_color(present::badge_tone(method), cx))
-        .child(present::badge_label(method).to_string())
+impl Sidebar {
+    /// What a workspace without requests shows: how to make the first.
+    fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(theme::SPACE_12)
+            .p(theme::SPACE_16)
+            .child(
+                ui::Icon::new(IconName::Inbox)
+                    .size(px(18.))
+                    .text_color(theme::TEXT_3),
+            )
+            .child(
+                div()
+                    .text_center()
+                    .text_color(theme::TEXT_2)
+                    .child("No requests yet"),
+            )
+            .child(
+                primary_button("sidebar-create", "Create a request").on_click(cx.listener(
+                    |_, _, _, cx| {
+                        cx.emit(SidebarEvent::NewRequest);
+                    },
+                )),
+            )
+            .child(
+                secondary_button("sidebar-import-curl", "Import cURL from clipboard").on_click(
+                    cx.listener(|_, _, _, cx| {
+                        cx.emit(SidebarEvent::ImportCurl);
+                    }),
+                ),
+            )
+    }
 }
 
 impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let methods = self.methods.clone();
-        let theme = cx.theme();
+        let counts = self.counts.clone();
+        let filtering = !self.query(cx).is_empty();
+        let shown = methods.len();
+        let total_label = if filtering {
+            format!("{shown}/{}", self.total)
+        } else {
+            self.total.to_string()
+        };
+        let body = if self.total == 0 {
+            self.render_empty(cx).into_any_element()
+        } else if shown == 0 {
+            div()
+                .flex_1()
+                .p(theme::SPACE_16)
+                .text_center()
+                .text_color(theme::TEXT_3)
+                .child("No requests match the filter")
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .px(theme::SPACE_6)
+                .child(ui::tree(
+                    &self.tree,
+                    move |ix, entry, selected, _window, _cx| {
+                        let item = entry.item();
+                        let folder_count = counts.get(&item.id).copied();
+                        let leading = match methods.get(&item.id) {
+                            Some(method) => ui::method_chip(method).into_any_element(),
+                            None => ui::Icon::new(if entry.is_expanded() {
+                                IconName::FolderOpen
+                            } else {
+                                IconName::Folder
+                            })
+                            .size(px(14.))
+                            .text_color(theme::TEXT_3)
+                            .into_any_element(),
+                        };
+                        ListItem::new(ix)
+                            .w_full()
+                            .h(px(30.))
+                            .rounded(theme::RADIUS_SM)
+                            .px(theme::SPACE_8)
+                            .pl(px(14.) * entry.depth() + theme::SPACE_8)
+                            .child(
+                                ui::h_flex()
+                                    .w_full()
+                                    .gap(theme::SPACE_8)
+                                    .text_size(theme::TEXT_BODY)
+                                    .text_color(if selected { theme::TEXT } else { theme::TEXT_2 })
+                                    .child(leading)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(item.label.clone()),
+                                    )
+                                    .children(folder_count.map(|n| count(n.to_string(), false))),
+                            )
+                    },
+                ))
+                .into_any_element()
+        };
         ui::v_flex()
             .size_full()
-            .bg(theme.sidebar)
-            .text_color(theme.sidebar_foreground)
+            .bg(theme::BG)
+            .text_body()
             .child(
                 ui::h_flex()
-                    .h(px(36.))
-                    .pl_3()
-                    .pr_1()
-                    .gap_2()
+                    .h(px(40.))
+                    .pl(theme::SPACE_16)
+                    .pr(theme::SPACE_8)
+                    .gap(theme::SPACE_8)
                     .flex_none()
-                    .border_b_1()
-                    .border_color(theme.sidebar_border)
-                    .child(ui::Icon::new(IconName::LayoutDashboard).small())
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_sm()
-                            .font_semibold()
-                            .child(self.workspace_name.clone()),
-                    )
+                    .child(section_label("Requests"))
+                    .child(count(total_label, false))
+                    .child(div().flex_1())
                     .child(
                         Button::new("new-request")
                             .ghost()
@@ -287,36 +466,22 @@ impl Render for Sidebar {
                             })),
                     ),
             )
-            .child(div().flex_1().min_h_0().p_1().child(ui::tree(
-                &self.tree,
-                move |ix, entry, _selected, _window, cx| {
-                    let item = entry.item();
-                    let leading = match methods.get(&item.id) {
-                        Some(method) => method_badge(method, cx).into_any_element(),
-                        None => ui::Icon::new(if entry.is_expanded() {
-                            IconName::FolderOpen
-                        } else {
-                            IconName::Folder
-                        })
-                        .small()
-                        .text_color(cx.theme().muted_foreground)
-                        .into_any_element(),
-                    };
-                    ListItem::new(ix)
-                        .w_full()
-                        .h(px(26.))
-                        .rounded(cx.theme().radius)
-                        .px_2()
-                        .pl(px(14.) * entry.depth() + px(8.))
+            .when(self.total > 0, |col| {
+                col.child(
+                    div()
+                        .id("sidebar-filter")
+                        .flex_none()
+                        .px(theme::SPACE_10)
+                        .pb(theme::SPACE_8)
                         .child(
-                            ui::h_flex()
-                                .gap_1p5()
-                                .text_sm()
-                                .child(leading)
-                                .child(div().truncate().child(item.label.clone())),
-                        )
-                },
-            )))
+                            Input::new(&self.filter)
+                                .small()
+                                .prefix(ui::Icon::new(IconName::Search).xsmall())
+                                .cleanable(true),
+                        ),
+                )
+            })
+            .child(body)
     }
 }
 
@@ -377,9 +542,26 @@ mod tests {
     #[test]
     fn items_start_expanded_unless_collapsed() {
         let mut methods = HashMap::new();
-        let items = tree_items(&tree(), &set(&["dir:users/admin"]), &mut methods);
+        let mut counts = HashMap::new();
+        let items = tree_items(
+            &tree(),
+            &set(&["dir:users/admin"]),
+            &mut methods,
+            &mut counts,
+        );
         assert!(items[0].is_expanded(), "new folders start expanded");
         assert!(!items[0].children[0].is_expanded(), "a collapse is kept");
         assert_eq!(methods.len(), 3);
+        assert_eq!(counts.get("dir:users").copied(), Some(2));
+    }
+
+    #[test]
+    fn the_filter_keeps_matches_and_their_folders() {
+        let kept = filter_nodes(&tree(), "ban");
+        assert_eq!(count_requests(&kept), 1);
+        assert_eq!(folder_ids(&kept), set(&["dir:users", "dir:users/admin"]));
+        assert_eq!(count_requests(&filter_nodes(&tree(), "users")), 2);
+        assert!(filter_nodes(&tree(), "nothing").is_empty());
+        assert_eq!(count_requests(&filter_nodes(&tree(), "get")), 3);
     }
 }
