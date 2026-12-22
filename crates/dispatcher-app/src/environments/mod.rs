@@ -1285,12 +1285,12 @@ fn secret_error(e: &ActionError) -> String {
 
 /// A quiet line of text.
 fn note(text: impl Into<SharedString>) -> gpui::Div {
-    ui::hint(text)
+    windlass_ui::caption::note(text)
 }
 
 /// A failure line.
 fn danger(text: impl Into<SharedString>) -> gpui::Div {
-    ui::hint(text).text_color(theme::DANGER)
+    windlass_ui::caption::note(text).text_color(theme::DANGER)
 }
 
 /// A sub-heading inside the page (mono uppercase caption).

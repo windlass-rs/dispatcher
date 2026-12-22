@@ -333,7 +333,7 @@ impl Render for ContextTags {
                     .pt(theme::SPACE_12)
                     .border_t_1()
                     .border_color(theme::HAIRLINE_SOFT)
-                    .text_caption()
+                    .text_note()
                     .child(
                         "Tagging and untagging are for you only: agents and MCP clients are \
                          always refused.",

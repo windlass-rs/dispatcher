@@ -13,7 +13,7 @@ use gpui::{
 
 use crate::{
     button::{primary_button, secondary_button},
-    theme,
+    theme::{self, TextScale as _},
     ui::{Icon, IconName},
 };
 
@@ -48,7 +48,7 @@ impl EmptyState {
         self
     }
 
-    /// A second, quieter line (a hint, a mono path).
+    /// A second, quieter line: a sentence in 12 px Geist.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
         self
@@ -117,14 +117,10 @@ impl RenderOnce for EmptyState {
                             .text_center()
                             .child(self.message),
                     )
-                    .children(self.detail.map(|d| {
-                        div()
-                            .text_center()
-                            .font_family(theme::MONO_FONT_FAMILY)
-                            .text_size(theme::TEXT_MONO)
-                            .text_color(theme::TEXT_3)
-                            .child(d)
-                    })),
+                    .children(
+                        self.detail
+                            .map(|d| div().text_center().text_note().child(d)),
+                    ),
             )
             .children(self.action.map(|(label, on_click)| {
                 let button = if self.primary {
@@ -149,7 +145,7 @@ impl LoadingState {
         Self::default()
     }
 
-    /// A mono caption under the dots.
+    /// A short sentence under the dots, in 12 px Geist.
     pub fn caption(mut self, caption: impl Into<SharedString>) -> Self {
         self.caption = Some(caption.into());
         self
@@ -180,13 +176,7 @@ impl RenderOnce for LoadingState {
         });
         frame()
             .child(div().flex().gap(theme::SPACE_6).children(dots))
-            .children(self.caption.map(|c| {
-                div()
-                    .font_family(theme::MONO_FONT_FAMILY)
-                    .text_size(theme::TEXT_MONO)
-                    .text_color(theme::TEXT_3)
-                    .child(c)
-            }))
+            .children(self.caption.map(|c| div().text_note().child(c)))
     }
 }
 
@@ -236,8 +226,7 @@ impl RenderOnce for ErrorState {
                     .child(
                         div()
                             .text_center()
-                            .font_family(theme::MONO_FONT_FAMILY)
-                            .text_size(theme::TEXT_MONO)
+                            .text_note()
                             .text_color(theme::DANGER_SOFT_TEXT)
                             .child(self.message),
                     ),

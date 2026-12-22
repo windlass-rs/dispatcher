@@ -558,7 +558,7 @@ impl ResponseViewer {
                             .text_color(theme::TEXT_3)
                             .child(format!("{} headers", response.headers.len())),
                     )
-                    .child(ui::hint(note).flex_1())
+                    .child(windlass_ui::caption::note(note).flex_1())
                     .child(
                         Button::new("copy-headers")
                             .ghost()

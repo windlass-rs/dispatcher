@@ -27,7 +27,7 @@ use crate::{
     caption::uppercase,
     chip,
     theme::{self, TextScale as _},
-    ui::{Icon, IconName},
+    ui::{self, Icon, IconName},
 };
 
 /// Called with the picked item's id.
@@ -183,7 +183,7 @@ fn render_item(item: NavItem, active: bool, on_select: Option<OnSelect>) -> impl
                 theme::TEXT_3
             })
         }))
-        .child(div().flex_1().min_w_0().truncate().child(item.label))
+        .child(ui::truncated("label", item.label).flex_1())
         .children(
             item.count
                 .map(|count| chip::count(count, item.attention).text_caption()),

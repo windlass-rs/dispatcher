@@ -837,7 +837,7 @@ impl ApprovalStack {
                     el.child(
                         pad(div())
                             .pt(theme::SPACE_8)
-                            .text_caption()
+                            .text_note()
                             .child(format!("Allow for session covers {scope}")),
                     )
                 },

@@ -60,8 +60,13 @@ pub fn init(cx: &mut App) {
 
 /// Wraps a window's root view in gpui-component's `Root`, which hosts
 /// notifications, dialogs and popovers.
+///
+/// The window's text defaults to the 13 px body
+/// ([`crate::theme::TEXT_BODY`]), the size the widgets draw at, while the
+/// rem stays 15 px (so the widget library's spacing and heights keep their
+/// steps): text a view doesn't size is body text, not 15 px.
 pub fn root(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) -> Entity<Root> {
-    cx.new(|cx| Root::new(view, window, cx))
+    cx.new(|cx| Root::new(view, window, cx).text_size(crate::theme::TEXT_BODY))
 }
 
 /// How a notification is styled.
@@ -290,6 +295,68 @@ pub fn markdown(id: impl Into<gpui::ElementId>, text: impl Into<SharedString>) -
 /// A plain text tooltip, for `.tooltip(..)` on any element.
 pub fn text_tooltip(text: SharedString, window: &mut Window, cx: &mut App) -> AnyView {
     gpui_component::tooltip::Tooltip::new(text).build(window, cx)
+}
+
+/// `text` on one line, cut with an ellipsis where it doesn't fit; while it
+/// is cut, hovering it shows the whole text in a tooltip. For labels in
+/// rows and lists (table cells, nav items, tree rows) that may be too long
+/// for their column. `id` must be unique among its siblings.
+///
+/// The cut is measured as the label is laid out, in the font it inherits,
+/// so a label that fits shows no tooltip.
+pub fn truncated(
+    id: impl Into<gpui::ElementId>,
+    text: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
+
+    let text: SharedString = text.into();
+    let cut = Rc::new(Cell::new(false));
+    let measured = cut.clone();
+    let measure = text.replace(['\n', '\r'], " ");
+    let shown = text.clone();
+    gpui::div()
+        .id(id)
+        .relative()
+        .min_w_0()
+        .truncate()
+        .child(text.clone())
+        // Laid out with the label's own text style: an empty box over it
+        // whose prepaint compares the text's width with the label's.
+        .child(
+            gpui::canvas(
+                move |bounds, window, _| {
+                    let style = window.text_style();
+                    let size = style.font_size.to_pixels(window.rem_size());
+                    let line = window.text_system().shape_line(
+                        measure.clone().into(),
+                        size,
+                        &[style.to_run(measure.len())],
+                        None,
+                    );
+                    measured.set(line.width() > bounds.size.width + px(0.5));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .tooltip(move |window, cx| {
+            if cut.get() {
+                text_tooltip(shown.clone(), window, cx)
+            } else {
+                cx.new(|_| NoTooltip).into()
+            }
+        })
+}
+
+/// What [`truncated`] shows for a label that fits: nothing.
+struct NoTooltip;
+
+impl gpui::Render for NoTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+        gpui::Empty
+    }
 }
 
 /// Called with the secret dialog's value when the user presses Save.

@@ -17,6 +17,16 @@
 //!   [`HAIRLINE_SOFT`]; [`BORDER`] outlines controls.
 //! - Text comes in three steps: [`TEXT`], [`TEXT_2`] (secondary) and
 //!   [`TEXT_3`] (labels, placeholders, mono captions).
+//! - Mono is for identifiers, paths, numbers, code, key caps and uppercase
+//!   section labels. Sentences are Geist: 13 px body, or 12 px
+//!   [`TextScale::text_note`] for a hint, a description or a detail line,
+//!   never a mono caption.
+//! - A window's text is 13 px unless a view says otherwise:
+//!   [`ui::root`](crate::ui::root) sets [`TEXT_BODY`], and the widgets
+//!   (inputs, selects, checkboxes, switches, buttons) draw at the same
+//!   size (13.1 px: the widget library's `text_sm` on the 15 px [`REM`]).
+//!   Its controls are 30 px tall, between [`CONTROL_H_SM`] and
+//!   [`CONTROL_H`]; `.small()` ones are 22.5 px, for dense rows only.
 
 use std::borrow::Cow;
 
@@ -158,6 +168,9 @@ pub const REM: Pixels = px(15.);
 pub const TEXT_CAPTION: Pixels = px(11.);
 /// 12 px: mono body (identifiers, values, code).
 pub const TEXT_MONO: Pixels = px(12.);
+/// 12 px: a sentence beside or under something (a hint, a row's
+/// description, a note, an empty state's detail), in Geist.
+pub const TEXT_NOTE: Pixels = px(12.);
 /// 13 px: UI body, the widgets' text size.
 pub const TEXT_BODY: Pixels = px(13.);
 /// 15 px: emphasis.
@@ -208,7 +221,9 @@ pub const STATUS_BAR_H: Pixels = px(28.);
 
 /// The type scale on any styled element.
 pub trait TextScale: Styled + Sized {
-    /// 11 px mono, [`TEXT_3`]: a caption or a mono label.
+    /// 11 px mono, [`TEXT_3`]: a caption or a mono label (a kind, a count,
+    /// an uppercase section label). Not for sentences: see
+    /// [`text_note`](Self::text_note).
     fn text_caption(self) -> Self {
         self.font_family(MONO_FONT_FAMILY)
             .text_size(TEXT_CAPTION)
@@ -218,6 +233,15 @@ pub trait TextScale: Styled + Sized {
     /// 12 px mono: identifiers, paths, numbers, values.
     fn text_mono(self) -> Self {
         self.font_family(MONO_FONT_FAMILY).text_size(TEXT_MONO)
+    }
+
+    /// 12 px Geist, [`TEXT_3`]: a sentence of secondary prose (a hint, a
+    /// description, a note, a detail line). Sets the family, so it reads as
+    /// sans inside a mono container too.
+    fn text_note(self) -> Self {
+        self.font_family(FONT_FAMILY)
+            .text_size(TEXT_NOTE)
+            .text_color(TEXT_3)
     }
 
     /// 13 px: UI body.

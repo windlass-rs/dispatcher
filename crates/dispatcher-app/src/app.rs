@@ -1711,8 +1711,7 @@ impl DispatcherApp {
             .child(
                 ui::h_flex()
                     .gap(theme::SPACE_6)
-                    .text_caption()
-                    .text_color(theme::TEXT_3)
+                    .text_note()
                     .child(kbd("⌘K"))
                     .child("search every action"),
             )

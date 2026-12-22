@@ -39,7 +39,7 @@ use crate::{
     chip::{Tone, status_dot},
     empty::{EmptyState, ErrorState, LoadingState},
     theme,
-    ui::{Icon, IconName},
+    ui::{self, Icon, IconName},
 };
 
 /// Horizontal padding inside a cell, each side; two of them make the gap
@@ -647,9 +647,7 @@ impl TableState {
             let cell = row.cell(col).cloned().unwrap_or_default();
             let empty = cell.text.is_empty();
             let frame = self.cell_frame(col);
-            let text = div()
-                .min_w_0()
-                .truncate()
+            let text = ui::truncated(("cell", col), if empty { "—".into() } else { cell.text })
                 .when(column.mono, |el| {
                     el.font_family(theme::MONO_FONT_FAMILY)
                         .text_size(theme::TEXT_MONO)
@@ -658,8 +656,7 @@ impl TableState {
                 .when(column.muted || cell.muted, |el| {
                     el.text_color(theme::TEXT_2)
                 })
-                .when(empty, |el| el.text_color(theme::BORDER_STRONG))
-                .child(if empty { "—".into() } else { cell.text });
+                .when(empty, |el| el.text_color(theme::BORDER_STRONG));
             frame.children(cell.dot.map(status_dot)).child(text)
         });
         div()
