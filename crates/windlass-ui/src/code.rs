@@ -3,7 +3,8 @@
 //! [`SYNTAX_STRING`](theme::SYNTAX_STRING), comments
 //! [`SYNTAX_COMMENT`](theme::SYNTAX_COMMENT), the rest
 //! [`SYNTAX_PLAIN`](theme::SYNTAX_PLAIN)), optional line numbers and a
-//! copy button. [`CodeView::diff`] draws a unified diff in the same frame.
+//! copy button (in a column of its own at the right, so it never covers
+//! the first line). [`CodeView::diff`] draws a unified diff in the same frame.
 //!
 //! The highlighting is a small line tokenizer ([`tokenize`], pure and
 //! tested) for the languages a shell shows: JSON, YAML, SQL and plain
@@ -410,7 +411,8 @@ impl CodeView {
         self
     }
 
-    /// The copy button in the top-right corner (on by default).
+    /// The copy button at the top right, in a column of its own beside the
+    /// text (on by default).
     pub fn copy_button(mut self, on: bool) -> Self {
         self.copy = on;
         self
@@ -469,9 +471,7 @@ fn copy_button(
     let done = *copied.read(cx);
     div()
         .id(ElementId::from((id.clone(), SharedString::from("copy"))))
-        .absolute()
-        .top(theme::SPACE_8)
-        .right(theme::SPACE_8)
+        .flex_none()
         .size(px(26.))
         .flex()
         .items_center()
@@ -585,7 +585,24 @@ impl RenderOnce for CodeView {
             );
         let copy = self
             .copy
-            .then(|| copy_button(&self.id, self.text.clone(), window, cx));
+            .then(|| copy_button(&self.id, self.text.clone(), window, cx))
+            // Beside the scrolling text, not over it: a long first line
+            // scrolls under nothing.
+            .map(|button| {
+                div()
+                    .flex_none()
+                    .pt(if self.framed {
+                        theme::SPACE_4
+                    } else {
+                        theme::SPACE_8
+                    })
+                    .pr(if self.framed {
+                        theme::SPACE_4
+                    } else {
+                        theme::SPACE_8
+                    })
+                    .child(button)
+            });
         let scroll_id = ElementId::from((self.id.clone(), SharedString::from("scroll")));
         div()
             .id(self.id)
@@ -607,13 +624,19 @@ impl RenderOnce for CodeView {
             .text_color(theme::SYNTAX_PLAIN)
             .child(
                 div()
-                    .id(scroll_id)
                     .flex_1()
                     .min_h_0()
-                    .overflow_scroll()
-                    .child(content),
+                    .flex()
+                    .child(
+                        div()
+                            .id(scroll_id)
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_scroll()
+                            .child(content),
+                    )
+                    .children(copy),
             )
-            .children(copy)
     }
 }
 

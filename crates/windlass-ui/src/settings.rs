@@ -348,7 +348,7 @@ pub fn nav_item(
                     .hover(|s| s.bg(theme::HOVER).text_color(theme::TEXT))
             }
         })
-        .child(div().truncate().child(label.into()))
+        .child(ui::truncated("label", label).flex_1())
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
@@ -384,9 +384,7 @@ pub fn row(
                 .min_w_0()
                 .gap(px(2.))
                 .child(div().child(label.into()))
-                .children(
-                    description.map(|d| div().text_caption().text_color(theme::TEXT_3).child(d)),
-                ),
+                .children(description.map(|d| div().text_note().child(d))),
         )
         .child(
             ui::h_flex()
@@ -514,8 +512,7 @@ pub fn section_body(section: &SettingsSection, window: &mut Window, cx: &mut App
                     .pt(theme::SPACE_12)
                     .border_t_1()
                     .border_color(theme::HAIRLINE_SOFT)
-                    .text_caption()
-                    .text_color(theme::TEXT_3)
+                    .text_note()
                     .child(note),
             )
         })

@@ -2253,7 +2253,15 @@ unchanged; anything else is an environment's `[network]` table, and
     (a test fails if any `ThemeColor` field falls outside the tokens). The
     window's rem is `REM` (15 px), so the widget library's `text_xs`,
     `text_sm`, `text_base`, `text_lg` and `text_2xl` land on the 11, 13,
-    15, 17 and 22 px steps and its `h_8` controls are 30 px.
+    15, 17 and 22 px steps and its `h_8` controls are 30 px; the widgets'
+    text (inputs, selects, checkbox and switch labels, buttons) is its
+    `text_sm`, the 13 px body. `ui::root` makes 13 px (`TEXT_BODY`) the
+    window's default text, so text a view leaves unsized is body text, not
+    the 15 px rem. Mono is for identifiers, paths, numbers, code, key caps
+    and uppercase section labels; sentences (hints, row descriptions,
+    notes, empty and error details, approval-card prose) are Geist at 12
+    px (`TEXT_NOTE`, `TextScale::text_note`, `caption::note`), never a
+    mono caption.
   - `top_bar` (UI overhaul, step 2b): `TopBar`, the bar every app wears
     (`TOP_BAR_H`): the wordmark (the product's lowercase name and an accent
     period), `ContextPill`s (mono label, optional chip such as `PROD`, a
@@ -2371,7 +2379,8 @@ unchanged; anything else is an environment's `[network]` table, and
       key/value list); `ui::inspector_split` puts it right of the page,
       resizable from 320 to 760 px.
     - `code`: `CodeView`, read-only Geist Mono 12/20 with the `SYNTAX_*`
-      colors, optional line numbers, a copy button, and `CodeView::diff`.
+      colors, optional line numbers, a copy button in a column of its own
+      at the right (it never covers the first line), and `CodeView::diff`.
       Its highlighting is a small line tokenizer (`code::tokenize`: JSON,
       YAML, SQL, plain): four colors don't need gpui-component's
       tree-sitter highlighter and its theme plumbing.
@@ -2381,7 +2390,11 @@ unchanged; anything else is an environment's `[network]` table, and
       `ghost_button`), `nav` (`Nav`/`NavGroup`/`NavItem`: mono group
       captions, icon + label + mono count, accent count for attention,
       30 px items, optional folding) and `caption` (`section_label`, the
-      one mono uppercase label every pane uses).
+      one mono uppercase label every pane uses; `note`, a sentence in 12 px
+      Geist). `ui::truncated` is a one-line label cut with an ellipsis
+      that shows the whole text in a tooltip while it is cut (measured at
+      layout, so a label that fits has none): table cells, nav items and
+      the settings nav use it, and so do apps' tree rows.
     - `examples/gallery.rs` (`cargo run -p windlass-ui --example gallery`)
       shows them all in an app-shaped window with fake data.
   - Stayed in the app: requests, responses, environments, the sidebar, the
