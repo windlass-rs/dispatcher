@@ -15,6 +15,17 @@ use crate::present::{self, BadgeTone, StatusClass, TemplateVar, VarStatus};
 
 pub use windlass_ui::ui::*;
 
+/// A short line of prose under or beside a control (a hint, a status
+/// sentence): 12 px sans in [`TEXT_3`](windlass_ui::theme::TEXT_3).
+/// Captions in mono are for identifiers and numbers, not sentences.
+pub fn hint(text: impl Into<gpui::SharedString>) -> gpui::Div {
+    use windlass_ui::theme;
+    gpui::div()
+        .text_size(px(12.))
+        .text_color(theme::TEXT_3)
+        .child(text.into())
+}
+
 /// A request's method as a mono chip: neutral for reads, brighter for
 /// writes, soft red for deletes (no rainbow: the theme has one accent).
 pub fn method_chip(method: &str) -> gpui::Div {

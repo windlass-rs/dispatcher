@@ -1323,14 +1323,16 @@ impl DispatcherApp {
                 "Open Workspace…",
                 PaletteCommand::Ui(UiCommand::OpenWorkspace),
             )
-            .group(group)
-            .bound_to(&OpenWorkspace, window),
+            .group(group),
             palette::PaletteEntry::ui(
                 "Open Sample Workspace",
                 PaletteCommand::Ui(UiCommand::OpenSampleWorkspace),
             )
             .group(group),
         ];
+        if let Some(keys) = ui::binding_label(&OpenWorkspace, Some(APP_CONTEXT), window) {
+            entries[0].shortcut = Some(keys);
+        }
         let open = self.workspace.as_ref().map(|w| PathBuf::from(&w.root));
         if let Some(last) = config::last_workspace().filter(|l| Some(l) != open.as_ref()) {
             entries.push(
@@ -1359,10 +1361,11 @@ impl DispatcherApp {
                     PaletteCommand::Environment(e.key.clone()),
                 )
                 .group(palette::ENVIRONMENT_GROUP);
-                entry.detail = e.key.clone();
-                if current.as_deref() == Some(e.key.as_str()) {
-                    entry = entry.shortcut("current");
-                }
+                entry.detail = if current.as_deref() == Some(e.key.as_str()) {
+                    format!("{} · current", e.key)
+                } else {
+                    e.key.clone()
+                };
                 entry
             })
             .collect();
@@ -1732,8 +1735,13 @@ impl Focusable for DispatcherApp {
 
 impl Render for DispatcherApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let no_request = self.request_editor.read(cx).request_id().is_none();
         let center = if self.workspace.is_none() {
             ui::resizable_panel().child(self.render_empty(cx))
+        } else if no_request {
+            // Nothing to send yet: the editor's empty state alone, not a
+            // response pane asking to send.
+            ui::resizable_panel().child(self.request_editor.clone())
         } else {
             ui::resizable_panel().child(
                 ui::v_resizable("editor-response")

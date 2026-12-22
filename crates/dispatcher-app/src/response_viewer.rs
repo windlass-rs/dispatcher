@@ -422,12 +422,9 @@ impl ResponseViewer {
                 .when_some(self.checks.as_ref(), |row, checks| {
                     let total = checks.passed + checks.failed;
                     let chip = if checks.ok() {
-                        state_chip(Tone::Success, format!("{total} checks passed"))
+                        state_chip(Tone::Success, present::checks_passed(total))
                     } else {
-                        state_chip(
-                            Tone::Danger,
-                            format!("{} of {total} checks failed", checks.failed),
-                        )
+                        state_chip(Tone::Danger, present::checks_failed(checks.failed, total))
                     };
                     row.child(chip)
                 })
@@ -521,7 +518,7 @@ impl ResponseViewer {
                         .flex_none()
                         .px(theme::SPACE_16)
                         .py(theme::SPACE_6)
-                        .text_caption()
+                        .text_size(px(12.))
                         .bg(theme::ACCENT_SOFT_BG)
                         .text_color(theme::ACCENT)
                         .child(format!(
@@ -555,10 +552,13 @@ impl ResponseViewer {
                     .h(px(36.))
                     .px(theme::SPACE_16)
                     .gap(theme::SPACE_10)
-                    .text_caption()
-                    .text_color(theme::TEXT_3)
-                    .child(format!("{} headers", response.headers.len()))
-                    .child(div().flex_1().child(note))
+                    .child(
+                        div()
+                            .text_caption()
+                            .text_color(theme::TEXT_3)
+                            .child(format!("{} headers", response.headers.len())),
+                    )
+                    .child(ui::hint(note).flex_1())
                     .child(
                         Button::new("copy-headers")
                             .ghost()

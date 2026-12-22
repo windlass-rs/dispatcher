@@ -427,6 +427,26 @@ pub fn capture_import_summary(output: &Value) -> String {
     message
 }
 
+/// The checks chip after a send where every check passed: `1 check
+/// passed`, `3 checks passed`.
+pub fn checks_passed(total: usize) -> String {
+    match total {
+        1 => "1 check passed".to_owned(),
+        n => format!("{n} checks passed"),
+    }
+}
+
+/// The checks chip after a send with failures: `Check failed` (the only
+/// one), `2 checks failed` (all), `1 of 3 checks failed`.
+pub fn checks_failed(failed: usize, total: usize) -> String {
+    let noun = if total == 1 { "check" } else { "checks" };
+    match (failed, total) {
+        (1, 1) => "Check failed".to_owned(),
+        (f, t) if f == t => format!("{f} {noun} failed"),
+        (f, t) => format!("{f} of {t} {noun} failed"),
+    }
+}
+
 /// The notification after a palette action ran: its title and what came
 /// back in words, never the raw JSON. A list output is counted (`List
 /// requests: 12 requests`), a `message` is shown, anything else is `done`.
@@ -803,5 +823,14 @@ mod summary_tests {
             "Create: done"
         );
         assert_eq!(action_result_summary("Ping", &json!(null)), "Ping: done");
+    }
+
+    #[test]
+    fn check_counts_read_as_words() {
+        assert_eq!(checks_passed(1), "1 check passed");
+        assert_eq!(checks_passed(3), "3 checks passed");
+        assert_eq!(checks_failed(1, 1), "Check failed");
+        assert_eq!(checks_failed(2, 2), "2 checks failed");
+        assert_eq!(checks_failed(1, 3), "1 of 3 checks failed");
     }
 }

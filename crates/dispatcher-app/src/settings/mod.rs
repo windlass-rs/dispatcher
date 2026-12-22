@@ -1143,11 +1143,7 @@ fn app_config_path() -> Option<PathBuf> {
 
 /// A quiet line of text under a section's rows.
 fn note(text: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .pt(theme::SPACE_8)
-        .text_caption()
-        .text_color(theme::TEXT_3)
-        .child(text.into())
+    ui::hint(text).pt(theme::SPACE_8)
 }
 
 /// A failure line.

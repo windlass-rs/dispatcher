@@ -47,7 +47,7 @@ use crate::{
     settings::Load,
     ui::{
         self, Button, ButtonVariants as _, Disableable as _, IconName, Input, InputEvent,
-        InputState, NoticeKind, Root, Select, SelectState, Selectable as _, Sizable as _,
+        InputState, NoticeKind, Root, Select, SelectState, Sizable as _,
     },
 };
 
@@ -1285,18 +1285,12 @@ fn secret_error(e: &ActionError) -> String {
 
 /// A quiet line of text.
 fn note(text: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .text_caption()
-        .text_color(theme::TEXT_3)
-        .child(text.into())
+    ui::hint(text)
 }
 
 /// A failure line.
 fn danger(text: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .text_caption()
-        .text_color(theme::DANGER)
-        .child(text.into())
+    ui::hint(text).text_color(theme::DANGER)
 }
 
 /// A sub-heading inside the page (mono uppercase caption).
@@ -1390,12 +1384,23 @@ impl EnvEditor {
             }))
             .child(div().h(theme::SPACE_8))
             .child(
-                Button::new("new-environment")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Plus)
-                    .label("New environment")
-                    .selected(new_active)
+                ui::h_flex()
+                    .id("new-environment")
+                    .h(px(30.))
+                    .px(theme::SPACE_8)
+                    .gap(theme::SPACE_8)
+                    .rounded(theme::RADIUS_SM)
+                    .cursor_pointer()
+                    .map(|el| {
+                        if new_active {
+                            el.bg(theme::RAISED).text_color(theme::TEXT)
+                        } else {
+                            el.text_color(theme::TEXT_2)
+                                .hover(|s| s.bg(theme::HOVER).text_color(theme::TEXT))
+                        }
+                    })
+                    .child(ui::Icon::new(IconName::Plus).size(px(14.)))
+                    .child("New environment")
                     .on_click(cx.listener(|this, _, window, cx| this.show_new(window, cx))),
             )
     }

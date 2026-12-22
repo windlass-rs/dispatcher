@@ -973,7 +973,7 @@ impl RequestEditor {
                             .py(theme::SPACE_8)
                             .border_t_1()
                             .border_color(theme::HAIRLINE_SOFT)
-                            .text_caption()
+                            .text_size(px(12.))
                             .text_color(color)
                             .child(hint),
                     )
@@ -1005,7 +1005,7 @@ impl RequestEditor {
                     .px(theme::SPACE_16)
                     .py(theme::SPACE_8)
                     .gap(theme::SPACE_8)
-                    .text_caption()
+                    .text_size(px(12.))
                     .text_color(theme::TEXT_3)
                     .child("Body type")
                     .child(
@@ -1381,7 +1381,7 @@ impl Render for RequestEditor {
                         .pb(theme::SPACE_6)
                         .gap(theme::SPACE_6)
                         .flex_none()
-                        .text_caption()
+                        .text_size(px(12.))
                         .text_color(theme::ACCENT)
                         .child(ui::Icon::new(IconName::TriangleAlert).xsmall())
                         .child(hint),
@@ -1393,7 +1393,7 @@ impl Render for RequestEditor {
                         .px(theme::SPACE_16)
                         .pb(theme::SPACE_6)
                         .flex_none()
-                        .text_caption()
+                        .text_size(px(12.))
                         .text_color(theme::DANGER)
                         .child(hint),
                 )

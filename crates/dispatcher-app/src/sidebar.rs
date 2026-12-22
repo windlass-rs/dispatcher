@@ -425,6 +425,7 @@ impl Render for Sidebar {
                                 ui::h_flex()
                                     .w_full()
                                     .gap(theme::SPACE_8)
+                                    .text_size(theme::TEXT_BODY)
                                     .text_color(if selected { theme::TEXT } else { theme::TEXT_2 })
                                     .child(leading)
                                     .child(
