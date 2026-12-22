@@ -608,12 +608,10 @@ impl Sidebar {
             RowKind::Index => Some(tag("idx").into_any_element()),
             _ => None,
         };
-        let label = div()
+        // Cut labels show their whole text on hover.
+        let label = ui::truncated("label", row.label.clone())
             .flex_shrink(1.)
-            .min_w_0()
-            .max_w(px(200.))
-            .truncate()
-            .child(row.label.clone());
+            .max_w(px(200.));
         let label = match row.kind {
             RowKind::Workspace => label
                 .font_weight(theme::WEIGHT_MEDIUM)
@@ -639,9 +637,9 @@ impl Sidebar {
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .flex()
                 .text_caption()
-                .child(detail)
+                .child(ui::truncated("detail", detail).flex_1())
         };
         ui::h_flex()
             .id(("tree-row", ix))

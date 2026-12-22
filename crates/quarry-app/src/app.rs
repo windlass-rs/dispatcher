@@ -970,7 +970,13 @@ impl QuarryApp {
         status::bar(cx)
             .child(status::backend_indicator(self.api.mode(), note, cx))
             .child(div().flex_none().text_color(theme::TEXT_2).child(where_))
-            .child(div().flex_1().min_w_0().truncate().children(detail))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .children(detail.map(|d| ui::truncated("status-detail", d).flex_1())),
+            )
             .children(workspace)
     }
 }
