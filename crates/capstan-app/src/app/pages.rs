@@ -34,20 +34,30 @@ fn since_ms(ms: u64) -> Duration {
 }
 
 impl CapstanApp {
+    /// Where Apply puts objects that name no namespace, and whether that is
+    /// a fallback because every namespace is shown ([`model::apply_namespace`]).
+    pub(crate) fn apply_namespace(&self) -> (String, bool) {
+        let context_default = self.context_row().and_then(|c| c.namespace.clone());
+        model::apply_namespace(self.namespace.as_deref(), context_default.as_deref())
+    }
+
     pub(crate) fn render_apply(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.dry_run_current(cx);
         let prod = self.context_row().is_none_or(|c| c.prod);
-        let target = match &self.namespace {
-            Some(ns) => format!("{} / {ns}", self.context.as_deref().unwrap_or("no context")),
-            None => format!(
-                "{} / default",
-                self.context.as_deref().unwrap_or("no context")
-            ),
-        };
+        let (namespace, fallback) = self.apply_namespace();
+        let context = self.context.as_deref().unwrap_or("no context");
         let header = PageHeader::new("Apply manifest")
-            .subtitle(format!(
-                "{target} · server-side apply as capstan · objects without a namespace go here"
-            ))
+            .subtitle(if fallback {
+                format!(
+                    "{context} / {namespace} · Apply needs one namespace: objects without one \
+                     go here · server-side apply as capstan"
+                )
+            } else {
+                format!(
+                    "{context} / {namespace} · objects without a namespace go here · \
+                     server-side apply as capstan"
+                )
+            })
             .when(prod, |h| h.title_suffix(chip::prod_chip()))
             .child(
                 secondary_button(

@@ -353,7 +353,7 @@ impl CapstanApp {
             list_error: None,
             context: saved.context.clone(),
             namespaces: Vec::new(),
-            namespace: saved.namespace.clone(),
+            namespace: model::chosen_namespace(saved.namespace.clone()),
             kind,
             table: None,
             table_error: None,
@@ -547,7 +547,7 @@ impl CapstanApp {
     }
 
     /// The context's namespace, else `default`.
-    fn default_namespace(&self) -> String {
+    pub(crate) fn default_namespace(&self) -> String {
         self.context_row()
             .and_then(|c| c.namespace.clone())
             .unwrap_or_else(|| "default".to_owned())
@@ -679,7 +679,7 @@ impl CapstanApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.namespace = namespace;
+        self.namespace = model::chosen_namespace(namespace);
         self.clear_selection(cx);
         self.remember();
         self.load_table(cx);

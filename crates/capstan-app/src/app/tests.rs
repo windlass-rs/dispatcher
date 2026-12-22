@@ -549,3 +549,29 @@ fn the_palette_groups_entries_and_shows_their_keys(cx: &mut TestAppContext) {
     assert!(find("Refresh").shortcut.is_some());
     assert!(find("Switch context…").shortcut.is_some());
 }
+
+#[gpui::test]
+fn apply_names_its_namespace_when_every_namespace_is_shown(cx: &mut TestAppContext) {
+    let mut h = open(cx);
+    h.cx.update(|window, cx| {
+        h.app.update(cx, |app, cx| {
+            app.set_namespace(Some(String::new()), window, cx);
+        });
+    });
+    // A blank namespace is every namespace, never an empty label.
+    assert_eq!(h.read(|app, _| app.namespace.clone()), None);
+    h.app.update(h.cx, |app, cx| app.show(View::Apply, cx));
+    let (namespace, fallback, input, place) = h.read(|app, _| {
+        let (ns, fallback) = app.apply_namespace();
+        (
+            ns,
+            fallback,
+            app.apply_input("x").unwrap(),
+            model::place_label(app.context.as_deref(), app.namespace.as_deref()),
+        )
+    });
+    // kind-dev names no namespace of its own: `default`, and Apply says so.
+    assert_eq!((namespace.as_str(), fallback), ("default", true));
+    assert_eq!(input["namespace"], json!("default"));
+    assert_eq!(place, "kind-dev · all namespaces");
+}

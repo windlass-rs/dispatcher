@@ -146,16 +146,30 @@ impl CapstanApp {
         if let Some(label) = badge.label() {
             context = context.chip(label).danger(true);
         }
-        let namespace = ContextPill::new(
-            "namespace-pill",
-            self.namespace
-                .clone()
-                .unwrap_or_else(|| "all namespaces".to_owned()),
-        )
-        .tooltip("Switch namespace (⌘⇧N)")
-        .on_click(
-            cx.listener(|this, _, window, cx| this.pick_namespace(&PickNamespace, window, cx)),
-        );
+        // Apply works in one namespace: with every namespace shown, the
+        // pill names the one it will use.
+        let (label, tooltip) = match (&self.namespace, self.view) {
+            (Some(ns), _) => (ns.clone(), "Switch namespace (⌘⇧N)".to_owned()),
+            (None, View::Apply) => {
+                let ns = self.apply_namespace().0;
+                (
+                    ns.clone(),
+                    format!(
+                        "Apply needs one namespace: objects without one go to {ns}. Switch \
+                         namespace (⌘⇧N)"
+                    ),
+                )
+            }
+            (None, _) => (
+                "all namespaces".to_owned(),
+                "Switch namespace (⌘⇧N)".to_owned(),
+            ),
+        };
+        let namespace = ContextPill::new("namespace-pill", label)
+            .tooltip(tooltip)
+            .on_click(
+                cx.listener(|this, _, window, cx| this.pick_namespace(&PickNamespace, window, cx)),
+            );
         let pending = self.approvals.read(cx).count();
         TopBar::new("capstan")
             .integrated(true)
@@ -327,11 +341,7 @@ impl CapstanApp {
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let note = SharedString::from(self.api.note());
         let prod = self.context_row().is_some_and(|r| r.prod);
-        let place = match (&self.context, &self.namespace) {
-            (Some(c), Some(ns)) => format!("{c} · {ns}"),
-            (Some(c), None) => format!("{c} · all namespaces"),
-            (None, _) => "no context".to_owned(),
-        };
+        let place = model::place_label(self.context.as_deref(), self.namespace.as_deref());
         let forwards = self.forwards.len();
         status::bar(cx)
             .child(status::backend_indicator(self.api.mode(), note, cx))

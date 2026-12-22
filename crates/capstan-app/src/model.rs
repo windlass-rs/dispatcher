@@ -521,6 +521,44 @@ pub fn facts(kind: &str, object: &Value) -> Vec<(&'static str, String)> {
     out
 }
 
+/// A namespace as chosen: blank (or only spaces) means every namespace,
+/// so no label ever prints an empty one.
+pub fn chosen_namespace(namespace: Option<String>) -> Option<String> {
+    namespace
+        .map(|ns| ns.trim().to_owned())
+        .filter(|ns| !ns.is_empty())
+}
+
+/// The status bar's place: `kind-dev · shop`, `kind-dev · all namespaces`,
+/// `no context`.
+pub fn place_label(context: Option<&str>, namespace: Option<&str>) -> String {
+    let namespace = namespace.map(str::trim).filter(|ns| !ns.is_empty());
+    match (context.map(str::trim).filter(|c| !c.is_empty()), namespace) {
+        (Some(c), Some(ns)) => format!("{c} · {ns}"),
+        (Some(c), None) => format!("{c} · all namespaces"),
+        (None, _) => "no context".to_owned(),
+    }
+}
+
+/// Where Apply puts objects that name no namespace: the namespace shown,
+/// else (every namespace shown) the context's own, else `default`; and
+/// whether that is a fallback (the window shows every namespace, and Apply
+/// needs one).
+pub fn apply_namespace(namespace: Option<&str>, context_default: Option<&str>) -> (String, bool) {
+    let pick = |ns: Option<&str>| {
+        ns.map(str::trim)
+            .filter(|ns| !ns.is_empty())
+            .map(str::to_owned)
+    };
+    match pick(namespace) {
+        Some(ns) => (ns, false),
+        None => (
+            pick(context_default).unwrap_or_else(|| "default".to_owned()),
+            true,
+        ),
+    }
+}
+
 /// An object picked in the table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picked {
@@ -880,6 +918,33 @@ mod tests {
         let rows = rows_of(&events, kind);
         assert_eq!(rows[0].id, "web/x.1");
         assert_eq!(rows[0].cells.len(), 5);
+    }
+
+    #[test]
+    fn labels_never_print_an_empty_namespace() {
+        assert_eq!(chosen_namespace(Some(String::new())), None);
+        assert_eq!(
+            chosen_namespace(Some(" shop ".into())).as_deref(),
+            Some("shop")
+        );
+        assert_eq!(place_label(Some("dev"), Some("shop")), "dev · shop");
+        assert_eq!(place_label(Some("dev"), None), "dev · all namespaces");
+        assert_eq!(place_label(Some("dev"), Some("")), "dev · all namespaces");
+        assert_eq!(place_label(None, Some("shop")), "no context");
+        // All namespaces: Apply names the one it will use.
+        assert_eq!(
+            apply_namespace(None, Some("team-a")),
+            ("team-a".into(), true)
+        );
+        assert_eq!(apply_namespace(None, None), ("default".into(), true));
+        assert_eq!(
+            apply_namespace(Some(""), Some(" ")),
+            ("default".into(), true)
+        );
+        assert_eq!(
+            apply_namespace(Some("shop"), Some("team-a")),
+            ("shop".into(), false)
+        );
     }
 
     #[test]
