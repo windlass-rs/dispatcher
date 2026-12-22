@@ -20,20 +20,27 @@ use dispatcher_core::{
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px, relative,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use indexmap::IndexMap;
 use serde_json::json;
+use windlass_ui::{
+    button::{primary_button, secondary_button},
+    chip::{Tone, kbd, kbd_on_accent, status_dot},
+    empty::EmptyState,
+    inspector::Tabs,
+    theme::{self, TextScale as _},
+};
 
 use crate::{
-    actions::{CancelSend, Invoke},
+    actions::{APP_CONTEXT, CancelSend, Invoke},
     api::Api,
     expect_rows, present,
     ui::{
-        self, ActiveTheme as _, Button, ButtonVariants as _, Checkbox, Editor, EditorState, Escape,
-        IconName, Input, InputEvent, InputState, Select, SelectEvent, SelectState, Sizable as _,
-        Tab, TabBar,
+        self, Button, ButtonVariants as _, Checkbox, Editor, EditorState, Escape, IconName, Input,
+        InputEvent, InputState, Select, SelectEvent, SelectState, Sizable as _,
     },
 };
 
@@ -155,6 +162,8 @@ pub enum SaveStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorEvent {
     Notify(String),
+    /// The empty editor's "New request".
+    NewRequest,
 }
 
 pub struct RequestEditor {
@@ -938,11 +947,10 @@ impl RequestEditor {
             RequestTab::Headers => render_kv(KvList::Headers, &self.headers, cx),
             RequestTab::Body => self.render_body(cx),
             RequestTab::Expect => {
-                let theme = cx.theme();
                 let (color, hint) = match self.expect_draft(cx) {
-                    Err(e) => (theme.danger, format!("Not saved: {e}")),
+                    Err(e) => (theme::DANGER, format!("Not saved: {e}")),
                     Ok(_) => (
-                        theme.muted_foreground,
+                        theme::TEXT_3,
                         format!(
                             "{}. Expected: a value, ~regex for headers, JSON or text for $ paths \
                              ({{\"exists\": true}}, {{\"type\": \"string\"}}). Captures feed later \
@@ -958,23 +966,26 @@ impl RequestEditor {
                         &self.expect,
                         cx,
                     )))
-                    .child(div().px_3().py_2().text_xs().text_color(color).child(hint))
+                    .child(
+                        div()
+                            .flex_none()
+                            .px(theme::SPACE_16)
+                            .py(theme::SPACE_8)
+                            .border_t_1()
+                            .border_color(theme::HAIRLINE_SOFT)
+                            .text_size(px(12.))
+                            .text_color(color)
+                            .child(hint),
+                    )
                     .into_any_element()
             }
         }
     }
 
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
         let content = match self.body_kind_value {
-            BodyKind::None => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(muted)
-                .child("This request has no body")
+            BodyKind::None => EmptyState::new("This request has no body")
+                .detail("Pick json, text or form above to add one.")
                 .into_any_element(),
             BodyKind::Json => div()
                 .size_full()
@@ -988,21 +999,22 @@ impl RequestEditor {
         };
         ui::v_flex()
             .size_full()
-            .p_2()
-            .gap_2()
             .child(
                 ui::h_flex()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(muted)
+                    .flex_none()
+                    .px(theme::SPACE_16)
+                    .py(theme::SPACE_8)
+                    .gap(theme::SPACE_8)
+                    .text_size(px(12.))
+                    .text_color(theme::TEXT_3)
                     .child("Body type")
                     .child(
                         div()
-                            .w(px(110.))
+                            .min_w(px(96.))
                             .child(Select::new(&self.body_kind).small()),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(content))
+            .child(div().flex_1().min_h_0().px(theme::SPACE_8).child(content))
             .into_any_element()
     }
 
@@ -1022,15 +1034,6 @@ impl RequestEditor {
             name.into()
         } else {
             format!("{name} ({n})").into()
-        }
-    }
-
-    fn status_label(&self) -> &str {
-        match &self.status {
-            SaveStatus::Saved => "Saved",
-            SaveStatus::Edited => "Edited",
-            SaveStatus::Saving => "Saving…",
-            SaveStatus::Failed(_) => "Not saved",
         }
     }
 }
@@ -1130,179 +1133,256 @@ pub fn diff_patch(base: &Request, draft: &Request) -> Option<RequestPatch> {
 }
 
 fn render_kv(list: KvList, rows: &[KvRow], cx: &mut Context<RequestEditor>) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
     let last = rows.len().saturating_sub(1);
+    let (name_title, value_title) = if list == KvList::Expect {
+        ("CHECK", "EXPECTED")
+    } else {
+        ("NAME", "VALUE")
+    };
     ui::v_flex()
         .size_full()
-        .p_2()
-        .gap_1()
         .child(
             ui::h_flex()
-                .gap_2()
-                .px_1()
-                .text_xs()
-                .text_color(muted)
-                .child(div().w(px(20.)))
-                .child(div().flex_1().child(if list == KvList::Expect {
-                    "Check"
-                } else {
-                    "Name"
-                }))
-                .child(div().flex_1().child(if list == KvList::Expect {
-                    "Expected"
-                } else {
-                    "Value"
-                }))
-                .child(div().w(px(24.))),
+                .flex_none()
+                .h(theme::HEADER_ROW_H)
+                .px(theme::SPACE_16)
+                .gap(theme::SPACE_8)
+                .font_family(theme::MONO_FONT_FAMILY)
+                .text_size(theme::TEXT_CAPTION)
+                .text_color(theme::TEXT_3)
+                .child(div().w(px(20.)).flex_none())
+                .child(div().flex_1().min_w_0().child(name_title))
+                .child(div().flex_1().min_w_0().child(value_title))
+                .child(div().w(px(24.)).flex_none()),
         )
-        .children(rows.iter().enumerate().map(|(ix, row)| {
-            let id = format!("{list:?}-{ix}");
-            ui::h_flex()
-                .gap_2()
-                // Checks have no enabled flag: remove a row instead.
+        .child(
+            div()
+                .id(SharedString::from(format!("{list:?}-rows")))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
                 .child(
-                    div()
-                        .w(px(20.))
-                        .flex()
-                        .justify_center()
-                        .when(list != KvList::Expect, |d| {
-                            d.child(
-                                Checkbox::new(SharedString::from(format!("{id}-on")))
-                                    .checked(row.enabled)
-                                    .on_click(cx.listener(
-                                        move |this, checked: &bool, window, cx| {
-                                            this.toggle_row(list, ix, *checked, window, cx);
-                                        },
-                                    )),
-                            )
-                        }),
-                )
-                .child(div().flex_1().child(Input::new(&row.name).small()))
-                .child(div().flex_1().child(Input::new(&row.value).small()))
-                .child(div().w(px(24.)).when(ix < last, |d| {
-                    d.child(
-                        Button::new(SharedString::from(format!("{id}-rm")))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .tooltip("Remove")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.remove_row(list, ix, window, cx);
-                            })),
-                    )
-                }))
-        }))
+                    ui::v_flex()
+                        .w_full()
+                        .px(theme::SPACE_16)
+                        .pb(theme::SPACE_8)
+                        .gap(theme::SPACE_4)
+                        .children(rows.iter().enumerate().map(|(ix, row)| {
+                            let id = format!("{list:?}-{ix}");
+                            ui::h_flex()
+                                .h(theme::CONTROL_H)
+                                .gap(theme::SPACE_8)
+                                // Checks have no enabled flag: remove a row instead.
+                                .child(div().w(px(20.)).flex_none().flex().justify_center().when(
+                                    list != KvList::Expect,
+                                    |d| {
+                                        d.child(
+                                            Checkbox::new(SharedString::from(format!("{id}-on")))
+                                                .checked(row.enabled)
+                                                .on_click(cx.listener(
+                                                    move |this, checked: &bool, window, cx| {
+                                                        this.toggle_row(
+                                                            list, ix, *checked, window, cx,
+                                                        );
+                                                    },
+                                                )),
+                                        )
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(Input::new(&row.name).small()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(Input::new(&row.value).small()),
+                                )
+                                .child(div().w(px(24.)).flex_none().when(ix < last, |d| {
+                                    d.child(
+                                        Button::new(SharedString::from(format!("{id}-rm")))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Close)
+                                            .tooltip("Remove")
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.remove_row(list, ix, window, cx);
+                                            })),
+                                    )
+                                }))
+                        })),
+                ),
+        )
         .into_any_element()
 }
 
-impl Render for RequestEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        if self.loaded.is_none() {
-            return ui::v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .bg(theme.background)
-                .text_sm()
-                .text_color(muted)
-                .child("Select a request in the sidebar, or create one with +")
-                .into_any_element();
-        }
-        let name = self
+impl RequestEditor {
+    /// The request's name, its id and save state, then how it is sent:
+    /// mode, browser profile and the browser-cookies switch.
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (name, id) = self
             .loaded
             .as_ref()
-            .map(|l| l.base.name.clone())
+            .map(|l| (l.base.name.clone(), l.id.to_string()))
             .unwrap_or_default();
+        let (tone, status_text) = match &self.status {
+            SaveStatus::Saved => (Tone::Neutral, "Saved"),
+            SaveStatus::Edited => (Tone::Accent, "Edited"),
+            SaveStatus::Saving => (Tone::Accent, "Saving"),
+            SaveStatus::Failed(_) => (Tone::Danger, "Not saved"),
+        };
+        let failure = match &self.status {
+            SaveStatus::Failed(message) => Some(SharedString::from(message.clone())),
+            _ => None,
+        };
+        ui::h_flex()
+            .flex_none()
+            .h(px(44.))
+            .px(theme::SPACE_16)
+            .gap(theme::SPACE_10)
+            .border_b_1()
+            .border_color(theme::HAIRLINE)
+            .child(
+                ui::h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(theme::SPACE_8)
+                    .child(div().min_w_0().truncate().text_emphasis().child(name))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_mono()
+                            .text_color(theme::TEXT_3)
+                            .child(id),
+                    ),
+            )
+            .child(div().min_w(px(112.)).child(Select::new(&self.mode).small()))
+            .when(self.mode_value == SendMode::Impersonated, |row| {
+                row.child(
+                    div()
+                        .min_w(px(96.))
+                        .child(Select::new(&self.profile).small()),
+                )
+            })
+            // In-page requests use the tab's own cookies.
+            .when(self.mode_value != SendMode::InPage, |row| {
+                row.child(
+                    Checkbox::new("browser-cookies")
+                        .label("Browser cookies")
+                        .small()
+                        .checked(self.browser_cookies)
+                        .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                            this.browser_cookies = *checked;
+                            this.edited(window, cx);
+                        })),
+                )
+            })
+            .child(
+                ui::h_flex()
+                    .id("save-status")
+                    .flex_none()
+                    .gap(theme::SPACE_6)
+                    .text_caption()
+                    .text_color(if tone == Tone::Danger {
+                        theme::DANGER
+                    } else {
+                        theme::TEXT_3
+                    })
+                    .child(status_dot(tone))
+                    .child(status_text)
+                    .when_some(failure, |el, message| {
+                        el.tooltip(move |window, cx| ui::text_tooltip(message.clone(), window, cx))
+                    }),
+            )
+    }
+
+    /// Method, URL and Send (or Cancel while sending).
+    fn render_url_row(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let send_keys = ui::binding_label(&Invoke::send(), Some(APP_CONTEXT), window);
+        let cancel_keys = ui::binding_label(&CancelSend, Some(APP_CONTEXT), window);
+        let send = if self.sending {
+            secondary_button("cancel-send", "Cancel")
+                .h(theme::CONTROL_H)
+                .children(cancel_keys.map(kbd))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(CancelSend), cx))
+                .into_any_element()
+        } else {
+            primary_button("send", "Send")
+                .h(theme::CONTROL_H)
+                .children(send_keys.map(kbd_on_accent))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(Invoke::send()), cx))
+                .into_any_element()
+        };
+        ui::h_flex()
+            .flex_none()
+            .px(theme::SPACE_16)
+            .pt(theme::SPACE_12)
+            .pb(theme::SPACE_8)
+            .gap(theme::SPACE_8)
+            // As wide as OPTIONS and the chevron: the select's natural size.
+            .child(div().w(px(108.)).flex_none().map(|d| {
+                if self.editing_method {
+                    // Escape gives up on the custom method.
+                    d.on_action(cx.listener(|this, _: &Escape, window, cx| {
+                        this.cancel_custom_method(window, cx);
+                    }))
+                    .child(Input::new(&self.custom_method))
+                } else {
+                    d.child(Select::new(&self.method))
+                }
+            }))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.url)))
+            .child(send)
+    }
+}
+
+impl Render for RequestEditor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.loaded.is_none() {
+            let owner = cx.weak_entity();
+            return div()
+                .size_full()
+                .bg(theme::BG)
+                .child(
+                    EmptyState::new("No request open")
+                        .icon(IconName::FileText)
+                        .detail("Pick one in the sidebar, or create a new one.")
+                        .action("New request", move |_, cx| {
+                            owner
+                                .update(cx, |_, cx| cx.emit(EditorEvent::NewRequest))
+                                .ok();
+                        }),
+                )
+                .into_any_element();
+        }
         let selected = RequestTab::ALL
             .iter()
             .position(|t| *t == self.active_tab)
             .unwrap_or(0);
-        let tabs = RequestTab::ALL.map(|t| Tab::new().label(self.tab_label(t, cx)));
-        let send = if self.sending {
-            Button::new("cancel-send")
-                .label("Cancel")
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(CancelSend), cx))
-        } else {
-            Button::new("send")
-                .primary()
-                .label("Send")
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(Invoke::send()), cx))
-        };
-        let status_color = match self.status {
-            SaveStatus::Failed(_) => theme.danger,
-            _ => muted,
-        };
+        let labels: Vec<SharedString> = RequestTab::ALL
+            .iter()
+            .map(|t| self.tab_label(*t, cx))
+            .collect();
+        let owner = cx.weak_entity();
         ui::v_flex()
             .size_full()
-            .bg(theme.background)
-            .child(
-                ui::h_flex()
-                    .h(px(36.))
-                    .px_3()
-                    .gap_3()
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .child(div().flex_1().truncate().child(name))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(status_color)
-                            .child(self.status_label().to_owned()),
-                    ),
-            )
-            .child(
-                ui::h_flex()
-                    .p_2()
-                    .gap_2()
-                    .flex_none()
-                    .child(div().w(px(132.)).flex_none().child(Select::new(&self.mode)))
-                    .when(self.mode_value == SendMode::Impersonated, |row| {
-                        row.child(
-                            div()
-                                .w(px(112.))
-                                .flex_none()
-                                .child(Select::new(&self.profile)),
-                        )
-                    })
-                    .child(div().w(px(116.)).flex_none().map(|d| {
-                        if self.editing_method {
-                            // Escape gives up on the custom method.
-                            d.on_action(cx.listener(|this, _: &Escape, window, cx| {
-                                this.cancel_custom_method(window, cx);
-                            }))
-                            .child(Input::new(&self.custom_method))
-                        } else {
-                            d.child(Select::new(&self.method))
-                        }
-                    }))
-                    .child(div().flex_1().child(Input::new(&self.url)))
-                    // In-page requests use the tab's own cookies.
-                    .when(self.mode_value != SendMode::InPage, |row| {
-                        row.child(
-                            Checkbox::new("browser-cookies")
-                                .label("Browser cookies")
-                                .checked(self.browser_cookies)
-                                .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                                    this.browser_cookies = *checked;
-                                    this.edited(window, cx);
-                                })),
-                        )
-                    })
-                    .child(send),
-            )
+            .bg(theme::BG)
+            .text_body()
+            .child(self.render_header(cx))
+            .child(self.render_url_row(window, cx))
             .when_some(self.url_hint.clone(), |col, hint| {
                 col.child(
                     ui::h_flex()
-                        .px_3()
-                        .pb_1()
-                        .gap_1()
+                        .px(theme::SPACE_16)
+                        .pb(theme::SPACE_6)
+                        .gap(theme::SPACE_6)
                         .flex_none()
-                        .text_xs()
-                        .text_color(theme.warning)
+                        .text_size(px(12.))
+                        .text_color(theme::ACCENT)
                         .child(ui::Icon::new(IconName::TriangleAlert).xsmall())
                         .child(hint),
                 )
@@ -1310,27 +1390,27 @@ impl Render for RequestEditor {
             .when_some(self.method_error.clone(), |col, (_, hint)| {
                 col.child(
                     div()
-                        .px_3()
-                        .pb_1()
+                        .px(theme::SPACE_16)
+                        .pb(theme::SPACE_6)
                         .flex_none()
-                        .text_xs()
-                        .text_color(theme.danger)
+                        .text_size(px(12.))
+                        .text_color(theme::DANGER)
                         .child(hint),
                 )
             })
             .child(
-                TabBar::new("request-tabs")
-                    .underline()
-                    .small()
-                    .px_2()
-                    .selected_index(selected)
-                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        if let Some(tab) = RequestTab::ALL.get(*ix) {
-                            this.active_tab = *tab;
-                            cx.notify();
-                        }
-                    }))
-                    .children(tabs),
+                Tabs::new("request-tabs", labels)
+                    .selected(selected)
+                    .on_select(move |ix, _, cx| {
+                        owner
+                            .update(cx, |this, cx| {
+                                if let Some(tab) = RequestTab::ALL.get(*ix) {
+                                    this.active_tab = *tab;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                    }),
             )
             .child(div().flex_1().min_h_0().child(self.render_tab_content(cx)))
             .into_any_element()

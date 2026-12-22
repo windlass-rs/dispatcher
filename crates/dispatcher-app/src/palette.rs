@@ -6,9 +6,22 @@
 //! entries and infers action inputs from what the window shows.
 
 use dispatcher_core::action::ActionSpec;
+use gpui::Action;
 use serde_json::{Map, Value};
 
 pub use windlass_ui::palette::{Inferred, skeleton};
+
+use crate::actions::{
+    APP_CONTEXT, FindInResponse, FocusUrl, Invoke, OpenSettings, OpenWorkspace, RESPONSE_CONTEXT,
+    ToggleAgentPanel, ToggleSidebar,
+};
+
+/// The heading of the commands that move around the window.
+pub const NAVIGATION_GROUP: &str = "Navigation";
+/// The heading of the workspace picker's entries.
+pub const WORKSPACE_GROUP: &str = "Workspace";
+/// The heading of the environment picker's entries.
+pub const ENVIRONMENT_GROUP: &str = "Environment";
 
 /// UI-only commands. They are not registry actions, so agents can't call them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +36,10 @@ pub enum UiCommand {
     OpenSettings,
     /// The environment editor window.
     EditEnvironments,
+    /// Creates `~/dispatcher-demo` (if needed) and opens it.
+    OpenSampleWorkspace,
+    /// The response viewer's search bar.
+    FindInResponse,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +47,10 @@ pub enum PaletteCommand {
     /// A registry action, by id.
     Registry(String),
     Ui(UiCommand),
+    /// The top bar's environment picker: use this environment.
+    Environment(String),
+    /// The top bar's workspace picker: open the workspace at this path.
+    OpenWorkspaceAt(String),
 }
 
 /// A palette row running a [`PaletteCommand`].
@@ -42,29 +63,62 @@ pub type Palette = windlass_ui::palette::Palette<PaletteCommand>;
 /// Without `show_agent` (the built-in agent is parked, ARCHITECTURE.md §14)
 /// the agent's UI commands and `agent.*` actions are left out.
 pub fn entries(specs: &[ActionSpec], show_agent: bool) -> Vec<PaletteEntry> {
+    let navigation = NAVIGATION_GROUP;
+    let commands = windlass_ui::palette::COMMANDS_GROUP;
     let ui = [
-        ("Open Workspace…", UiCommand::OpenWorkspace),
-        ("Settings…", UiCommand::OpenSettings),
-        ("Edit Environments…", UiCommand::EditEnvironments),
-        ("Toggle Sidebar", UiCommand::ToggleSidebar),
-        ("Focus URL", UiCommand::FocusUrl),
-        ("Toggle Agent Panel", UiCommand::ToggleAgentPanel),
-        ("Set Anthropic API Key…", UiCommand::SetApiKey),
+        ("Toggle Sidebar", UiCommand::ToggleSidebar, navigation),
+        ("Focus URL", UiCommand::FocusUrl, navigation),
+        ("Find in Response", UiCommand::FindInResponse, navigation),
+        (
+            "Toggle Agent Panel",
+            UiCommand::ToggleAgentPanel,
+            navigation,
+        ),
+        ("Open Workspace…", UiCommand::OpenWorkspace, commands),
+        (
+            "Open Sample Workspace",
+            UiCommand::OpenSampleWorkspace,
+            commands,
+        ),
+        ("Edit Environments…", UiCommand::EditEnvironments, commands),
         (
             "Import cURL from Clipboard",
             UiCommand::ImportCurlFromClipboard,
+            commands,
         ),
+        ("Settings…", UiCommand::OpenSettings, commands),
+        ("Set Anthropic API Key…", UiCommand::SetApiKey, commands),
     ]
     .into_iter()
-    .filter(|(_, command)| {
+    .filter(|(_, command, _)| {
         show_agent || !matches!(command, UiCommand::ToggleAgentPanel | UiCommand::SetApiKey)
     })
-    .map(|(title, command)| PaletteEntry::ui(title, PaletteCommand::Ui(command)));
+    .map(|(title, command, group)| {
+        PaletteEntry::ui(title, PaletteCommand::Ui(command)).group(group)
+    });
     let registry = specs
         .iter()
         .filter(|spec| show_agent || !spec.id.as_str().starts_with("agent."))
         .map(|spec| PaletteEntry::action(spec, PaletteCommand::Registry(spec.id.to_string())));
     ui.chain(registry).collect()
+}
+
+/// The GPUI action (and the key context it is bound in) that runs
+/// `command` without the palette, for the entry's key hint.
+pub fn shortcut_action(command: &PaletteCommand) -> Option<(Box<dyn Action>, &'static str)> {
+    let action: Box<dyn Action> = match command {
+        PaletteCommand::Registry(id) if id == "request.send" => Box::new(Invoke::send()),
+        PaletteCommand::Ui(UiCommand::ToggleSidebar) => Box::new(ToggleSidebar),
+        PaletteCommand::Ui(UiCommand::FocusUrl) => Box::new(FocusUrl),
+        PaletteCommand::Ui(UiCommand::OpenWorkspace) => Box::new(OpenWorkspace),
+        PaletteCommand::Ui(UiCommand::ToggleAgentPanel) => Box::new(ToggleAgentPanel),
+        PaletteCommand::Ui(UiCommand::OpenSettings) => Box::new(OpenSettings),
+        PaletteCommand::Ui(UiCommand::FindInResponse) => {
+            return Some((Box::new(FindInResponse), RESPONSE_CONTEXT));
+        }
+        _ => return None,
+    };
+    Some((action, APP_CONTEXT))
 }
 
 /// What the UI knows when an action is invoked without input.
