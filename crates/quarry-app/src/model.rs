@@ -70,6 +70,23 @@ impl ConnStatus {
         }
     }
 
+    /// The status in words, for the status bar (the tree shows only its
+    /// dot): `sqlite 3.45 · connected in 2 ms`, the error, ...
+    pub fn describe(&self) -> String {
+        match self {
+            ConnStatus::Unknown => "not tested".to_owned(),
+            ConnStatus::NotConnected => "through a Capstan port forward, not connected: expand it \
+                                         or run a query to connect (Capstan may ask first)"
+                .to_owned(),
+            ConnStatus::Testing => "connecting…".to_owned(),
+            ConnStatus::Ok {
+                version,
+                elapsed_ms,
+            } => format!("{version} · connected in {elapsed_ms} ms"),
+            ConnStatus::Failed(error) => error.clone(),
+        }
+    }
+
     /// What a connection starts as: untested, and for one through Capstan
     /// not connected (nothing asks Capstan until the user does something).
     pub fn initial(summary: &ConnectionSummary) -> Self {
@@ -612,13 +629,25 @@ pub fn plural(n: u64, word: &str) -> String {
     }
 }
 
+/// A result column's type as its header shows it: lowercase, and `—` when
+/// the database doesn't know it (SQLite says `NULL`, or nothing, for a
+/// computed column).
+pub fn column_type(data_type: &str) -> String {
+    let t = data_type.trim();
+    if t.is_empty() || t.eq_ignore_ascii_case("null") {
+        "—".to_owned()
+    } else {
+        t.to_lowercase()
+    }
+}
+
 /// The grid of one result set.
 pub fn grid_of(out: &QueryRunOutput, set: usize) -> GridData {
     match out.result_sets.get(set) {
         Some(rs) => GridData::new(
             rs.columns
                 .iter()
-                .map(|c| GridColumn::new(c.name.clone(), Some(c.data_type.clone())))
+                .map(|c| GridColumn::new(c.name.clone(), Some(column_type(&c.data_type))))
                 .collect(),
             rs.rows.clone(),
         ),
@@ -708,7 +737,10 @@ mod tests {
         );
         assert_eq!(run_summary(&output(1, 0)), "write · 1 row affected · 3 ms");
         let grid = grid_of(&output(0, 1), 0);
-        assert_eq!(grid.columns[0].detail.as_deref(), Some("INTEGER"));
+        assert_eq!(grid.columns[0].detail.as_deref(), Some("integer"));
+        assert_eq!(column_type("NULL"), "—");
+        assert_eq!(column_type(""), "—");
+        assert_eq!(column_type("int4"), "int4");
         assert_eq!(grid.rows.len(), 2);
         assert_eq!(grid_of(&output(0, 1), 3), GridData::default());
     }

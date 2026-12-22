@@ -6,15 +6,23 @@
 use gpui::{
     ClipboardItem, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    div, prelude::FluentBuilder as _,
 };
 use quarry_core::actions::QueryRunOutput;
-use windlass_ui::grid::{GridData, GridSelection};
+use windlass_ui::{
+    button::ghost_button,
+    caption::{caption, section_label},
+    chip::{Tone, kbd, state_chip},
+    code::CodeView,
+    empty::{EmptyState, ErrorState, LoadingState},
+    grid::{GridData, GridSelection},
+    theme::{self, TextScale as _},
+};
 
 use crate::{
-    actions::{CopySelection, CopySelectionJson, RESULTS_CONTEXT},
+    actions::{CopySelection, CopySelectionJson, RESULTS_CONTEXT, RunStatement},
     model,
-    ui::{self, ActiveTheme as _, Button, ButtonVariants as _, Sizable as _, grid::GridState},
+    ui::{self, IconName, grid::GridState},
 };
 
 /// What the panel shows.
@@ -119,73 +127,60 @@ impl Results {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let (summary, truncated, sets) = match &self.outcome {
+        let (summary, color, truncated, sets) = match &self.outcome {
             Outcome::Rows { out, set } => (
                 model::run_summary(out),
+                theme::TEXT_2,
                 out.truncated,
                 Some((*set, out.result_sets.len())),
             ),
-            Outcome::Plan { kind, .. } => (format!("plan · {kind}"), false, None),
-            Outcome::Running(what) => (format!("{what}…"), false, None),
-            Outcome::Error(_) => ("error".to_owned(), false, None),
-            Outcome::Empty => ("Results".to_owned(), false, None),
+            Outcome::Plan { kind, .. } => (format!("plan · {kind}"), theme::TEXT_2, false, None),
+            Outcome::Running(what) => (format!("{what}…"), theme::TEXT_3, false, None),
+            Outcome::Error(_) => ("failed".to_owned(), theme::DANGER, false, None),
+            Outcome::Empty => ("no results yet".to_owned(), theme::TEXT_3, false, None),
         };
         let has_rows =
             matches!(&self.outcome, Outcome::Rows { out, .. } if !out.result_sets.is_empty());
         ui::h_flex()
-            .h(px(30.))
-            .px_2()
-            .gap_2()
+            .h(theme::HEADER_ROW_H)
+            .px(theme::SPACE_16)
+            .gap(theme::SPACE_12)
             .flex_none()
             .border_b_1()
-            .border_color(theme.border)
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(div().id("results-summary").child(summary))
+            .border_color(theme::HAIRLINE)
+            .bg(theme::BG)
+            .child(section_label("Results"))
+            .child(
+                div()
+                    .id("results-summary")
+                    .text_mono()
+                    .text_color(color)
+                    .whitespace_nowrap()
+                    .child(summary),
+            )
             .when(truncated, |el| {
-                el.child(
-                    div()
-                        .id("results-truncated")
-                        .text_color(theme.warning)
-                        .child("truncated: the row limit cut the results short"),
-                )
+                el.child(state_chip(Tone::Accent, "cut at the row limit").id("results-truncated"))
             })
             .when_some(sets.filter(|(_, n)| *n > 1), |el, (set, n)| {
-                el.child(
-                    Button::new("prev-set")
-                        .ghost()
-                        .xsmall()
-                        .label("‹")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.show_set(set.saturating_sub(1), cx)
-                        })),
-                )
-                .child(format!("result {} of {n}", set + 1))
+                el.child(ghost_button("prev-set", "‹").on_click(
+                    cx.listener(move |this, _, _, cx| this.show_set(set.saturating_sub(1), cx)),
+                ))
+                .child(caption(format!("result {} of {n}", set + 1)))
                 .child(
-                    Button::new("next-set")
-                        .ghost()
-                        .xsmall()
-                        .label("›")
+                    ghost_button("next-set", "›")
                         .on_click(cx.listener(move |this, _, _, cx| this.show_set(set + 1, cx))),
                 )
             })
             .child(div().flex_1())
             .when(has_rows, |el| {
                 el.child(
-                    Button::new("copy-tsv")
-                        .ghost()
-                        .xsmall()
-                        .label("Copy")
-                        .tooltip("Copy the cell, the row or every row as TSV (⌘C)")
+                    ghost_button("copy-tsv", "Copy")
+                        .child(kbd("⌘C"))
                         .on_click(cx.listener(|this, _, _, cx| this.copy(false, cx))),
                 )
                 .child(
-                    Button::new("copy-json")
-                        .ghost()
-                        .xsmall()
-                        .label("Copy JSON")
-                        .tooltip("Copy the cell or the row as JSON (⌘⇧C)")
+                    ghost_button("copy-json", "Copy JSON")
+                        .child(kbd("⌘⇧C"))
                         .on_click(cx.listener(|this, _, _, cx| this.copy(true, cx))),
                 )
             })
@@ -195,41 +190,34 @@ impl Results {
 impl Render for Results {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.render_header(cx).into_any_element();
-        let theme = cx.theme();
         let body = match &self.outcome {
             Outcome::Rows { out, .. } if !out.result_sets.is_empty() => div()
                 .size_full()
                 .child(ui::grid::grid(&self.grid))
                 .into_any_element(),
-            Outcome::Rows { out, .. } => div()
-                .p_3()
-                .text_sm()
-                .child(format!(
-                    "{} affected.",
-                    model::plural(out.rows_affected, "row")
-                ))
-                .into_any_element(),
+            Outcome::Rows { out, .. } => EmptyState::new(format!(
+                "{} affected.",
+                model::plural(out.rows_affected, "row")
+            ))
+            .icon(IconName::CircleCheck)
+            .detail(model::run_summary(out))
+            .into_any_element(),
             Outcome::Plan { text, .. } => div()
-                .id("plan")
                 .size_full()
-                .overflow_y_scroll()
-                .p_3()
-                .font_family(theme.mono_font_family.clone())
-                .text_xs()
-                .child(text.clone())
+                .px(theme::SPACE_16)
+                .py(theme::SPACE_12)
+                .child(CodeView::new("plan", text.clone()).line_numbers(true))
                 .into_any_element(),
-            Outcome::Error(message) => div()
-                .id("results-error")
-                .p_3()
-                .text_sm()
-                .text_color(theme.danger)
-                .child(message.clone())
+            Outcome::Error(message) => ErrorState::new(message.clone())
+                .title("The statement failed")
+                .on_retry(|window, cx| window.dispatch_action(Box::new(RunStatement), cx))
                 .into_any_element(),
-            Outcome::Running(_) | Outcome::Empty => div()
-                .p_3()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child("Run a statement with ⌘↵, or explain it with ⌘E.")
+            Outcome::Running(what) => LoadingState::new()
+                .caption(format!("{what}…"))
+                .into_any_element(),
+            Outcome::Empty => EmptyState::new("Run a statement with ⌘↵")
+                .icon(IconName::Play)
+                .detail("⌘E explains it · ⌘S saves it as a query")
                 .into_any_element(),
         };
         ui::v_flex()
@@ -239,6 +227,8 @@ impl Render for Results {
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy(false, cx)))
             .on_action(cx.listener(|this, _: &CopySelectionJson, _, cx| this.copy(true, cx)))
             .size_full()
+            .bg(theme::BG)
+            .text_body()
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
     }

@@ -1,12 +1,22 @@
 //! The command palette's entries: every Quarry action (from the registry's
-//! specs) and the app's own UI commands, plus the input an action starts
-//! with, inferred from what the window shows.
+//! specs) and the app's own UI commands (grouped: Query, Workspace,
+//! Navigation), the top bar's connection and workspace pickers, and the
+//! input an action starts with, inferred from what the window shows.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use gpui::Window;
 use serde_json::{Map, Value, json};
 use windlass_core::action::ActionSpec;
-use windlass_ui::palette::{Inferred, PaletteEntry};
+use windlass_ui::{
+    palette::{Inferred, PaletteEntry},
+    settings::short_path,
+};
+
+use crate::{
+    model::{WorkspaceNode, connection_detail},
+    sidebar::ActiveConnection,
+};
 
 /// What a palette row does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,32 +32,173 @@ pub enum UiCommand {
     Explain,
     Save,
     OpenWorkspace,
+    SwitchWorkspace,
+    SwitchConnection,
     Refresh,
     ToggleSidebar,
     FocusApprovals,
     Settings,
 }
 
-const UI: &[(&str, UiCommand)] = &[
-    ("Run Statement", UiCommand::Run),
-    ("Explain Statement", UiCommand::Explain),
-    ("Save Query…", UiCommand::Save),
-    ("Open Workspace…", UiCommand::OpenWorkspace),
-    ("Refresh Connections", UiCommand::Refresh),
-    ("Toggle Sidebar", UiCommand::ToggleSidebar),
-    ("Focus Approvals", UiCommand::FocusApprovals),
-    ("Settings…", UiCommand::Settings),
-];
+/// The palette's groups, in order (the registry's actions come last).
+pub const QUERY_GROUP: &str = "Query";
+pub const WORKSPACE_GROUP: &str = "Workspace";
+pub const NAVIGATION_GROUP: &str = "Navigation";
 
-/// The UI commands first, then every action.
-pub fn entries(specs: &[ActionSpec]) -> Vec<PaletteEntry<Command>> {
-    UI.iter()
-        .map(|(title, command)| PaletteEntry::ui(*title, Command::Ui(*command)))
+/// A UI command's row: title, group, command and the action whose key
+/// binding the row shows.
+type UiRow = (
+    &'static str,
+    &'static str,
+    UiCommand,
+    Option<Box<dyn gpui::Action>>,
+);
+
+/// The UI commands, in the palette's order.
+fn ui_commands() -> Vec<UiRow> {
+    use crate::actions as a;
+    vec![
+        (
+            "Run Statement",
+            QUERY_GROUP,
+            UiCommand::Run,
+            Some(Box::new(a::RunStatement)),
+        ),
+        (
+            "Explain Statement",
+            QUERY_GROUP,
+            UiCommand::Explain,
+            Some(Box::new(a::ExplainStatement)),
+        ),
+        (
+            "Save Query…",
+            QUERY_GROUP,
+            UiCommand::Save,
+            Some(Box::new(a::SaveQuery)),
+        ),
+        (
+            "Switch Connection…",
+            WORKSPACE_GROUP,
+            UiCommand::SwitchConnection,
+            None,
+        ),
+        (
+            "Switch Workspace…",
+            WORKSPACE_GROUP,
+            UiCommand::SwitchWorkspace,
+            None,
+        ),
+        (
+            "Open Workspace…",
+            WORKSPACE_GROUP,
+            UiCommand::OpenWorkspace,
+            Some(Box::new(a::OpenWorkspace)),
+        ),
+        (
+            "Refresh Connections",
+            WORKSPACE_GROUP,
+            UiCommand::Refresh,
+            Some(Box::new(a::Refresh)),
+        ),
+        (
+            "Toggle Sidebar",
+            NAVIGATION_GROUP,
+            UiCommand::ToggleSidebar,
+            Some(Box::new(a::ToggleSidebar)),
+        ),
+        (
+            "Focus Approvals",
+            NAVIGATION_GROUP,
+            UiCommand::FocusApprovals,
+            None,
+        ),
+        (
+            "Settings…",
+            NAVIGATION_GROUP,
+            UiCommand::Settings,
+            Some(Box::new(a::OpenSettings)),
+        ),
+    ]
+}
+
+/// The UI commands first, by group, with their key bindings in `window`;
+/// then every action.
+pub fn entries(specs: &[ActionSpec], window: &Window) -> Vec<PaletteEntry<Command>> {
+    ui_commands()
+        .into_iter()
+        .map(|(title, group, command, action)| {
+            let entry = PaletteEntry::ui(title, Command::Ui(command)).group(group);
+            match action {
+                // In the app's key context: the palette may open while
+                // nothing in the window has focus.
+                Some(action) => match windlass_ui::ui::binding_label(
+                    action.as_ref(),
+                    Some(crate::actions::APP_CONTEXT),
+                    window,
+                ) {
+                    Some(keys) => entry.shortcut(keys),
+                    None => entry,
+                },
+                None => entry,
+            }
+        })
         .chain(
             specs
                 .iter()
                 .map(|spec| PaletteEntry::action(spec, Command::Action(spec.id.to_string()))),
         )
+        .collect()
+}
+
+/// What the top bar's pickers offer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Connection(ActiveConnection),
+    Workspace(PathBuf),
+    OpenWorkspace,
+}
+
+/// The connection picker: every loaded connection, under its workspace.
+pub fn connection_entries(workspaces: &[WorkspaceNode]) -> Vec<PaletteEntry<Pick>> {
+    let mut out = Vec::new();
+    for ws in workspaces {
+        for conn in ws.connections.loaded().into_iter().flatten() {
+            let mut entry = PaletteEntry::ui(
+                conn.summary.name.clone(),
+                Pick::Connection(ActiveConnection {
+                    root: ws.root.clone(),
+                    name: conn.summary.name.clone(),
+                    engine: conn.summary.engine,
+                    prod: conn.summary.prod,
+                }),
+            )
+            .group(ws.label());
+            entry.detail = if conn.summary.prod {
+                format!("{} · prod", connection_detail(&conn.summary))
+            } else {
+                connection_detail(&conn.summary)
+            };
+            out.push(entry);
+        }
+    }
+    out.push(PaletteEntry::ui("Open Workspace…", Pick::OpenWorkspace).group(WORKSPACE_GROUP));
+    out
+}
+
+/// The workspace picker: the tree's workspaces, then Open Workspace….
+pub fn workspace_entries(workspaces: &[WorkspaceNode]) -> Vec<PaletteEntry<Pick>> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    workspaces
+        .iter()
+        .map(|ws| {
+            let mut entry =
+                PaletteEntry::ui(ws.label(), Pick::Workspace(ws.root.clone())).group("Workspaces");
+            entry.detail = short_path(&ws.root, home.as_deref());
+            entry
+        })
+        .chain(std::iter::once(
+            PaletteEntry::ui("Open Workspace…", Pick::OpenWorkspace).group(WORKSPACE_GROUP),
+        ))
         .collect()
 }
 
