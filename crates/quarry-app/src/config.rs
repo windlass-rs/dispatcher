@@ -13,7 +13,7 @@ struct AppConfig {
     workspaces: Vec<PathBuf>,
 }
 
-fn path() -> Option<PathBuf> {
+pub fn path() -> Option<PathBuf> {
     QUARRY.config_file("APP_CONFIG", "app.json")
 }
 

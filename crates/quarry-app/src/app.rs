@@ -12,8 +12,8 @@ use futures::StreamExt as _;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement as _, PathPromptOptions, QuitMode, Render, SharedString,
-    Styled as _, Task, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px,
-    size,
+    StatefulInteractiveElement as _, Styled as _, Task, TaskExt as _, Window, WindowBounds,
+    WindowOptions, div, px, size,
 };
 use quarry_core::{
     QuarryEvent,
@@ -25,9 +25,12 @@ use windlass_core::{
     known_roots::ListKnownRootsOutput,
 };
 use windlass_ui::{
-    approvals::{ApprovalEvent, ApprovalStack},
-    palette::{Palette, PaletteChosen, skeleton},
+    approvals::{self as dock, ApprovalEvent, ApprovalStack, DockCorner},
+    palette::{Palette, PaletteChosen, PaletteEntry, skeleton},
+    settings::short_path,
     status,
+    theme::{self, TextScale as _},
+    top_bar::{ContextPill, TopBar},
 };
 
 use crate::{
@@ -38,11 +41,11 @@ use crate::{
     api::{Api, Target, root_arg},
     config,
     editor::{EditorEvent, SqlEditor},
-    palette::{self as commands, Command, InputContext, UiCommand},
+    palette::{self as commands, Command, InputContext, Pick, UiCommand},
     results::{Results, ResultsEvent},
     settings::{self, SettingsEvent},
     sidebar::{ActiveConnection, Sidebar, SidebarEvent},
-    ui::{self, ActiveTheme as _, Button, ButtonVariants as _, IconName, NoticeKind, Sizable as _},
+    ui::{self, NoticeKind},
 };
 
 /// Starts the app and opens the main window. Returns when the app quits.
@@ -113,11 +116,7 @@ fn open_main_window(api: Api, roots: Vec<PathBuf>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(480.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Quarry".into()),
-            ..Default::default()
-        }),
-        ..Default::default()
+        ..ui::integrated_window_options("Quarry")
     };
     cx.open_window(options, |window, cx| {
         let app = cx.new(|cx| QuarryApp::new(api, true, roots, window, cx));
@@ -159,6 +158,10 @@ impl QuarryApp {
         let approvals = cx.new(|_| crate::approvals::stack(api.clone()));
         cx.subscribe_in(&sidebar, window, Self::on_sidebar_event)
             .detach();
+        // The top bar's pills and the status bar read the tree and the
+        // editor.
+        cx.observe(&sidebar, |_, _, cx| cx.notify()).detach();
+        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(
             &editor,
             window,
@@ -632,7 +635,7 @@ impl QuarryApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = commands::entries(self.specs.as_deref().unwrap_or_default());
+        let entries = commands::entries(self.specs.as_deref().unwrap_or_default(), window);
         let palette = cx.new(|cx| Palette::new(entries, window, cx));
         cx.subscribe_in(
             &palette,
@@ -656,11 +659,81 @@ impl QuarryApp {
             UiCommand::Explain => self.explain_statement(&ExplainStatement, window, cx),
             UiCommand::Save => self.save_query(&SaveQuery, window, cx),
             UiCommand::OpenWorkspace => self.prompt_workspace(&OpenWorkspace, window, cx),
+            UiCommand::SwitchConnection => self.pick_connection(window, cx),
+            UiCommand::SwitchWorkspace => self.pick_workspace(window, cx),
             UiCommand::Refresh => self.refresh(&Refresh, window, cx),
             UiCommand::ToggleSidebar => self.toggle_sidebar(&ToggleSidebar, window, cx),
             UiCommand::FocusApprovals => self.focus_approvals(&FocusApprovals, window, cx),
             UiCommand::Settings => self.open_settings(&OpenSettings, window, cx),
         }
+    }
+
+    /// The connection pill's picker: every connection the tree loaded.
+    fn pick_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = commands::connection_entries(&self.sidebar.read(cx).workspaces);
+        self.open_picker(entries, window, cx);
+    }
+
+    /// The workspace pill's picker: the tree's workspaces and Open
+    /// Workspace….
+    fn pick_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = commands::workspace_entries(&self.sidebar.read(cx).workspaces);
+        self.open_picker(entries, window, cx);
+    }
+
+    fn open_picker(
+        &mut self,
+        entries: Vec<PaletteEntry<Pick>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let palette = cx.new(|cx| Palette::new(entries, window, cx));
+        cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, PaletteChosen(entry), window, cx| {
+                ui::close_dialog(window, cx);
+                this.picked(entry.command.clone(), window, cx);
+            },
+        )
+        .detach();
+        let focus = palette.read(cx).state().read(cx).focus_handle(cx);
+        ui::open_view_dialog(palette.into(), focus, window, cx);
+    }
+
+    fn picked(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        match pick {
+            Pick::Connection(connection) => {
+                self.editor
+                    .update(cx, |e, cx| e.set_connection(connection, cx));
+            }
+            Pick::Workspace(root) => {
+                self.sidebar
+                    .update(cx, |s, cx| s.add_workspace(root.clone(), true, cx));
+                // Its first connection not tagged prod, if it has loaded.
+                let first = self
+                    .sidebar
+                    .read(cx)
+                    .workspaces
+                    .iter()
+                    .find(|w| w.root == root)
+                    .and_then(|w| {
+                        let list = w.connections.loaded()?;
+                        let c = list.iter().find(|c| !c.summary.prod).or(list.first())?;
+                        Some(ActiveConnection {
+                            root: root.clone(),
+                            name: c.summary.name.clone(),
+                            engine: c.summary.engine,
+                            prod: c.summary.prod,
+                        })
+                    });
+                if let Some(first) = first {
+                    self.editor.update(cx, |e, cx| e.set_connection(first, cx));
+                }
+            }
+            Pick::OpenWorkspace => self.prompt_workspace(&OpenWorkspace, window, cx),
+        }
+        cx.notify();
     }
 
     /// Runs a registry action from the palette. Its input starts with what
@@ -758,7 +831,8 @@ impl QuarryApp {
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
         let api = self.api.clone();
-        let settings = cx.new(|cx| settings::new(api, cx));
+        let roots = self.sidebar.read(cx).roots();
+        let settings = cx.new(|cx| settings::new(api, &roots, cx));
         cx.subscribe_in(
             &settings,
             window,
@@ -768,8 +842,7 @@ impl QuarryApp {
             },
         )
         .detach();
-        let focus = settings.read(cx).focus_handle(cx);
-        ui::open_view_dialog(settings.into(), focus, window, cx);
+        windlass_ui::settings::open_dialog(settings, window, cx);
     }
 
     /// Moves every call to `target`, then re-reads what the new backend
@@ -813,69 +886,92 @@ impl QuarryApp {
 
     // ---- Rendering -------------------------------------------------------
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        ui::h_flex()
-            .h(px(38.))
-            .px_2()
-            .gap_2()
-            .flex_none()
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.title_bar)
-            .child(
-                Button::new("open-workspace")
-                    .ghost()
-                    .small()
-                    .icon(IconName::FolderOpen)
-                    .label("Open Workspace…")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenWorkspace), cx)),
-            )
-            .child(
-                Button::new("refresh")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Redo)
-                    .tooltip("Refresh (⌘R)")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("palette")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Search)
-                    .tooltip("Command palette (⌘K)")
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(OpenCommandPalette), cx)
-                    }),
-            )
-            .child(
-                Button::new("settings")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Settings)
-                    .tooltip("Settings (⌘,)")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
-            )
+    /// The workspace the window works in: the active connection's, else
+    /// the tree's first.
+    fn current_workspace(&self, cx: &App) -> Option<(String, PathBuf)> {
+        let sidebar = self.sidebar.read(cx);
+        let root = self
+            .editor
+            .read(cx)
+            .connection
+            .as_ref()
+            .map(|c| c.root.clone())
+            .or_else(|| sidebar.roots().into_iter().next())?;
+        let label = sidebar
+            .workspaces
+            .iter()
+            .find(|w| w.root == root)
+            .map(crate::model::WorkspaceNode::label)
+            .unwrap_or_else(|| root.display().to_string());
+        Some((label, root))
+    }
+
+    fn render_top_bar(&self, cx: &mut Context<Self>) -> TopBar {
+        let pending = self.approvals.read(cx).count();
+        let workspace = match self.current_workspace(cx) {
+            Some((label, root)) => {
+                ContextPill::new("workspace-pill", label).tooltip(root.display().to_string())
+            }
+            None => ContextPill::new("workspace-pill", "Open a workspace"),
+        }
+        .on_click(cx.listener(|this, _, window, cx| this.pick_workspace(window, cx)));
+        let connection = match &self.editor.read(cx).connection {
+            Some(c) => {
+                let pill = ContextPill::new(
+                    "connection-pill",
+                    format!("{} · {}", c.name, c.engine.as_str()),
+                );
+                if c.prod {
+                    pill.chip("PROD").danger(true)
+                } else {
+                    pill
+                }
+            }
+            None => ContextPill::new("connection-pill", "No connection"),
+        }
+        .on_click(cx.listener(|this, _, window, cx| this.pick_connection(window, cx)));
+        TopBar::new("quarry")
+            .integrated(true)
+            .pill(workspace)
+            .separator()
+            .pill(connection)
+            .search_label("Search or run a command")
+            .on_search(|_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx))
+            .approvals(pending, |_, window, cx| {
+                window.dispatch_action(Box::new(FocusApprovals), cx)
+            })
+            .on_settings(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx))
     }
 
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let pending = self.approvals.read(cx).count();
         let note = SharedString::from(self.api.note());
-        let where_ = match &self.editor.read(cx).connection {
-            Some(c) => format!("{} · {}", c.name, c.root.display()),
-            None => "No connection".to_owned(),
+        let sidebar = self.sidebar.read(cx);
+        let connection = self.editor.read(cx).connection.clone();
+        // The row under the mouse, else the active connection's status.
+        let detail = sidebar.hover_note().or_else(|| {
+            let c = connection.as_ref()?;
+            let ws = sidebar.workspaces.iter().find(|w| w.root == c.root)?;
+            let status = &ws.connection(&c.name)?.status;
+            Some(status.describe())
+        });
+        let where_ = match &connection {
+            Some(c) => format!("{} · {}", c.name, c.engine.as_str()),
+            None => "no connection".to_owned(),
         };
-        let badge = status::approvals_badge(
-            pending,
-            |_, window, cx| window.dispatch_action(Box::new(FocusApprovals), cx),
-            cx,
-        );
+        let workspace = self.current_workspace(cx).map(|(_, root)| {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let full = SharedString::from(root.display().to_string());
+            div()
+                .id("status-workspace")
+                .flex_none()
+                .child(short_path(&root, home.as_deref()))
+                .tooltip(move |window, cx| ui::text_tooltip(full.clone(), window, cx))
+        });
         status::bar(cx)
             .child(status::backend_indicator(self.api.mode(), note, cx))
-            .child(div().flex_1().truncate().child(where_))
-            .children(badge)
+            .child(div().flex_none().text_color(theme::TEXT_2).child(where_))
+            .child(div().flex_1().min_w_0().truncate().children(detail))
+            .children(workspace)
     }
 }
 
@@ -907,8 +1003,8 @@ impl Render for QuarryApp {
                 .child(
                     ui::resizable_panel()
                         .visible(self.sidebar_visible)
-                        .size(px(300.))
-                        .size_range(px(180.)..px(560.))
+                        .size(px(280.))
+                        .size_range(px(200.)..px(560.))
                         .child(self.sidebar.clone()),
                 )
                 .child(
@@ -917,20 +1013,19 @@ impl Render for QuarryApp {
                             .child(
                                 ui::resizable_panel()
                                     .size(px(300.))
-                                    .size_range(px(120.)..px(2000.))
+                                    .size_range(px(140.)..px(2000.))
                                     .child(self.editor.clone()),
                             )
                             .child(
                                 ui::resizable_panel()
-                                    .size_range(px(120.)..px(2000.))
+                                    .size_range(px(140.)..px(2000.))
                                     .child(self.results.clone()),
                             ),
                     ),
                 ),
         );
-        let toolbar = self.render_toolbar(cx).into_any_element();
+        let top_bar = self.render_top_bar(cx);
         let status_bar = self.render_status_bar(cx).into_any_element();
-        let theme = cx.theme();
         ui::v_flex()
             .id("quarry-app")
             .key_context(APP_CONTEXT)
@@ -946,20 +1041,15 @@ impl Render for QuarryApp {
             .on_action(cx.listener(Self::open_settings))
             .relative()
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_family(theme.font_family.clone())
-            .child(toolbar)
+            .bg(theme::BG)
+            .text_color(theme::TEXT)
+            .font_family(theme::FONT_FAMILY)
+            .text_body()
+            .child(top_bar)
             .child(body)
             .child(status_bar)
             // Non-modal: the rest of the window stays usable.
-            .child(
-                div()
-                    .absolute()
-                    .right(px(16.))
-                    .bottom(px(36.))
-                    .child(self.approvals.clone()),
-            )
+            .child(dock::dock(self.approvals.clone(), DockCorner::BottomLeft))
     }
 }
 

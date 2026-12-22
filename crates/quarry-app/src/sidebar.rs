@@ -12,8 +12,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
+    AnyElement, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use quarry_core::{
@@ -21,11 +21,20 @@ use quarry_core::{
     actions::{ConnectionListOutput, ConnectionTestOutput, QueryListOutput, SchemaDescribeOutput},
 };
 use serde_json::json;
+use windlass_ui::{
+    button::secondary_button,
+    caption::{caption, section_label},
+    chip::{Tone, count, prod_chip, status_dot, tag},
+    empty::EmptyState,
+    settings::short_path,
+    theme::{self, TextScale as _},
+};
 
 use crate::{
+    actions::OpenWorkspace,
     api::{Api, root_arg},
     model::{self, ConnNode, ConnStatus, Load, NodeId, Row, RowKind, TableNode, WorkspaceNode},
-    ui::{self, ActiveTheme as _, Icon, IconName, Sizable as _},
+    ui::{self, Icon, IconName, Sizable as _},
 };
 
 /// The connection the editor runs on.
@@ -57,6 +66,8 @@ pub struct Sidebar {
     api: Api,
     pub(crate) workspaces: Vec<WorkspaceNode>,
     selected: Option<NodeId>,
+    /// The row under the mouse ([`Sidebar::hover_note`]).
+    hovered: Option<NodeId>,
     tasks: Vec<Task<()>>,
 }
 
@@ -68,6 +79,7 @@ impl Sidebar {
             api,
             workspaces: Vec::new(),
             selected: None,
+            hovered: None,
             tasks: Vec::new(),
         }
     }
@@ -520,147 +532,262 @@ impl Sidebar {
         cx.notify();
     }
 
-    fn render_row(&self, ix: usize, row: Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
+    /// What the status bar says about the row under the mouse: a
+    /// workspace's full path, a connection's status, a failure. Rows have
+    /// no tooltips: one would cover the rows under it.
+    pub fn hover_note(&self) -> Option<String> {
+        let id = self.hovered.as_ref()?;
+        let row = self.rows().into_iter().find(|r| &r.id == id)?;
+        match (&row.kind, &row.id) {
+            (RowKind::Workspace, NodeId::Workspace(root)) => Some(root.display().to_string()),
+            (RowKind::Connection, _) => Some(format!(
+                "{} · {}",
+                row.label,
+                row.status
+                    .as_ref()
+                    .map(ConnStatus::describe)
+                    .unwrap_or_default()
+            )),
+            (RowKind::Error, _) => Some(row.label),
+            (RowKind::Query, _) if !row.detail.is_empty() => {
+                Some(format!("{} · {}", row.label, row.detail))
+            }
+            _ => None,
+        }
+    }
+
+    fn set_hovered(&mut self, id: &NodeId, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            self.hovered = Some(id.clone());
+        } else if self.hovered.as_ref() == Some(id) {
+            self.hovered = None;
+        } else {
+            return;
+        }
+        cx.notify();
+    }
+
+    fn render_row(&self, ix: usize, row: Row, cx: &mut Context<Self>) -> AnyElement {
+        if row.kind == RowKind::Error {
+            return self.render_error_row(ix, row, cx);
+        }
         let selected = self.selected.as_ref() == Some(&row.id);
         let id = row.id.clone();
-        let icon = match row.kind {
-            RowKind::Workspace => Some(IconName::FolderOpen),
-            RowKind::Table | RowKind::View => Some(IconName::LayoutDashboard),
-            RowKind::Queries => Some(IconName::Folder),
-            RowKind::Query => Some(IconName::File),
+        let hover_id = row.id.clone();
+        let chevron = div()
+            .w(px(12.))
+            .flex_none()
+            .children(row.expanded.map(|open| {
+                Icon::new(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .xsmall()
+                .text_color(theme::TEXT_3)
+            }));
+        let icon = |name: IconName| {
+            Icon::new(name)
+                .small()
+                .text_color(theme::TEXT_3)
+                .into_any_element()
+        };
+        let lead: Option<AnyElement> = match row.kind {
+            RowKind::Workspace => Some(icon(if row.expanded == Some(true) {
+                IconName::FolderOpen
+            } else {
+                IconName::Folder
+            })),
+            RowKind::Connection => row
+                .status
+                .as_ref()
+                .map(|status| status_dot(status_tone(status)).into_any_element()),
+            RowKind::Table | RowKind::View => Some(icon(IconName::LayoutDashboard)),
+            RowKind::Queries => Some(icon(IconName::Folder)),
+            RowKind::Query => Some(icon(IconName::FileText)),
+            RowKind::Index => Some(tag("idx").into_any_element()),
             _ => None,
         };
-        let lamp = row.status.as_ref().map(|status| {
-            windlass_ui::status::lamp(match status {
-                ConnStatus::Ok { .. } => theme.success,
-                ConnStatus::Failed(_) => theme.danger,
-                ConnStatus::Testing | ConnStatus::Unknown | ConnStatus::NotConnected => {
-                    theme.muted_foreground
-                }
-            })
-        });
-        let tooltip: Option<SharedString> = match &row.status {
-            Some(ConnStatus::Ok {
-                version,
-                elapsed_ms,
-            }) => Some(format!("{version} · connected in {elapsed_ms} ms").into()),
-            Some(ConnStatus::Failed(error)) => Some(error.clone().into()),
-            Some(ConnStatus::NotConnected) => Some(
-                "Through a Capstan port forward, not connected: expand it or run a query to \
-                 connect (Capstan may ask you first)"
-                    .into(),
-            ),
-            _ => None,
+        let label = div()
+            .flex_shrink(1.)
+            .min_w_0()
+            .max_w(px(200.))
+            .truncate()
+            .child(row.label.clone());
+        let label = match row.kind {
+            RowKind::Workspace => label
+                .font_weight(theme::WEIGHT_MEDIUM)
+                .text_color(theme::TEXT),
+            RowKind::Column | RowKind::Index => label.text_mono().text_color(theme::TEXT_2),
+            RowKind::Loading => label.text_color(theme::TEXT_3),
+            _ => label.text_color(theme::TEXT),
         };
-        let label_color = match row.kind {
-            RowKind::Error => theme.danger,
-            RowKind::Loading => theme.muted_foreground,
-            _ => theme.foreground,
+        let detail = match row.kind {
+            RowKind::Workspace => match &row.id {
+                NodeId::Workspace(root) => short_path(root, home_dir().as_deref()),
+                _ => row.detail.clone(),
+            },
+            _ => row.detail.clone(),
+        };
+        // Counts sit on the right; descriptions follow the label.
+        let right_aligned = matches!(row.kind, RowKind::Table | RowKind::View | RowKind::Queries);
+        let detail_el = if right_aligned {
+            div()
+                .flex_1()
+                .child(div().flex().justify_end().child(caption(detail)))
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_caption()
+                .child(detail)
         };
         ui::h_flex()
             .id(("tree-row", ix))
-            .h(px(24.))
+            .h(px(28.))
+            .flex_none()
             .pl(px(8. + 14. * row.depth as f32))
-            .pr_2()
-            .gap_1p5()
-            .text_sm()
+            .pr(theme::SPACE_8)
+            .gap(theme::SPACE_6)
+            .rounded(theme::RADIUS_SM)
             .cursor_pointer()
-            .when(selected, |el| el.bg(theme.accent))
-            .hover(|el| el.bg(theme.accent.opacity(0.5)))
-            .child(
-                div()
-                    .w(px(12.))
-                    .flex_none()
-                    .children(row.expanded.map(|open| {
-                        Icon::new(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .xsmall()
-                        .text_color(theme.muted_foreground)
-                    })),
-            )
-            .children(icon.map(|icon| Icon::new(icon).xsmall().text_color(theme.muted_foreground)))
-            .children(lamp)
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(220.))
-                    .truncate()
-                    .text_color(label_color)
-                    .child(row.label),
-            )
-            .when(row.prod, |el| {
-                el.child(
-                    div()
-                        .px_1()
-                        .rounded(windlass_ui::theme::RADIUS_SM)
-                        .border_1()
-                        .border_color(windlass_ui::theme::DANGER_SOFT_BORDER)
-                        .bg(windlass_ui::theme::DANGER_SOFT_BG)
-                        .text_color(windlass_ui::theme::DANGER_SOFT_TEXT)
-                        .text_xs()
-                        .child("prod"),
-                )
+            .map(|el| {
+                if selected {
+                    el.bg(theme::RAISED)
+                } else {
+                    el.hover(|s| s.bg(theme::HOVER))
+                }
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(row.detail),
-            )
-            .when_some(tooltip, |el, tip| {
-                el.tooltip(move |window, cx| ui::text_tooltip(tip.clone(), window, cx))
-            })
+            .child(chevron)
+            .children(lead)
+            .child(label)
+            .when(row.prod, |el| el.child(prod_chip()))
+            .child(detail_el)
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.set_hovered(&hover_id, *hovered, cx)
+            }))
             .on_click(cx.listener(move |this, _, _, cx| this.click(&id, cx)))
+            .into_any_element()
     }
+
+    /// A load that failed (a denied forward, a server down): the error in
+    /// words and Retry, which loads it again.
+    fn render_error_row(&self, ix: usize, row: Row, cx: &mut Context<Self>) -> AnyElement {
+        let id = row.id.clone();
+        let hover_id = row.id.clone();
+        ui::v_flex()
+            .id(("tree-error", ix))
+            .flex_none()
+            .ml(px(8. + 14. * row.depth as f32 + 18.))
+            .mr(theme::SPACE_8)
+            .my(theme::SPACE_4)
+            .p(theme::SPACE_10)
+            .gap(theme::SPACE_8)
+            .rounded(theme::RADIUS)
+            .border_1()
+            .border_color(theme::DANGER_SOFT_BORDER)
+            .bg(theme::DANGER_SOFT_BG)
+            .child(
+                ui::h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(theme::SPACE_6)
+                    .items_start()
+                    .child(
+                        Icon::new(IconName::CircleAlert)
+                            .small()
+                            .text_color(theme::DANGER),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_mono()
+                            .text_color(theme::DANGER_SOFT_TEXT)
+                            .child(row.label),
+                    ),
+            )
+            .child(
+                ui::h_flex().child(
+                    secondary_button(("tree-retry", ix), "Retry")
+                        .on_click(cx.listener(move |this, _, _, cx| this.click(&id, cx))),
+                ),
+            )
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.set_hovered(&hover_id, *hovered, cx)
+            }))
+            .into_any_element()
+    }
+}
+
+/// A connection's dot: green connected, red failed, gray otherwise (not
+/// tested, connecting, or through Capstan and not connected yet).
+fn status_tone(status: &ConnStatus) -> Tone {
+    match status {
+        ConnStatus::Ok { .. } => Tone::Success,
+        ConnStatus::Failed(_) => Tone::Danger,
+        ConnStatus::Testing | ConnStatus::Unknown | ConnStatus::NotConnected => Tone::Neutral,
+    }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
 }
 
 impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (bg, border, muted) = (theme.sidebar, theme.border, theme.muted_foreground);
         let rows: Vec<_> = self
             .rows()
             .into_iter()
             .enumerate()
-            .map(|(ix, row)| self.render_row(ix, row, cx).into_any_element())
+            .map(|(ix, row)| self.render_row(ix, row, cx))
             .collect();
-        let empty = rows.is_empty();
+        let connections: usize = self
+            .workspaces
+            .iter()
+            .filter_map(|w| w.connections.loaded())
+            .map(Vec::len)
+            .sum();
+        let body = if rows.is_empty() {
+            EmptyState::new("No workspace open")
+                .icon(IconName::FolderOpen)
+                .detail("A folder with connections/ and queries/")
+                .action("Open Workspace…", |window, cx| {
+                    window.dispatch_action(Box::new(OpenWorkspace), cx)
+                })
+                .into_any_element()
+        } else {
+            div()
+                .id("tree")
+                .size_full()
+                .overflow_y_scroll()
+                .px(theme::SPACE_6)
+                .pb(theme::SPACE_12)
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .children(rows)
+                .into_any_element()
+        };
         ui::v_flex()
             .size_full()
-            .bg(bg)
-            .border_r_1()
-            .border_color(border)
+            .bg(theme::BG)
+            .text_body()
             .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("CONNECTIONS"),
-            )
-            .child(
-                div()
-                    .id("tree")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .children(rows)
-                    .when(empty, |el| {
-                        el.child(
-                            div()
-                                .px_3()
-                                .text_sm()
-                                .text_color(muted)
-                                .child("No workspace. Open one with ⌘O."),
-                        )
+                ui::h_flex()
+                    .flex_none()
+                    .px(theme::SPACE_16)
+                    .pt(theme::SPACE_16)
+                    .pb(theme::SPACE_8)
+                    .child(section_label("Connections"))
+                    .child(div().flex_1())
+                    .when(connections > 0, |el| {
+                        el.child(count(connections.to_string(), false))
                     }),
             )
+            .child(div().flex_1().min_h_0().child(body))
     }
 }
